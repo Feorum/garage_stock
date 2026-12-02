@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
-import type { Profile } from './workspace-types';
+import type { Navigate, Profile } from './workspace-types';
 
 interface DrawerEntry {
   session: string;
@@ -20,10 +20,19 @@ export function useWorkspaceRoute(role: Profile['role']) {
   }
   const [hash, setHash] = useState(currentHash);
   const current = useRef(hash);
+  const savedFromEditor = useRef('');
   const [session] = useState(() => crypto.randomUUID());
   const entry = useRef<DrawerEntry>({ session, origin: '#orders', depth: 0 });
   const closing = useRef(false);
   const positions = useRef(new Map<string, number>());
+
+  const navigate: Navigate = (section, recordId) => {
+    const next = '#' + section + (recordId ? '/' + encodeURIComponent(recordId) : '');
+    const prior = resolveRoute(role, current.current);
+    if (role === 'admin' && prior.id === 'orders' && ['new', 'custom-new'].includes(prior.record || '')
+        && isOwnerOrderDetail(section, recordId)) savedFromEditor.current = next;
+    location.hash = next;
+  };
 
   useEffect(() => {
     function readHash() {
@@ -42,7 +51,8 @@ export function useWorkspaceRoute(role: Profile['role']) {
           if (isOwnerOrderDetail(prior.id, prior.record)) {
             const previous = entry.current;
             entry.current = { ...previous, depth: previous.depth > 0 ? previous.depth + 1 : 0 };
-          } else if (prior.id === 'orders' && (prior.record === 'new' || prior.record === 'custom-new')) {
+          } else if (savedFromEditor.current === next) {
+            // After a save, Close returns to the journal. Lookup links keep the draft as their origin.
             entry.current = { session, origin: '#orders', depth: 0 };
           } else {
             entry.current = { session, origin: from, depth: 1 };
@@ -50,6 +60,7 @@ export function useWorkspaceRoute(role: Profile['role']) {
           history.replaceState({ ...history.state, garageDrawer: entry.current }, '');
         }
       }
+      savedFromEditor.current = '';
       closing.current = false;
       current.current = next;
       setHash(next);
@@ -70,5 +81,5 @@ export function useWorkspaceRoute(role: Profile['role']) {
     current.current = '#orders';
     setHash('#orders');
   }
-  return { hash, origin: entry.current.origin, positions: positions.current, dismiss };
+  return { hash, origin: entry.current.origin, positions: positions.current, navigate, dismiss };
 }

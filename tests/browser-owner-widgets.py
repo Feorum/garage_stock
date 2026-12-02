@@ -52,6 +52,11 @@ def widget_tests(browser, base):
     page.goto(base + '/index.html#home?week=2026-10-26')
     smoke.ready(page, 'Test Owner')
     summary = page.get_by_role('region', name='Недельная сводка заказов', exact=True)
+    disclosure = page.locator('.home-weekly > summary')
+    expect(disclosure).to_have_text('Сводка за неделю')
+    expect(summary).to_be_hidden()
+    expect(page.locator('.home-review-link')).to_have_count(0)
+    disclosure.press('Enter')
     expect_cards(summary, [
         'Активность', 'Выполнение работ', 'По прайсу', 'Заказы', 'В работе',
         'Работы', 'На проверке', 'Закрытые заказы',
@@ -83,6 +88,8 @@ def widget_tests(browser, base):
     expect(dialog).to_have_count(0)
     expect(trigger).to_be_focused()
     page.reload()
+    expect(summary).to_be_hidden()
+    disclosure.click()
     expect_cards(summary, titles)
     expect(summary.locator('.dash-activity').nth(0).get_by_role('button', name='Работы')).to_have_attribute('aria-pressed', 'true')
 
@@ -117,6 +124,7 @@ def widget_tests(browser, base):
     page.evaluate("location.hash = '#orders?week=2026-10-26&metric=works'")
     expect(page.get_by_role('button', name='Настроить виджеты', exact=True)).to_have_count(0)
     page.evaluate("location.hash = '#home?week=2026-10-26'")
+    disclosure.click()
     expect_cards(summary, titles)
 
     assert not errors, errors
@@ -184,6 +192,7 @@ def reports_tests(browser, base):
     expect(widgets.get_by_label('Выбрать неделю по дате', exact=True)).to_have_count(0)
 
     page.evaluate("location.hash = '#home'")
+    page.get_by_text('Сводка за неделю', exact=True).click()
     _, dialog = open_editor(page)
     expect(dialog.get_by_role('button', name='Добавить виджет «Итог за месяц»')).to_have_count(0)
     page.keyboard.press('Escape')

@@ -13,9 +13,10 @@ import { compareOrderDays, formatOrderDay, newestFirst, orderDay, weekdayClass, 
 import './owner-workspace.css';
 import { CustomOrderError, CustomOrderPage } from './owner-custom-orders';
 import { lastDayOfWeek, parseDashboardScope } from './dashboard-model';
-import { ManagerIntakes } from './owner-intakes';
+import { isPendingManagerIntake, ManagerIntakes } from './owner-intakes';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
+import { ownerReportTools } from './navigation.js';
 
 interface Props {
   client: Client;
@@ -60,6 +61,9 @@ function BoardPrice({ total }: { total: Total }) {
 }
 
 function closedDay(order: OwnerOrder) { return workshopOrderDay(order.closed_at); }
+function needsReview(order: OwnerOrder) {
+  return order.status === 'published' && order.vehicle_workflow?.state === 'review';
+}
 
 function MonthlyReport({ closed, prices, priceError, title, metric }: {
   closed: OwnerOrder[]; prices: Prices | null; priceError: boolean; title: string; metric: 'both' | 'count' | 'amount';
@@ -118,6 +122,18 @@ export function TabWidgets({ tab }: { tab: string }) {
   return <OwnerTabWidgets key={tab} tab={tab} orders={orders} />;
 }
 
+export function OwnerReviewCount() {
+  const store = useOwnerData();
+  const orders = useResource(store.orders);
+  const intakes = useResource(store.intakes);
+  const count = orders.data && intakes.data && !orders.failed && !intakes.failed
+    ? orders.data.filter(needsReview).length + intakes.data.filter(isPendingManagerIntake).length : 0;
+  return <>
+    {count > 0 && <span class="nav-review-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+    <span class="sr-only" id="nav-review-status">{count > 0 && 'Ожидают проверки · ' + count}</span>
+  </>;
+}
+
 function Board({ client, section, query = '', viewId, title }: Props) {
   const store = useOwnerData();
   const { data: orders, failed: error } = useResource(store.orders);
@@ -148,7 +164,7 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     newestFirst(a.closed_at, b.closed_at) || a.id.localeCompare(b.id));
   const weekEnd = week && lastDayOfWeek(week);
   const queue = review ? scheduled.filter(order => {
-    if (order.status !== 'published' || order.vehicle_workflow?.state !== 'review') return false;
+    if (!needsReview(order)) return false;
     if (!week) return true;
     const date = orderDay(order);
     return date >= week && date <= weekEnd;
@@ -158,10 +174,14 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     retry={refreshReview} attention={review} />;
 
   return <div class="owner-board">
-    <div class="owner-board-heading">
+    <div class={'owner-board-heading' + (section === 'home' ? ' home-board-heading' : '')}>
       <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Главная' : review ? 'На проверке'
         : section === 'orders' ? title || 'Все заказы' : 'Отчёты и история'}</h1>
+      {section === 'home' && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
     </div>
+    {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
+      {ownerReportTools.map(({ href, label }) => <a key={href} href={href}>{label}</a>)}
+    </nav>}
     {feedback && <p role="status" class="owner-review-feedback">{feedback}</p>}
     {(error || priceError) && <p role="alert" class="notice">{error ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить цены работ.'}{' '}
       <button class="button" type="button" onClick={() => refreshReview()}>Повторить</button></p>}
@@ -199,10 +219,6 @@ function Board({ client, section, query = '', viewId, title }: Props) {
         <HistoryCard key={order.id} order={order} day={closedDay(order)} />)}</div>
         : <p class="owner-board-empty">Закрытых заказов пока нет.</p>}
     </>}
-    {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
-      <a href="#reports/activity">Отчёт по работам</a><a href="#pay">Распределение оплаты</a>
-      <a href="#ledger">Учёт бизнеса</a><a href="#sheets">Подключения таблиц</a>
-    </nav>}
   </div>;
 }
 

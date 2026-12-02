@@ -12,6 +12,21 @@ interface BoardFilters {
   query: string;
 }
 const allDates: BoardFilters = { day: '', query: '' };
+const workPlural = new Intl.PluralRules('ru-RU');
+
+function previewTasks(tasks: BoardOrder['tasks'], query: string) {
+  if (tasks.length <= 3) return tasks;
+  const first = tasks.slice(0, 2);
+  if (!query) return first;
+  const matching = tasks.filter(task => taskName(task).toLocaleLowerCase('ru-RU').includes(query)).slice(0, 2);
+  return [...matching, ...first.filter(task => !matching.includes(task))].slice(0, 2);
+}
+
+function moreWorkLabel(count: number) {
+  const plural = workPlural.select(count);
+  const noun = plural === 'one' ? 'работа' : plural === 'few' ? 'работы' : 'работ';
+  return `Ещё ${count} ${noun}`;
+}
 
 type BoardProps = Omit<ShiftProps, 'client'> & { client: Client };
 function dateLabel(order: BoardOrder, day: string, actual?: string) {
@@ -50,6 +65,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   );
   const [filterState, setFilterState] = useState({ section, filters: allDates });
   const filters = filterState.section === section ? filterState.filters : allDates;
+  const search = filters.query.trim().toLocaleLowerCase('ru-RU');
   const dateById = new Map(rows.map(order => [order.id,
     (history ? historyOrderDate(order, profile.id)?.day : null) ?? orderDay(order) ?? '']));
   const days = [...new Set([...dateById.values()].filter(Boolean))].sort();
@@ -57,7 +73,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   const hasUndated = [...dateById.values()].includes('');
   const visibleRows = rows.filter(order =>
     (!filters.day || (dateById.get(order.id) || 'undated') === filters.day) && matchesVisit(order, filters.query));
-  const filtered = Boolean(filters.day || filters.query.trim());
+  const filtered = Boolean(filters.day || search);
 
   function changeFilters(next: BoardFilters) {
     setFilterState({ section, filters: next });
@@ -216,7 +232,11 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
           const sending = !!orderChange && orderChange.status !== 'rejected';
           const canSubmit = !history && editable(order) && !!flow?.can_submit;
           const draft = canSubmit && drafts[order.id];
+          const preview = expanded ? [] : previewTasks(tasks, search);
+          const omitted = tasks.length - preview.length;
           const panelId = 'mb-works-' + order.id;
+          const headingId = 'mb-heading-' + order.id;
+          const summaryId = 'mb-summary-' + order.id;
           return (
             <article class={`mb-card ${weekdayClass(day)}${expanded ? ' mb-open' : ''}`} key={order.id} data-vehicle-id={order.id}>
               <button
@@ -225,23 +245,35 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 data-shift-target={order.id}
                 aria-expanded={expanded}
                 aria-controls={panelId}
+                aria-labelledby={headingId}
+                aria-describedby={preview.length ? summaryId : undefined}
                 onClick={() => {
                   setNotice('');
                   navigate(section, expanded ? undefined : order.id);
                 }}
               >
-                <strong>{order.vehicle}</strong>
-                {order.order_number && <span class="mb-reference">{order.order_number}</span>}
-                {day ? <time class="mb-date" dateTime={day}>{dateLabel(order, day, historyDate?.timestamp)}</time>
-                  : <span class="mb-date">Дата не указана</span>}
-                {history && order.vehicle_workflow?.state === 'review' && <small>На проверке у владельца</small>}
-                <span aria-hidden="true" class="mb-chevron" />
+                <span class="mb-order-heading" id={headingId}>
+                  <strong>{order.vehicle}</strong>
+                  {order.order_number && <span class="mb-reference">{order.order_number}</span>}
+                  {day ? <time class="mb-date" dateTime={day}>{dateLabel(order, day, historyDate?.timestamp)}</time>
+                    : <span class="mb-date">Дата не указана</span>}
+                  {history && order.vehicle_workflow?.state === 'review' && <small>На проверке у владельца</small>}
+                  <span aria-hidden="true" class="mb-chevron" />
+                </span>
+                {preview.length > 0 && (
+                  <span class="mb-summary" id={summaryId}>
+                    <span class="mb-summary-tasks">
+                      {preview.map(task => <span class="mb-summary-task" key={task.id}>{taskName(task)}</span>)}
+                    </span>
+                    {omitted > 0 && (
+                      <span class="mb-summary-more">
+                        <span aria-hidden="true">+{omitted}</span>
+                        <span class="sr-only">{moreWorkLabel(omitted)}</span>
+                      </span>
+                    )}
+                  </span>
+                )}
               </button>
-              {!expanded && tasks.length > 0 && (
-                <ul class="mb-summary" role="list" aria-label="Работы по заказу">
-                  {tasks.map(task => <li key={task.id}>{taskName(task)}</li>)}
-                </ul>
-              )}
               <div id={panelId} hidden={!expanded}>
                 {expanded && (
                   <div class="mb-panel">

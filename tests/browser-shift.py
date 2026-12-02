@@ -52,9 +52,10 @@ def check_card_layout(browser, base, output):
             page.set_viewport_size({'width': width, 'height': 900})
             page.goto(base + '/index.html#manager-orders')
             card = page.locator('[data-vehicle-id="013"]')
-            summary = card.get_by_role('list', name='Работы по заказу')
-            rows = summary.get_by_role('listitem')
+            summary = card.locator('.mb-summary')
+            rows = summary.locator('.mb-summary-task')
             expect(rows).to_have_text(['Задняя полусфера · 15%', 'Двери', long_name])
+            expect(summary.locator('.mb-summary-more')).to_have_count(0)
             expect(card).not_to_contain_text(order['manager_label'])
             expect(card).not_to_contain_text('Заказ менеджера')
             toggle = card.locator('.mb-order')
@@ -68,8 +69,7 @@ def check_card_layout(browser, base, output):
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if output:
                 card.screenshot(path=output / f'mechanic-collapsed-{width}.png')
-            bounds = rows.last.bounding_box()
-            page.mouse.click(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+            rows.last.click()
             expect(toggle).to_have_attribute('aria-expanded', 'true')
             expect(summary).to_have_count(0)
             tasks = card.get_by_role('checkbox')
@@ -80,6 +80,57 @@ def check_card_layout(browser, base, output):
             toggle.focus()
             toggle.press('Space')
             expect(summary).to_be_visible()
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
+def check_long_preview(browser, base):
+    data = fixture()
+    order = data['orders'][2]
+    original = order['tasks'][:]
+    extra_names = ['Осмотр фар', 'Полировка порогов', 'Защита бампера', 'Ручки дверей',
+                   'Контроль покрытия', 'Защита стоек', 'Тонировка боковых стёкол']
+    order['tasks'].extend({**original[1], 'id': f'work-{index}', 'work_name': name}
+                          for index, name in enumerate(extra_names))
+    expected_names = [task['work_name'] for task in order['tasks']]
+    context, page, errors, live = smoke.new_page(browser, data)
+    try:
+        for width in (320, 1440):
+            page.set_viewport_size({'width': width, 'height': 900})
+            page.goto(base + '/index.html#manager-orders')
+            card = page.locator('[data-vehicle-id="013"]')
+            toggle = card.locator('.mb-order')
+            summary = card.locator('.mb-summary')
+            names = summary.locator('.mb-summary-task')
+            more = summary.locator('.mb-summary-more')
+            expect(names).to_have_text(expected_names[:2])
+            expect(more.locator('[aria-hidden]')).to_have_text('+7')
+            expect(toggle).to_have_accessible_description(re.compile('Ещё 7 работ'))
+            expect(card.get_by_text(expected_names[-1], exact=True)).to_have_count(0)
+            more.click()
+            expect(toggle).to_have_attribute('aria-expanded', 'true')
+
+            search = page.get_by_role('searchbox')
+            search.fill('  БОКОВЫХ  ')
+            expect(page.locator('[data-vehicle-id]')).to_have_count(1)
+            expect(toggle).to_have_attribute('aria-expanded', 'false')
+            expect(names).to_have_text([expected_names[-1], expected_names[0]])
+            expect(more.locator('[aria-hidden]')).to_have_text('+7')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            names.first.click()
+            expect(toggle).to_have_attribute('aria-expanded', 'true')
+            expect(summary).to_have_count(0)
+            expect(card.locator('.mb-work-name')).to_have_text(expected_names)
+            checkbox = card.get_by_role('checkbox', name=expected_names[-1], exact=True)
+            expect(checkbox).to_be_enabled()
+            assert checkbox.bounding_box()['height'] >= 44
+
+            toggle.press('Enter')
+            expect(names.first).to_have_text(expected_names[-1])
+            search.clear()
+            expect(names).to_have_text(expected_names[:2])
+            expect(page.locator('[data-vehicle-id]')).to_have_count(2)
         assert not errors and not live, (errors, live)
     finally:
         context.close()
@@ -154,7 +205,7 @@ def check_history_order(browser, base):
         expect(visits.nth(2).locator('time')).to_contain_text('Выполнение')
         expect(visits.nth(3)).to_contain_text('Дата не указана')
         card = visits.nth(2)
-        expect(card.get_by_role('list', name='Работы по заказу').get_by_role('listitem')).to_have_text(['Двери', 'Задняя полусфера'])
+        expect(card.locator('.mb-summary-task')).to_have_text(['Двери', 'Задняя полусфера'])
         expanded = open_visit(page, '013')
         expect(expanded.locator('.mb-work-list .mb-work-name')).to_have_text(['Двери', 'Задняя полусфера'])
         assert not errors and not live, (errors, live)
@@ -390,6 +441,7 @@ def run(directory, chromium, output=None):
         with sync_playwright() as playwright:
             with playwright.chromium.launch(executable_path=chromium, args=['--no-sandbox']) as browser:
                 check_card_layout(browser, base, output)
+                check_long_preview(browser, base)
                 check_photo_protocol(browser, base)
                 check_owner_photos(browser, base)
                 check_history_order(browser, base)
@@ -398,7 +450,7 @@ def run(directory, chromium, output=None):
     finally:
         server.shutdown()
         server.server_close()
-    print('Passed compact mechanic cards, ascending active feeds, newest-first history and tasks, weekday markers, private rows, shared work, scoped realtime, fallback polling, offline and stale drafts, receipt replay and handoff.')
+    print('Passed compact mechanic cards and long-order search previews, ascending active feeds, newest-first history and tasks, weekday markers, private rows, shared work, scoped realtime, fallback polling, offline and stale drafts, receipt replay and handoff.')
 
 
 if __name__ == '__main__':

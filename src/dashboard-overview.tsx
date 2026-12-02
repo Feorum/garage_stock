@@ -89,6 +89,32 @@ function WeekStrip({ week, selected, counts, onChange }: {
   </div>;
 }
 
+function WeekDatePicker({ week, onChange }: { week: string | null; onChange: Props['onWeekChange'] }) {
+  return <label class="dash-pick" title="Выбрать неделю по дате"><Icon name="calendar" />
+    <input type="date" value={week ?? ''} aria-label="Выбрать неделю по дате"
+      onChange={e => { const start = mondayOf(e.currentTarget.value); if (start) onChange(start); }} />
+  </label>;
+}
+
+export function DashboardWeekNavigation({ week, currentWeek, onChange }: {
+  week: string; currentWeek: string; onChange: Props['onWeekChange'];
+}) {
+  const previous = shiftDate(week, -7);
+  const next = shiftDate(week, 7);
+  return <div class="dash-calendar-week" role="group" aria-label="Неделя расписания">
+    <span class="dash-calendar-range" aria-live="polite">{rangeLabel(week, lastDayOfWeek(week))}</span>
+    <div class="dash-period-controls">
+      <button type="button" aria-label="Предыдущая неделя" title="Предыдущая неделя"
+        disabled={!previous} onClick={() => onChange(previous)}><Icon name="left" /></button>
+      <button type="button" aria-label="Следующая неделя" title="Следующая неделя"
+        disabled={!next} onClick={() => onChange(next)}><Icon name="right" /></button>
+      <WeekDatePicker week={week} onChange={onChange} />
+      <button type="button" aria-pressed={week === currentWeek}
+        onClick={() => onChange(currentWeek)}>Текущая неделя</button>
+    </div>
+  </div>;
+}
+
 function Chart({ orders, week, today, drillDown, title = 'Активность', metric, onMetricChange, disabled }: {
   orders: DashboardOrder[]; week: string; today: string; drillDown: boolean; title?: string;
   metric?: WidgetMetric<'chart'>; onMetricChange?: (metric: WidgetMetric<'chart'>) => void; disabled?: boolean;
@@ -219,12 +245,13 @@ function WeeklyOverview({ orders, weekStart, onWeekChange, role = 'admin', layou
   const thisWeek = mondayOf(today);
   const counts = useMemo(() => {
     const result = new Map<string, number>();
+    if (home) return result;
     for (const row of orders) if (row.date) {
       const start = mondayOf(row.date);
       result.set(start, (result.get(start) || 0) + 1);
     }
     return result;
-  }, [orders]);
+  }, [home, orders]);
   // All dates keeps undated and historic orders in the table. Its summary still
   // needs one named week so the chart and comparison have a common denominator.
   let week = weekStart ?? thisWeek;
@@ -257,19 +284,17 @@ function WeeklyOverview({ orders, weekStart, onWeekChange, role = 'admin', layou
 
   return <section class={showSummary ? classes : classes + ' dash-widget-setup'}
     aria-label={showSummary ? regionLabel : undefined}>
-    {showWeek && <WeekStrip week={week} selected={weekStart} counts={counts} onChange={onWeekChange} />}
-    <div class={'dash-period-heading' + (showWeek ? '' : ' dash-setup-heading')}>
-      {showWeek && <h2>{allTime ? 'Графики за неделю' : 'Сводка за неделю'} <span>{rangeLabel(week, lastDayOfWeek(week))}</span></h2>}
+    {showWeek && !home && <WeekStrip week={week} selected={weekStart} counts={counts} onChange={onWeekChange} />}
+    <div class={'dash-period-heading' + (showWeek && !home ? '' : ' dash-setup-heading')}>
+      {showWeek && !home && <h2>{allTime ? 'Графики за неделю' : 'Сводка за неделю'} <span>{rangeLabel(week, lastDayOfWeek(week))}</span></h2>}
       <div class="dash-period-controls">
         {settings && <OwnerWidgetEditor widgets={settings.widgets} onChange={settings.setWidgets} ready={settings.ready}
           allowMonthly={Boolean(settings.renderMonthly)} />}
-        {showWeek && <>
-          {home || settings
+        {showWeek && !home && <>
+          {settings
             ? <button type="button" aria-pressed={week === thisWeek} onClick={() => onWeekChange(thisWeek)}>Текущая неделя</button>
             : <button type="button" aria-pressed={!weekStart} onClick={() => onWeekChange(null)}>Все даты</button>}
-          <label class="dash-pick" title="Выбрать неделю по дате"><Icon name="calendar" />
-            <input type="date" value={weekStart ?? ''} aria-label="Выбрать неделю по дате"
-              onChange={e => { const start = mondayOf(e.currentTarget.value); if (start) onWeekChange(start); }} /></label>
+          <WeekDatePicker week={weekStart} onChange={onWeekChange} />
         </>}
       </div>
     </div>

@@ -5,10 +5,11 @@ import { getSections, isOwnerOrderDetail, resolveRoute } from './navigation.js';
 import { installRussianValidation } from './locale.js';
 import type { Section as ShiftSection } from './shift-model';
 import { MechanicBoard } from './mechanic-board';
-import { OwnerOrderDialog, OwnerWorkspace, TabWidgets } from './owner-workspace';
+import { OwnerOrderDialog, OwnerReviewCount, OwnerWorkspace, TabWidgets } from './owner-workspace';
 import { orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
 import { OwnerData } from './owner-data';
+import { OwnerQuickAccess } from './owner-quick-access';
 import { useWorkspaceRoute } from './workspace-route';
 import { ExecutorMarker } from './executor-marker';
 import { MechanicSettings } from './mechanic-settings';
@@ -16,7 +17,7 @@ import { accountRequest } from './mechanic-accounts';
 import { PayView } from './pay';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
-import type { Client, Profile, Navigate } from './workspace-types';
+import type { Client, Profile } from './workspace-types';
 
 type Auth = ReturnType<typeof createAuthController>;
 type State =
@@ -122,7 +123,7 @@ function TabIcon({ icon }: { icon: string }) {
 }
 
 function Workspace({ auth, client, profile }: { auth: Auth; client: Client; profile: Profile }) {
-  const { hash, origin, positions, dismiss } = useWorkspaceRoute(profile.role);
+  const { hash, origin, positions, navigate, dismiss } = useWorkspaceRoute(profile.role);
   const [online, setOnline] = useState(navigator.onLine);
   const behind = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -135,9 +136,6 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
   const view = visibleRoute.id === 'orders' && !visibleRoute.record
     ? views.find(v => v.id === new URLSearchParams(visibleRoute.query).get('view')) : undefined;
   const pageLabel = view?.name || visibleRoute.label;
-  const navigate: Navigate = (section, recordId) => {
-    location.hash = recordId ? section + '/' + encodeURIComponent(recordId) : section;
-  };
   useEffect(() => {
     const net = () => setOnline(navigator.onLine);
     const restored = (event: PageTransitionEvent) => { if (event.persisted) void auth.refresh(true); };
@@ -208,8 +206,10 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
           <nav class="workspace-nav" aria-label={cabinet} data-workspace-role={profile.role}>
             {getSections(profile.role).map(item => (
               <a key={item.id} class="nav-link" href={'#' + item.id} aria-label={item.label} title={item.label}
+                aria-describedby={profile.role === 'admin' && item.id === 'shift' ? 'nav-review-status' : undefined}
                 aria-current={visibleRoute.section.id === item.id && !view ? 'page' : undefined}>
                 <TabIcon icon={item.icon} /><span class="nav-label">{item.label}</span>
+                {profile.role === 'admin' && item.id === 'shift' && <OwnerReviewCount />}
               </a>
             ))}
             {views.map(tab => <a key={tab.id} class="nav-link nav-order-view" href={orderViewHref(tab.id)}
@@ -236,14 +236,14 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
         </div>
       </header>
       <div class="workspace-body">
-        <div class="workspace-topbar">
-          <span class="workspace-path">
+        <div class={'workspace-topbar' + (profile.role === 'admin' ? ' has-quick-access' : '')}>
+          {profile.role === 'admin' ? <OwnerQuickAccess views={views} /> : <span class="workspace-path">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 20V7l9-4 9 4v13h-3V10H6v10z M6 14h12 M6 17h12" />
             </svg>
             Мастерская <span class="path-divider" aria-hidden="true">/</span> <b>{pageLabel}</b>
-          </span>
+          </span>}
           <div class="workspace-status">
             <span class="workshop-date">{today}</span>
             <span class={'connection' + (online ? '' : ' is-offline')} role="status">

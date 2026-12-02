@@ -15,6 +15,10 @@ const OWNER_TOOLS = {
   ledger: { tab: 'reports', label: 'Учёт бизнеса' },
   sheets: { tab: 'orders', label: 'Подключения таблиц' },
 };
+export const ownerReportTools = [
+  { href: '#reports/activity', label: 'Отчёт по работам' },
+  ...Object.entries(OWNER_TOOLS).map(([id, tool]) => ({ href: '#' + id, label: tool.label })),
+];
 export function getSections(role) {
   if (role === 'admin') return OWNER;
   if (role === 'mechanic') return MECHANIC;

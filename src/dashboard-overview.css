@@ -134,6 +134,28 @@
   cursor: pointer;
 }
 .dash-pick:focus-within { outline: 2px solid var(--dash-accent); outline-offset: 2px; }
+.dash-calendar-week {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-control) var(--gap-card);
+  padding: var(--gap-control) var(--gap-card) var(--gap-card);
+}
+.dash-calendar-range { font-size: .9rem; font-weight: 650; }
+.dash-calendar-week .dash-period-controls > button, .dash-calendar-week .dash-pick {
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--ink);
+}
+.dash-calendar-week .dash-pick:focus-within { outline-color: var(--focus); }
+.dash-calendar-week .dash-period-controls > button:hover,
+.dash-calendar-week .dash-pick:hover { background: var(--surface-raised); }
+.dash-calendar-week .dash-period-controls > button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--control-line);
+}
 .dash-summary {
   display: grid;
   grid-template-columns: minmax(260px, .55fr) minmax(0, 1fr);

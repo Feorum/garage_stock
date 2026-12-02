@@ -1,4 +1,4 @@
-import { DashboardOverview } from './dashboard-overview';
+import { DashboardOverview, DashboardWeekNavigation } from './dashboard-overview';
 import { dashboardScopeHref, mondayOf, ordersInWeek, parseDashboardScope, shiftDate, type DashboardOrder } from './dashboard-model';
 import { workshopDay } from './workspace-types';
 import './dashboard-home.css';
@@ -21,8 +21,7 @@ function Visit({ order }: { order: DashboardOrder }) {
       </span>
       <strong>{order.vehicle}</strong>
       {work && <span class="home-visit-work">{work.name}{order.works.length > 1 && ' +' + (order.works.length - 1)}</span>}
-      <span class="home-visit-status">{order.phaseLabel}</span>
-      {order.inReview && <span class="home-visit-status">На проверке</span>}
+      <span class="home-visit-status">{order.inReview ? 'На проверке' : order.phaseLabel}</span>
     </a>
   </li>;
 }
@@ -34,24 +33,36 @@ function Schedule({ orders, start, today }: { orders: DashboardOrder[]; start: s
     if (day) day.push(visit);
     else byDay.set(visit.date, [visit]);
   }
-  return <section class="home-schedule" aria-label="Расписание заказов">
-    <div class="home-schedule-heading"><h2>Расписание заказов</h2><a href={dashboardScopeHref(start, 'orders')}>К журналу заказов</a></div>
-    <div class="home-schedule-scroll" role="region" aria-label="Заказы по дням недели" tabIndex={0}>
-      <div class="home-schedule-days">{Array.from({length: 7}, (_, i) => shiftDate(start, i)).filter(Boolean).map(day => {
-        const calendarDay = new Date(day + 'T12:00:00Z');
-        const visits = byDay.get(day) || [];
-        return <section class={'home-schedule-day' + (day === today ? ' is-today' : '')} key={day}>
-          <h3><a class="home-day-link" href={dashboardScopeHref(start, 'orders', day)}
-            aria-label={'Заказы на ' + longDate.format(calendarDay)} aria-current={day === today ? 'date' : undefined}>
-            <time dateTime={day}><span>{weekday.format(calendarDay)}</span> {date.format(calendarDay).replace(/\.$/u, '')}</time>
-          </a></h3>
-          {visits.length ? <ul>{visits.map(visit => <Visit key={visit.key} order={visit} />)}</ul>
-            : <span class="home-day-empty" aria-label="Нет заказов">—</span>}
-        </section>;
-      })}</div>
+  const days = Array.from({ length: 7 }, (_, index) => shiftDate(start, index)).filter(Boolean).map(day => {
+    const calendarDay = new Date(day + 'T12:00:00Z');
+    return {
+      day, weekdayLabel: weekday.format(calendarDay), dateLabel: longDate.format(calendarDay),
+      shortDateLabel: date.format(calendarDay).replace(/\.$/u, ''), visits: byDay.get(day) ?? [],
+    };
+  });
+  return <>
+    <div class="home-schedule-dates" role="group" aria-label="Заказы по дням недели">
+      {days.map(({ day, weekdayLabel, dateLabel, shortDateLabel, visits }) =>
+        <a class="home-day-link" key={day} href={dashboardScopeHref(start, 'orders', day)}
+          aria-label={'Заказы на ' + dateLabel} aria-description={visits.length ? 'Заказов ' + visits.length : 'Нет заказов'}
+          aria-current={day === today ? 'date' : undefined}>
+          <time dateTime={day}>
+            <span class="home-weekday">{weekdayLabel}</span>
+            <span class="home-date-wide">{shortDateLabel}</span>
+            <span class="home-date-narrow">{Number(day.slice(-2))}</span>
+          </time>
+          {visits.length > 0 && <span class="home-day-busy" aria-hidden="true" />}
+        </a>)}
     </div>
+    {byDay.size > 0 && <div class="home-schedule-days">{days.map(({ day, weekdayLabel, dateLabel, visits }) =>
+      <section class={'home-schedule-day' + (visits.length ? '' : ' is-empty')} key={day}
+        aria-label={visits.length ? 'Заказы на ' + dateLabel : undefined}>
+        <h3 class="home-agenda-heading"><time dateTime={day}>{weekdayLabel}, {dateLabel}</time></h3>
+        {visits.length ? <ul>{visits.map(visit => <Visit key={visit.key} order={visit} />)}</ul>
+          : <span class="home-day-empty" aria-hidden="true">—</span>}
+      </section>)}</div>}
     {!byDay.size && <p class="home-schedule-empty">Заказов на эту неделю пока нет.</p>}
-  </section>;
+  </>;
 }
 
 export function DashboardHome({ orders, query = '' }: { orders: DashboardOrder[]; query?: string }) {
@@ -62,7 +73,17 @@ export function DashboardHome({ orders, query = '' }: { orders: DashboardOrder[]
     location.hash = week && week !== currentWeek ? '#home?week=' + encodeURIComponent(week) : '#home';
   };
   return <div class="dashboard-home">
-    <DashboardOverview orders={orders} weekStart={start} onWeekChange={select} layout="home" />
-    <Schedule orders={orders} start={start} today={today} />
+    <section class="home-schedule" aria-labelledby="home-schedule-title">
+      <div class="home-schedule-heading">
+        <h2 id="home-schedule-title">Расписание заказов</h2>
+        <a href={dashboardScopeHref(start, 'orders')} aria-label="К журналу заказов">К журналу</a>
+      </div>
+      <DashboardWeekNavigation week={start} currentWeek={currentWeek} onChange={select} />
+      <Schedule orders={orders} start={start} today={today} />
+    </section>
+    <details class="home-weekly">
+      <summary>Сводка за неделю</summary>
+      <DashboardOverview orders={orders} weekStart={start} onWeekChange={select} layout="home" />
+    </details>
   </div>;
 }

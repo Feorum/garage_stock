@@ -158,6 +158,11 @@ input[type='checkbox'], input[type='radio'] { width: 1.1rem; height: 1.1rem; mar
 }
 .nav-link svg { width: 1.16rem; height: 1.16rem; flex: none; }
 .nav-order-view .nav-label { overflow-wrap: anywhere; }
+.nav-review-count {
+  position: absolute; top: 0; left: 55%; padding: 0 .28rem;
+  background: var(--warning-soft); color: var(--warning); border-radius: .45rem;
+  font-size: .66rem; font-weight: 650; line-height: 1.4; font-variant-numeric: tabular-nums;
+}
 .nav-letter { width: 1.2rem; text-align: center; font-size: 1.1rem; font-weight: 680; line-height: 1.1; }
 .nav-label { font-size: .72rem; line-height: 1.12; text-align: center; }
 .nav-link:hover { background: var(--surface-raised); color: var(--ink); }
@@ -217,6 +222,7 @@ input[type='checkbox'], input[type='radio'] { width: 1.1rem; height: 1.1rem; mar
   .workspace-nav { position: static; display: grid; justify-content: stretch; padding: 0; gap: .3rem; background: none; border: 0; }
   .nav-link { width: 100%; max-width: none; flex-direction: row; justify-content: start; gap: .7rem; min-height: 44px; padding: .55rem .85rem; }
   .nav-label { font-weight: inherit; font-size: .87rem; text-align: start; line-height: 1.25; }
+  .nav-review-count { position: static; margin-inline-start: auto; font-size: .75rem; }
   .nav-link[aria-current=page]::before { content: ''; width: 3px; height: 1.1rem; position: absolute; inset-inline-start: -.85rem; background: var(--coral); border-radius: 3px; }
   .account-identity { position: relative; margin-top: auto; padding: 1rem .4rem .2rem; border-top: 1px solid var(--line); }
   .account-controls { display: grid; flex: 1; }

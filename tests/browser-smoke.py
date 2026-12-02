@@ -183,6 +183,7 @@ def run(args):
                     assert page.evaluate("document.activeElement.id === 'main-content'")
                     check_no_private_data(page, owner_home=True)
                 else:
+                    expect(page.get_by_role('button', name='Поиск и действия')).to_have_count(0)
                     page.screenshot(path=str(args.output / 'mechanic-workspace.png'), full_page=True)
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 sign_out(page)

@@ -66,6 +66,62 @@ def finish_context(context, errors, live):
     context.close()
 
 
+def check_quick_access(browser, base):
+    archived = {**order(82), 'status': 'closed', 'closed_at': '2026-10-28T11:00:00Z'}
+    custom = {'id': 'cccccccc-cccc-4ccc-8ccc-000000000082', 'vehicle': 'Кастомный седан', 'visit_date': '2026-10-30',
+              'status': 'open', 'version': 1, 'services': 'Полировка', 'payments': [], 'allocations': []}
+    for width in (320, 1440):
+        context, page, errors, live = smoke.new_page(browser, {'orders': [archived], 'customOrders': [custom]},
+                                                     {'width': width, 'height': 850})
+        home = base + '/index.html#home?week=2026-10-26'
+        page.goto(home)
+        launch = page.get_by_role('button', name='Поиск и действия')
+        panel = page.get_by_role('dialog', name='Поиск и действия')
+        field = panel.get_by_role('searchbox')
+        launch.click()
+        expect(field).to_be_focused()
+        field.fill('автомобиля с таким именем нет')
+        expect(panel.get_by_role('status')).to_have_text('Заказы не найдены.')
+        field.fill(archived['order_number'])
+        field.press('Enter')
+        card = page.get_by_role('dialog', name='Карточка заказа')
+        expect(card).to_contain_text(archived['vehicle'])
+        expect(panel).to_have_count(0)
+        page.keyboard.press('Escape')
+        expect(page).to_have_url(home)
+        expect(launch).to_be_focused()
+        launch.click()
+        field.fill(custom['vehicle'])
+        panel.get_by_role('link', name=custom['vehicle'], exact=False).click()
+        expect(card).to_contain_text(custom['vehicle'])
+        card.get_by_role('button', name='Цены', exact=True).click()
+        expect(card.get_by_role('button', name='Цены', exact=True)).to_have_attribute('aria-pressed', 'true')
+        page.go_back()
+        expect(page).to_have_url(home)
+        expect(launch).to_be_focused()
+        for action, target in [('Распределение оплаты', '#pay'), ('Учёт бизнеса', '#ledger'),
+                               ('Подключения таблиц', '#sheets'), ('Отчёт по работам', '#reports/activity'),
+                               ('Новый кастомный заказ', '#orders/custom-new')]:
+            launch.click()
+            panel.get_by_role('link', name=action, exact=True).click()
+            expect(page).to_have_url(base + '/index.html' + target)
+            expect(panel).to_have_count(0)
+        draft_vehicle = page.get_by_label('Автомобиль', exact=True)
+        draft_vehicle.fill('Несохранённый заказ')
+        launch.click()
+        field.fill(archived['order_number'])
+        panel.get_by_role('link', name=archived['vehicle'], exact=False).click()
+        expect(card).to_contain_text(archived['vehicle'])
+        page.keyboard.press('Escape')
+        expect(page).to_have_url(base + '/index.html#orders/custom-new')
+        expect(draft_vehicle).to_have_value('Несохранённый заказ')
+        launch.click()
+        page.keyboard.press('Escape')
+        expect(launch).to_be_focused()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        finish_context(context, errors, live)
+
+
 def fill_order(page, vehicle='Synthetic new vehicle', source='owner'):
     page.get_by_role('link', name='Новый заказ', exact=True).click()
     page.get_by_role('combobox', name='Модель автомобиля', exact=True).select_option('manual')
@@ -160,6 +216,8 @@ def run(args):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium, headless=True, args=['--no-sandbox'])
         try:
+            check_quick_access(browser, base)
+            passed.append('Owner can open orders and tools from quick access on desktop and mobile, then return to the opener')
             check_preloaded_workspace(browser, base)
             passed.append('Owner navigation reuses preloaded data and archived URLs lead to the journal with permanent deletion')
             check_drawer_return(browser, base)

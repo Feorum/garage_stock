@@ -290,7 +290,13 @@ export function createClient() {
       source.version += 1;
       return { data: clone(source), error: null };
     }
-    if (name === 'garage_custom_orders') return owner ? { data: clone(fixture.customOrders || []), error: null } : errorResult('Owner access required.', '42501');
+    if (name === 'garage_custom_orders') {
+      if (!owner) return errorResult('Owner access required.', '42501');
+      const custom = fixture.customOrders || [];
+      if (!args.p_order_id) return { data: clone(custom), error: null };
+      const record = custom.find(item => item.id === args.p_order_id);
+      return record ? { data: clone(record), error: null } : errorResult('Order unavailable.', '42501');
+    }
     if (name === 'garage_owner_order_note' || name === 'garage_save_owner_order_note') {
       const source = args.p_custom ? fixture.customOrders || [] : orders;
       if (!owner || !source.some(order => order.id === args.p_order_id)) return errorResult('Order unavailable.', '42501');
