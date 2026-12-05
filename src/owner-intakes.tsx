@@ -41,7 +41,8 @@ export function ManagerIntakes({ intakes, failed, retry, attention = false }: {
 
   const Heading = attention ? 'h3' : 'h2';
   return <section class="owner-intakes" aria-labelledby="owner-intakes-heading">
-    <Heading id="owner-intakes-heading">Заявки менеджеров</Heading>
+    <Heading id="owner-intakes-heading">Заявки менеджеров{attention && !failed && intakes &&
+      <span aria-hidden="true"> · {pending.length}</span>}</Heading>
     {failed ? <p class="notice" role="alert">Не удалось загрузить заявки менеджеров.{' '}
       <button type="button" class="button" onClick={retry}>Повторить загрузку заявок</button>
     </p> : pending.length ? <ul class="owner-intake-list">{pending.map(({ intake, vehicle, day }) => {

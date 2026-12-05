@@ -38,7 +38,7 @@ def exercise_owner_order(db, directory, chromium, owner, first, second):
                 panel = page.get_by_role('region', name='Подробности заказа')
                 expect(panel.get_by_role('heading', name=vehicle)).to_be_visible()
                 panel.get_by_role('button', name='Изменить заказ', exact=True).click()
-                rates = panel.get_by_role('region', name='Цены и выплаты', exact=True)
+                rates = panel.get_by_role('region', name='Цены и начисления', exact=True)
                 for name in ['Андрей', 'Миша']:
                     expect(rates.get_by_text(name + ' · Назначено', exact=True)).to_be_visible()
                 page.get_by_label('Цвет (необязательно)', exact=True).fill('Белый')

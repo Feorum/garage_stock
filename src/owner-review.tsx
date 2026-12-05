@@ -5,6 +5,7 @@ import { errorText, isConflict, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
 import { participants, taskName } from './shift-model';
 import type { Client } from './workspace-types';
+import { uncertainWrite } from './workspace-rpc';
 import './owner-review.css';
 
 export interface ReviewRate {
@@ -13,9 +14,20 @@ export interface ReviewRate {
   effective_kopeks: number | null;
 }
 
-type Action = 'close' | 'return';
+export function canVerify(order: OwnerOrder) {
+  const flow = order.vehicle_workflow;
+  if (order.status !== 'published') return false;
+  if (flow) return flow.can_close && flow.completed_count > 0 && flow.unfinished_count === 0;
+  return order.tasks.some(t => t.status === 'completed') &&
+    order.tasks.every(t => t.status === 'completed' || t.status === 'cancelled');
+}
+
+export function readyForClosure(order: OwnerOrder) {
+  return order.vehicle_workflow?.state === 'review' && canVerify(order);
+}
+
 interface Decision {
-  action: Action;
+  closure?: { token: string; acknowledged: boolean };
   version: number;
   note: string;
   requestId: string;
@@ -36,14 +48,18 @@ function displayPrice(value: number | null | undefined, loading: boolean) {
   return value !== undefined && Number.isSafeInteger(value) ? money(value) : 'Цена недоступна';
 }
 
-export function ReviewCard({ order, rates, loadingPrices, current, client, refresh }: Props) {
-  const flow = order.vehicle_workflow!;
-  const jobs = order.tasks.filter(task => task.status === 'completed');
-  const amounts = new Map(rates?.map(rate => [rate.task_id, rate.effective_kopeks]));
-  const day = orderDay(order);
-  const handoffNote = flow.handoff_note?.trim();
+interface ActionProps extends Pick<Props, 'order' | 'current' | 'client' | 'refresh'> {
+  verification?: {
+    closure: Decision['closure'];
+    invalidate(conflict: boolean): void;
+  };
+}
+
+export function ReviewActions({ order, current, client, refresh, verification }: ActionProps) {
+  const canReturn = order.vehicle_workflow?.can_return;
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [closeNote, setCloseNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<Decision | null>(null);
   const [acceptedVersion, setAcceptedVersion] = useState<number | null>(null);
@@ -56,7 +72,7 @@ export function ReviewCard({ order, rates, loadingPrices, current, client, refre
   const returning = draftVersion !== null;
   const stale = (returning && draftVersion !== order.version) || conflict !== null;
   const locked = busy || !current || acceptedVersion === order.version;
-  const complete = flow.can_close && flow.completed_count > 0 && flow.unfinished_count === 0;
+  const complete = canVerify(order);
 
   useLayoutEffect(() => {
     if (returning) noteField.current?.focus();
@@ -70,26 +86,33 @@ export function ReviewCard({ order, rates, loadingPrices, current, client, refre
     setBusy(true);
     setError('');
     try {
-      const result = await client.rpc('garage_vehicle_action', {
-        p_order_id: order.id, p_action: decision.action, p_expected_version: decision.version,
+      const result = await client.rpc(decision.closure ? 'garage_close_review' : 'garage_vehicle_action', {
+        p_order_id: order.id, p_expected_version: decision.version,
         p_note: decision.note, p_request_id: decision.requestId,
+        ...(decision.closure
+          ? { p_expected_token: decision.closure.token, p_acknowledge_missing: decision.closure.acknowledged }
+          : { p_action: 'return' }),
       });
       if (result.error) throw { ...result.error, status: result.status };
+      if (decision.closure && (result.data?.order_id !== order.id || result.data?.state !== 'closed'))
+        throw new Error('Missing close receipt');
       setAcceptedVersion(decision.version);
       setUncertain(null);
       setDraftVersion(null);
       setNote('');
-      refresh(decision.action === 'close' ? 'Заказ закрыт.' : 'Заказ возвращён в работу.');
+      refresh(decision.closure ? 'Заказ закрыт.' : 'Заказ возвращён в работу.');
     } catch (failure) {
       const issue = failure as { code?: string; status?: number; message?: string };
-      if (!issue?.code || (issue.status ?? 0) >= 500 || /network|fetch|timeout|connection|lost/i.test(issue.message || '')) {
+      if (uncertainWrite(issue)) {
         setUncertain(decision);
         setError('Ответ не получен. Проверьте отправку.');
       } else {
         setUncertain(null);
-        if (isConflict(issue)) setConflict(decision.version);
-        else setError(/without financial information/i.test(issue.message || '')
-          ? 'Укажите в комментарии только сведения о работе.' : errorText(issue));
+        if (/without financial information/i.test(issue.message || ''))
+          setError('Укажите в комментарии только сведения о работе.');
+        else if (decision.closure) verification?.invalidate(isConflict(issue));
+        else if (isConflict(issue)) setConflict(decision.version);
+        else setError(errorText(issue));
       }
       refresh();
     } finally {
@@ -98,21 +121,60 @@ export function ReviewCard({ order, rates, loadingPrices, current, client, refre
     }
   }
 
-  function decide(action: Action) {
-    if (locked || stale || uncertain || (action === 'close' ? !complete : !flow.can_return)) return;
-    void send({ action, version: order.version, note: action === 'return' ? note.trim() : '', requestId: crypto.randomUUID() });
+  function decide(action: 'close' | 'return') {
+    if (locked || stale || uncertain) return;
+    const closure = action === 'close' ? verification?.closure : undefined;
+    if (action === 'close' ? !complete || !closure : !canReturn) return;
+    void send({ closure, version: order.version, note: (closure ? closeNote : note).trim(), requestId: crypto.randomUUID() });
   }
 
-  return <article class={'owner-board-card owner-review-card ' + weekdayClass(day)} data-order-id={order.id}>
-    <a class="owner-review-title" href={'#orders/' + encodeURIComponent(order.id)}>
-      <h2>{order.vehicle}</h2>
-      <p class="owner-review-meta">
-        {order.colour && <span>{order.colour}</span>}
-        {day ? <span>{day === order.planned_date ? 'Запись' : 'Срок'} · <time dateTime={day}>{formatOrderDay(day)}</time></span>
-          : <span>Дата записи не указана</span>}
-      </p>
-      {flow.unfinished_count > 0 && <p class="owner-review-incomplete">Осталось работ · {flow.unfinished_count}</p>}
-    </a>
+  return <fieldset class="owner-review-controls" disabled={locked} aria-busy={busy}>
+      <legend class="sr-only">Решение по заказу {order.vehicle}</legend>
+      {verification && !returning && !uncertain && <details class="order-handoff-history">
+        <summary>Комментарий к закрытию</summary>
+        <textarea aria-label="Комментарий к закрытию" maxLength={1000} value={closeNote}
+          onInput={event => setCloseNote(event.currentTarget.value)} />
+      </details>}
+      {uncertain ? <button type="button" class="button" onClick={() => void send(uncertain)}>Проверить отправку</button> :
+        returning ? <form onSubmit={event => { event.preventDefault(); decide('return'); }}>
+          <label>Комментарий механику (необязательно)
+            <textarea ref={noteField} maxLength={1000} value={note} onInput={event => setNote(event.currentTarget.value)} />
+          </label>
+          <div class="work-decisions">
+            <button class="button" type="button" onClick={() => {
+              restoreFocus.current = true;
+              setDraftVersion(null); setNote(''); setError('');
+            }}>Отмена</button>
+            <button class="button button-primary" type="submit" disabled={stale || !canReturn}>Вернуть в работу</button>
+          </div>
+        </form> : <div class="work-decisions">
+          {canReturn && <button ref={returnButton} type="button" class="button" disabled={stale}
+            onClick={() => { setError(''); setDraftVersion(order.version); }}>На доработку</button>}
+          {complete && (verification
+            ? <button type="button" class="button button-primary" disabled={stale || !verification.closure}
+                onClick={() => decide('close')}>Закрыть заказ</button>
+            : <a class="button button-primary" href={'#orders/' + encodeURIComponent(order.id)}>Сверить</a>)}
+        </div>}
+      {stale && !uncertain && <div class="owner-review-warning" role="alert">
+        <p>Заказ изменился. Проверьте обновлённые работы.</p>
+        <button class="button" type="button" onClick={() => {
+          if (conflict === order.version) { refresh(); return; }
+          setConflict(null);
+          if (returning) setDraftVersion(order.version);
+        }}>{conflict === order.version ? 'Обновить заказ' : 'Использовать актуальную версию'}</button>
+      </div>}
+      {busy && <p role="status">Сохраняем решение…</p>}
+      {error && <p class="owner-review-warning" role="alert">{error}</p>}
+    </fieldset>;
+}
+
+export function ReviewJobs({ order, rates, loadingPrices }: {
+  order: OwnerOrder; rates?: { task_id?: string; effective_kopeks?: number | null }[]; loadingPrices: boolean;
+}) {
+  const jobs = order.tasks.filter(task => task.status === 'completed');
+  const amounts = new Map(rates?.map(rate => [rate.task_id, rate.effective_kopeks]));
+  const handoffNote = order.vehicle_workflow?.handoff_note?.trim();
+  return <>
     {jobs.length ? <ul class="owner-review-jobs" aria-label="Выполненные работы и цены">
       {jobs.map(task => {
         const team = participants(task).filter(person => person.status === 'confirmed');
@@ -133,36 +195,25 @@ export function ReviewCard({ order, rates, loadingPrices, current, client, refre
       <h3>Комментарий механика</h3>
       <p>{handoffNote}</p>
     </section>}
-    <fieldset class="owner-review-controls" disabled={locked} aria-busy={busy}>
-      <legend class="sr-only">Решение по заказу {order.vehicle}</legend>
-      {uncertain ? <button type="button" class="button" onClick={() => void send(uncertain)}>Проверить отправку</button> :
-        returning ? <form onSubmit={event => { event.preventDefault(); decide('return'); }}>
-          <label>Комментарий механику (необязательно)
-            <textarea ref={noteField} maxLength={1000} value={note} onInput={event => setNote(event.currentTarget.value)} />
-          </label>
-          <div class="work-decisions">
-            <button class="button" type="button" onClick={() => {
-              restoreFocus.current = true;
-              setDraftVersion(null); setNote(''); setError('');
-            }}>Отмена</button>
-            <button class="button button-primary" type="submit" disabled={stale || !flow.can_return}>Вернуть в работу</button>
-          </div>
-        </form> : <div class="work-decisions">
-          {flow.can_return && <button ref={returnButton} type="button" class="button" disabled={stale}
-            onClick={() => { setError(''); setDraftVersion(order.version); }}>На доработку</button>}
-          {complete && <button type="button" class="button button-primary" disabled={stale}
-            onClick={() => decide('close')}>Подтвердить</button>}
-        </div>}
-      {stale && !uncertain && <div class="owner-review-warning" role="alert">
-        <p>Заказ изменился. Проверьте обновлённые работы.</p>
-        <button class="button" type="button" onClick={() => {
-          if (conflict === order.version) { refresh(); return; }
-          setConflict(null);
-          if (returning) setDraftVersion(order.version);
-        }}>{conflict === order.version ? 'Обновить заказ' : 'Использовать актуальную версию'}</button>
-      </div>}
-      {busy && <p role="status">Сохраняем решение…</p>}
-      {error && <p class="owner-review-warning" role="alert">{error}</p>}
-    </fieldset>
+  </>;
+}
+
+export function ReviewCard(props: Props) {
+  const { order } = props;
+  const day = orderDay(order);
+  const remaining = order.vehicle_workflow!.unfinished_count;
+  return <article class={'owner-board-card owner-review-card ' + weekdayClass(day)} data-order-id={order.id}>
+    <a class="owner-review-title" href={'#orders/' + encodeURIComponent(order.id)}>
+      <h2>{order.vehicle}</h2>
+      <p class="owner-review-meta">
+        {order.order_number && <span>{order.order_number}</span>}
+        {order.colour && <span>{order.colour}</span>}
+        {day ? <span>{day === order.planned_date ? 'Запись' : 'Срок'} · <time dateTime={day}>{formatOrderDay(day)}</time></span>
+          : <span>Дата записи не указана</span>}
+      </p>
+      {remaining > 0 && <p class="owner-review-incomplete">Осталось работ · {remaining}</p>}
+    </a>
+    <ReviewJobs {...props} />
+    <ReviewActions {...props} />
   </article>;
 }

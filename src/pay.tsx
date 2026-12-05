@@ -104,7 +104,7 @@ function Worklist({ client, recordId }: { client: GarageClient; recordId?: strin
         <span>{share.name} {share.former && <small>(прежний участник)</small>}</span>
         <span>{money(share.kopeks)}</span>
       </li>)}</ul>}
-      {item.order_payroll ? <a class="button" href={'#orders/' + encodeURIComponent(item.order_id!) + '/payroll'}>Открыть выплаты по заказу</a> : editing === item.task_id ? <PayEditor item={item} client={client} unavailable={item.task_id === removed?.task_id} reloadItem={async () => {
+      {item.order_payroll ? <a class="button" href={'#orders/' + encodeURIComponent(item.order_id!) + '/payroll'}>Открыть расчёт по заказу</a> : editing === item.task_id ? <PayEditor item={item} client={client} unavailable={item.task_id === removed?.task_id} reloadItem={async () => {
         const next = await store.pay.read(true);
         const current = next.find(row => row.task_id === item.task_id);
         return current ?? null;

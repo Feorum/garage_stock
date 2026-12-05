@@ -1,13 +1,12 @@
 const OWNER = [
+  { id: 'shift', label: 'К закрытию', icon: 'review' },
   { id: 'home', label: 'Главная', icon: 'home' },
-  { id: 'shift', label: 'На проверке', icon: 'review' },
   { id: 'orders', label: 'Все заказы', icon: 'orders' },
   { id: 'reports', label: 'Отчёты и история', icon: 'book' },
   { id: 'mechanics', label: 'Механики', icon: 'team' },
 ];
 const MECHANIC = [
-  { id: 'shift', label: 'Заказы владельца', icon: 'B' },
-  { id: 'manager-orders', label: 'Заказы менеджеров', icon: 'G' },
+  { id: 'my-work', label: 'Мои работы', icon: 'orders' },
   { id: 'history', label: 'История', icon: 'history' },
 ];
 const OWNER_TOOLS = {
@@ -35,13 +34,13 @@ export function resolveRoute(role, hash = '') {
     if (id === 'shift' && rawRecord) id = 'orders';
     if (id === 'orders' && ['tools', 'attention'].includes(rawRecord)) rawRecord = undefined;
   }
+  if (role === 'mechanic' && ['shift', 'assigned', 'manager-orders'].includes(id)) id = 'my-work';
   const sections = getSections(role);
   const tool = role === 'admin' && Object.hasOwn(OWNER_TOOLS, id) ? OWNER_TOOLS[id] : undefined;
-  const legacy = role === 'mechanic' && ['assigned', 'my-work'].includes(id);
   const match = sections.find(item => item.id === (tool?.tab || id));
   const section = match || sections[0];
-  const record = !['home', 'mechanics'].includes(match?.id) && (match || legacy) && /^[A-Za-z0-9_-]{1,100}$/.test(rawRecord || '') ? rawRecord : undefined;
-  const routeId = (tool || legacy) ? id : section?.id;
+  const record = !['home', 'mechanics'].includes(match?.id) && match && /^[A-Za-z0-9_-]{1,100}$/.test(rawRecord || '') ? rawRecord : undefined;
+  const routeId = tool ? id : section?.id;
   return { section, id: routeId, record, view, query, label: tool?.label || section?.label };
 }
 export function resolveSection(role, hash = '') { return resolveRoute(role, hash).section; }

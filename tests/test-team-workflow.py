@@ -56,6 +56,7 @@ RPC = {
     'garage_custom_orders', 'garage_save_custom_order', 'garage_delete_order', 'garage_permanently_delete_order',
     'garage_owner_order_note', 'garage_save_owner_order_note',
     'garage_order_payroll', 'garage_save_order_payroll', 'garage_mechanic_rates', 'garage_save_mechanic_rate',
+    'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
 }
 PARAM_TYPES = {
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
@@ -76,6 +77,7 @@ PARAM_TYPES = {
     'p_prep_ids': 'uuid[]', 'p_heat_ids': 'uuid[]', 'p_expected_token': 'text',
     'p_reserve_kopeks': 'bigint', 'p_additional_kopeks': 'bigint', 'p_effective_date': 'date',
     'p_rate_bp': 'integer', 'p_expected_rate_bp': 'integer',
+    'p_acknowledge_missing': 'boolean',
 }
 
 
@@ -198,7 +200,8 @@ class Database:
             match = re.search(r'ERROR:\s+([0-9A-Z]{5}): (.*)', error.stderr)
             if not match:
                 raise
-            return {'data': None, 'error': {'code': match.group(1), 'message': match.group(2)}}
+            return {'data': None, 'status': 500 if match.group(1) == '40001' else 400,
+                    'error': {'code': match.group(1), 'message': match.group(2)}}
 
 
 def create(db, vehicle):
@@ -340,11 +343,17 @@ def check_inline_work(db):
     before_private = db.sql(revision, {'id': C})
     private = db.rpc(OWNER, 'garage_save_team_order', p_mode='new', p_id=None, p_expected_version=None,
                      p_order={'source':'owner','vehicle':'Личная отметка','vehicle_group_code':'VG02'},
-                     p_tasks=[{'work_code':'W01','assigned_to':A,'mechanic_ids':[A]}], p_request_id=str(uuid4()))
+                     p_tasks=[{'work_code':'W01','assigned_to':A,'mechanic_ids':[A]},
+                              {'work_code':'W09','assigned_to':B,'mechanic_ids':[B]}], p_request_id=str(uuid4()))
     mine = next(row for row in db.rpc(A, 'garage_list_orders') if row['id'] == private['order_id'])
     assert mine['tasks'][0]['can_check_work'] and not order(db, C, 'Личная отметка')
     expect_rejection(lambda: db.rpc(C, 'garage_check_work', p_task_id=mine['tasks'][0]['id'], p_request_id=str(uuid4())))
     db.rpc(A, 'garage_check_work', p_task_id=mine['tasks'][0]['id'], p_request_id=str(uuid4()))
+    mine = order(db, A, 'Личная отметка')
+    assert len(mine['tasks']) == 1 and mine['vehicle_workflow']['unfinished_count'] == 0
+    assert mine['vehicle_workflow']['has_unfinished_work']
+    assert 'has_unfinished_work' not in order(db, B, 'Личная отметка')['vehicle_workflow']
+    assert db.transport(C, 'garage_order_timeline', {'p_order_id': mine['id']})['error']['code'] == '42501'
     assert db.sql(revision, {'id': C}) == before_private
     print('Passed simultaneous check-off, one completion/pay item, distinct credit, receipt replay, private eligibility and scoped notification rows.')
 
@@ -466,6 +475,47 @@ def check_order_payroll_race(db):
     assert db.sql(prefix + "select jsonb_array_length(garage_order_payroll(:'order_id')->'history'); commit;", params) == '1'
 
 
+def check_review_race(db):
+    label = create(db, 'Новая ставка во время сверки')
+    record = order(db, C, label)
+    oid = record['id']
+    db.rpc(C, 'garage_check_work', p_task_id=record['tasks'][0]['id'], p_request_id=str(uuid4()))
+    db.rpc(C, 'garage_submit_work', p_order_id=oid, p_expected_version=order(db, C, label)['version'],
+           p_request_id=str(uuid4()))
+    snapshot = db.rpc(OWNER, 'garage_review_snapshot', p_order_id=oid)
+    assert snapshot['requires_acknowledgement'] and snapshot['payroll']['missing_rates']
+    args = {'p_order_id': oid, 'p_expected_version': snapshot['order_version'],
+            'p_expected_token': snapshot['token'], 'p_request_id': str(uuid4()), 'p_acknowledge_missing': False}
+    assert db.transport(OWNER, 'garage_close_review', args)['error']['code'] == '22023'
+    args['p_acknowledge_missing'] = True
+    start = Barrier(2)
+
+    def insert_rate():
+        start.wait(timeout=10)
+        db.rpc(OWNER, 'garage_save_mechanic_rate', p_mechanic_id=C, p_rate_bp=2000,
+               p_effective_date='2000-01-01', p_expected_rate_bp=None, p_request_id=str(uuid4()))
+
+    with ThreadPoolExecutor(max_workers=1) as sessions:
+        writer = sessions.submit(insert_rate)
+        start.wait(timeout=10)
+        result = db.transport(OWNER, 'garage_close_review', args)
+        writer.result()
+    if result['error']:
+        assert result['error']['code'] == '40001', result
+        assert order(db, OWNER, label)['status'] == 'published'
+        snapshot = db.rpc(OWNER, 'garage_review_snapshot', p_order_id=oid)
+        assert not snapshot['requires_acknowledgement']
+        args.update(p_expected_token=snapshot['token'], p_request_id=str(uuid4()), p_acknowledge_missing=False)
+        result = db.transport(OWNER, 'garage_close_review', args)
+    assert result['data']['state'] == 'closed'
+    assert db.rpc(OWNER, 'garage_close_review', **args) == result['data']
+    assert db.transport(OWNER, 'garage_close_review', {**args, 'p_note': 'Другое решение'})['error']
+    saved, = db.rpc(OWNER, 'garage_order_payroll', p_order_id=oid)['history']
+    for field in ('total_kopeks', 'reserve_kopeks', 'additional_kopeks', 'people'):
+        assert saved[field] == snapshot['payroll'][field], field
+    print('Passed concurrent rate insertion and review, exact payroll capture and idempotent closure.')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sql-only', action='store_true')
@@ -489,6 +539,7 @@ if __name__ == '__main__':
             check_inline_work(database)
             check_undo_handoff_race(database)
             check_order_payroll_race(database)
+            check_review_race(database)
             if not args.sql_only:
                 from team_browser import exercise_browser
                 from owner_browser import exercise_owner_order

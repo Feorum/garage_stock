@@ -1,7 +1,7 @@
 import type { ComponentChildren, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { OwnerOrders } from './owner-orders';
-import { ReviewCard } from './owner-review';
+import { readyForClosure, ReviewCard } from './owner-review';
 import { orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
 import { Reports } from './reports';
 import { participants, taskName, type Task } from './shift-model';
@@ -13,7 +13,7 @@ import { compareOrderDays, formatOrderDay, newestFirst, orderDay, weekdayClass, 
 import './owner-workspace.css';
 import { CustomOrderError, CustomOrderPage } from './owner-custom-orders';
 import { lastDayOfWeek, parseDashboardScope } from './dashboard-model';
-import { isPendingManagerIntake, ManagerIntakes } from './owner-intakes';
+import { ManagerIntakes } from './owner-intakes';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
 import { ownerReportTools } from './navigation.js';
@@ -125,12 +125,10 @@ export function TabWidgets({ tab }: { tab: string }) {
 export function OwnerReviewCount() {
   const store = useOwnerData();
   const orders = useResource(store.orders);
-  const intakes = useResource(store.intakes);
-  const count = orders.data && intakes.data && !orders.failed && !intakes.failed
-    ? orders.data.filter(needsReview).length + intakes.data.filter(isPendingManagerIntake).length : 0;
+  const count = orders.data && !orders.failed ? orders.data.filter(readyForClosure).length : 0;
   return <>
     {count > 0 && <span class="nav-review-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
-    <span class="sr-only" id="nav-review-status">{count > 0 && 'Ожидают проверки · ' + count}</span>
+    <span class="sr-only" id="nav-review-status">{count > 0 && 'Готовы к закрытию · ' + count}</span>
   </>;
 }
 
@@ -168,16 +166,20 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     if (!week) return true;
     const date = orderDay(order);
     return date >= week && date <= weekEnd;
-  }) : closed;
+  }) : [];
+  const groups = [
+    { label: 'Готовы к закрытию', orders: queue.filter(readyForClosure) },
+    { label: 'Требуют доработки', orders: queue.filter(order => !readyForClosure(order)) },
+  ];
   const journal = section === 'orders' || section === 'home';
   const intakeList = showIntakes && <ManagerIntakes intakes={intakes} failed={intakeError}
     retry={refreshReview} attention={review} />;
 
   return <div class="owner-board">
-    <div class={'owner-board-heading' + (section === 'home' ? ' home-board-heading' : '')}>
-      <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Главная' : review ? 'На проверке'
+    <div class={'owner-board-heading' + (section === 'home' || review ? ' home-board-heading' : '')}>
+      <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Главная' : review ? 'К закрытию'
         : section === 'orders' ? title || 'Все заказы' : 'Отчёты и история'}</h1>
-      {section === 'home' && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
+      {(section === 'home' || review) && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
     </div>
     {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
       {ownerReportTools.map(({ href, label }) => <a key={href} href={href}>{label}</a>)}
@@ -186,7 +188,7 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     {(error || priceError) && <p role="alert" class="notice">{error ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить цены работ.'}{' '}
       <button class="button" type="button" onClick={() => refreshReview()}>Повторить</button></p>}
     {!orders && !error && <p role="status">Загружаем заказы…</p>}
-    {section !== 'home' && !(section === 'orders' && scoped) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
+    {section !== 'home' && !review && !(section === 'orders' && scoped) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
       renderMonthly={section === 'reports' ? opts => orders && <MonthlyReport {...opts} closed={closed}
         prices={prices} priceError={priceError} /> : undefined} />}
     {journal && <>
@@ -196,22 +198,24 @@ function Board({ client, section, query = '', viewId, title }: Props) {
         : <DashboardOrderList orders={rows} query={query} />)
         : section === 'orders' && <a class="button button-primary" href="#orders/new">Новый заказ</a>}
     </>}
-    {review && <section class="owner-attention" aria-labelledby="owner-attention-heading">
-      <header class="owner-attention-heading">
-        <h2 id="owner-attention-heading">Требует внимания</h2>
-        <div class="owner-attention-period">{week ? <>
-          <span><time dateTime={week}>{formatOrderDay(week)}</time> — <time dateTime={weekEnd}>{formatOrderDay(weekEnd)}</time></span>
-          <a href="#shift">За все даты</a>
-        </> : <span>За все даты</span>}</div>
-      </header>
-      <section class="owner-attention-group" aria-labelledby="owner-transfers-heading">
-        <h3 id="owner-transfers-heading">Передачи механиков</h3>
-        {orders && (queue.length ? <div class="owner-board-list">{queue.map(order =>
-          <ReviewCard key={order.id} order={order} rates={prices?.get(order.id)?.tasks} loadingPrices={!priceError && !prices}
-            client={client} current={!error && online} refresh={refreshReview} />)}</div>
-          : <p class="owner-board-empty">Нет заказов на проверке.</p>)}
+    {review && <section class="owner-attention" aria-label="Требует внимания">
+      {week && <div class="owner-attention-period">
+        <span><time dateTime={week}>{formatOrderDay(week)}</time> — <time dateTime={weekEnd}>{formatOrderDay(weekEnd)}</time></span>
+        <a href="#shift">За все даты</a>
+      </div>}
+      <section class="owner-attention-group" aria-label="Передачи механиков">
+        {orders && !error && !queue.length && <p class="owner-board-empty">Нет заказов на проверке.</p>}
+        {groups.filter(group => group.orders.length > 0).map(group =>
+          <section class="owner-attention-group" aria-label={group.label} key={group.label}>
+            <h3>{group.label}{!error && <span> · {group.orders.length}</span>}</h3>
+            <div class="owner-board-list">{group.orders.map(order =>
+              <ReviewCard key={order.id} order={order} rates={priceError ? undefined : prices?.get(order.id)?.tasks}
+                loadingPrices={!priceError && !prices} client={client} current={!error && online} refresh={refreshReview} />)}
+            </div>
+          </section>)}
       </section>
       {intakeList}
+      <OwnerTabWidgets tab={section} orders={rows} />
     </section>}
     {orders && section === 'reports' && <>
       <h2 class="owner-history-title">История заказов</h2>

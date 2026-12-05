@@ -49,7 +49,7 @@ def exercise_order_pay(db, directory, chromium, owner, first, second):
                     assert all(b for b in bounds) and bounds[0]['x'] < bounds[1]['x'] < bounds[2]['x'], bounds
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     expect(gift.get_by_role('button', name='Распределить', exact=True)).to_have_count(0)
-                    job.get_by_role('link', name='К выплатам заказа').click()
+                    job.get_by_role('link', name='К расчёту заказа').click()
                     expect(page).to_have_url(url + '/payroll')
                     payroll = page.locator('.order-payroll')
                     for name, value in [('Андрей', '12,51'), ('Миша', '4,03')]:

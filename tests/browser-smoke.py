@@ -154,8 +154,8 @@ def run(args):
         try:
             # Both roles load only their own workspace navigation.
             for role, name, expected_links, forbidden in [
-                ('admin', 'Test Owner', ['Главная', 'На проверке', 'Все заказы', 'Отчёты и история', 'Механики'], 'История'),
-                ('mechanic', 'Test Mechanic', ['Заказы владельца', 'Заказы менеджеров', 'История'], 'Отчёты'),
+                ('admin', 'Test Owner', ['К закрытию', 'Главная', 'Все заказы', 'Отчёты и история', 'Механики'], 'История'),
+                ('mechanic', 'Test Mechanic', ['Мои работы', 'История'], 'Отчёты'),
             ]:
                 viewport = {'width': 320, 'height': 844} if role == 'mechanic' else None
                 context, page, errors, live = new_page(browser, {'profile': {'name': name, 'role': role}}, viewport)
@@ -177,6 +177,8 @@ def run(args):
                     page.screenshot(path=str(args.output / 'owner-workspace.png'), full_page=True)
                     expect(page.get_by_role('link', name='Approved works', exact=True)).to_have_count(0)
                     page.evaluate("location.hash = '#catalogue'")
+                    expect(page.get_by_role('heading', name='К закрытию', exact=True)).to_be_visible()
+                    nav.get_by_role('link', name='Главная', exact=True).click()
                     expect(page.get_by_role('heading', name='Главная', exact=True)).to_be_visible()
                     page.get_by_role('link', name='Перейти к содержимому', exact=True).evaluate('link => link.click()')
                     expect(nav.get_by_role('link', name='Главная', exact=True)).to_have_attribute('aria-current', 'page')
@@ -192,6 +194,15 @@ def run(args):
                 expect(page.get_by_text(name, exact=True)).to_have_count(0)
                 passed.append(role + ' role, route guard, workspace/privacy and logout')
                 context.close()
+
+            context, page, errors, live = new_page(browser, {'profile': {'name': 'Test Manager', 'role': 'manager'}})
+            page.goto(base + '/index.html#manager-orders')
+            expect(page.get_by_role('heading', name='Не удалось открыть рабочее пространство')).to_be_visible()
+            expect(page.get_by_role('navigation')).to_have_count(0)
+            assert page.evaluate("__garageCalls.every(call => call.method !== 'rpc')")
+            assert not errors and not live, (errors, live)
+            context.close()
+            passed.append('Manager profile cannot open an application workspace')
 
             # Sign-in uses a real form, prevents duplicate submits, and shows useful errors.
             context, page, errors, live = new_page(browser, {
@@ -221,7 +232,7 @@ def run(args):
             page.get_by_label('Пароль', exact=True).fill('not-a-real-password')
             page.get_by_role('button', name='Войти', exact=True).click()
             ready(page, 'Test Mechanic')
-            expect(page.get_by_role('link', name='Заказы владельца', exact=True)).to_be_visible()
+            expect(page.get_by_role('link', name='Мои работы', exact=True)).to_be_visible()
             expect(page.get_by_role('link', name='Отчёты', exact=True)).to_have_count(0)
             check_no_private_data(page)
             assert not errors, errors

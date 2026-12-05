@@ -21,3 +21,25 @@
 .owner-review-warning { margin-top: .5rem; color: var(--warning); }
 .owner-review-warning button { margin-top: .35rem; }
 .owner-review-feedback { margin: 0 0 var(--gap-control); color: var(--green); }
+.owner-closure {
+  display: grid; gap: var(--gap-control); min-width: 0; padding: var(--gap-card);
+  background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.owner-closure :is(.owner-review-controls, .owner-review-jobs, .owner-review-note) { padding-inline: 0; }
+.owner-closure .field-hint { font-size: .82rem; }
+.owner-order-detail .order-facts.review-facts { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+.review-facts > div { min-width: 0; max-width: 100%; }
+.owner-closure .financial-summary dl div, .closing-amounts > div { font-size: .9rem; }
+.owner-closure .order-handoff-history { font-size: .86rem; margin-bottom: .45rem; }
+.closing-amounts > div {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .15rem .6rem;
+}
+.closing-amounts dt { color: var(--ink); overflow-wrap: anywhere; }
+.closing-amounts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.closing-person { padding-inline-start: .6rem; }
+.closing-person dt, .closing-person dd { color: var(--muted); font-size: .86rem; font-weight: 450; }
+.closing-acknowledgement {
+  display: flex; align-items: center; gap: .6rem; min-height: 44px; padding: .55rem;
+  background: var(--warning-soft); color: var(--warning); border-radius: .4rem;
+}
+.owner-attention-group + .owner-attention-group { margin-top: var(--gap-card); }

@@ -31,8 +31,8 @@ export function OwnerOrderEdit({ order, intake, promptGift, refreshOrder, notify
       <summary>Данные и состав работ</summary>
       <OrderEditor {...editor} seed={{ mode: 'edit', order, intake, promptGift }} quoteRevision={priceVersions} />
     </details>}
-    <section class="owner-order-detail owner-edit-financials" aria-label="Цены и выплаты">
-      <h3>Цены и выплаты</h3>
+    <section class="owner-order-detail owner-edit-financials" aria-label="Цены и начисления">
+      <h3>Цены и начисления</h3>
       {priceError ? <p role="alert">
         Не удалось загрузить стоимость работ.{' '}
         <button type="button" class="button" onClick={() => void financials().catch(() => {})}>Повторить расчёт</button>

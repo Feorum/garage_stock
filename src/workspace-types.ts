@@ -4,7 +4,7 @@ export interface Profile {
   color?: string;
   role: 'admin' | 'mechanic';
 }
-export type Navigate = (section: string, recordId?: string) => void;
+export type Navigate = (section: string, recordId?: string, replace?: boolean) => void;
 export type Client = typeof import('./supabase.js').sb;
 
 export function workshopDay(value: Date | string = new Date()) {

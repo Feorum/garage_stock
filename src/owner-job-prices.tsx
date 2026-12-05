@@ -116,7 +116,7 @@ function OrderJob(props: JobProps) {
           {payout && !allocated && payAmount != null && <small>По ставке</small>}
           {!payout && !cancelled && <small>{task.status === 'completed' ? (loaded ? 'Нет расчёта' : '') : 'После выполнения'}</small>}
           {shares?.map(s => <small key={s.mechanic_id}>{s.name} · {money(s.kopeks)}</small>)}
-          {payout?.order_payroll && <a class="job-link" href={'#orders/' + encodeURIComponent(order.id) + '/payroll'}>К выплатам заказа</a>}
+          {payout?.order_payroll && <a class="job-link" href={'#orders/' + encodeURIComponent(order.id) + '/payroll'}>К расчёту заказа</a>}
           {allocated && payout?.version != null && control('history', 'История изменений', 'История')}
         </>}
       </td>

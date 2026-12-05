@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { Order, Task, VehicleWorkflow } from './shift-model';
 import { subscribeBoardUpdates } from './board-updates';
-import { readRpc } from './workspace-rpc';
+import { readRpc, uncertainWrite } from './workspace-rpc';
 import type { Client } from './workspace-types';
 
 export interface BoardTask extends Task {
@@ -10,7 +10,7 @@ export interface BoardTask extends Task {
 }
 export interface BoardOrder extends Order {
   tasks: BoardTask[];
-  vehicle_workflow?: VehicleWorkflow & { can_submit?: boolean };
+  vehicle_workflow?: VehicleWorkflow & { can_submit?: boolean; has_unfinished_work?: boolean };
 }
 
 export function useBoardOrders(client: Client, profileId: string) {
@@ -153,10 +153,7 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
       update(key);
     } catch (cause) {
       const error = cause as { code?: string; message?: string; status?: number };
-      const unknown =
-        !error?.code ||
-        (error.status ?? 0) >= 500 ||
-        /network|fetch|timeout|connection|lost/i.test(error?.message || '');
+      const unknown = uncertainWrite(error);
       let message = 'Не удалось сохранить изменение. Обновите заказы и повторите попытку.';
       if (unknown) message = 'Ответ не получен. Проверьте отправку.';
       else if (error.code === '40001') message = 'Заказ изменился. Проверьте обновлённые работы.';

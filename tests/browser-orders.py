@@ -148,7 +148,7 @@ def check_preloaded_workspace(browser, base):
     page.wait_for_function('names => names.every(n => __garageCalls.some(c => c.name === n))', arg=sources)
     counts = {name: len(rpc_calls(page, name)) for name in sources}
     nav = page.get_by_role('navigation', name='Кабинет владельца')
-    for name in ['Главная', 'На проверке', 'Механики', 'Отчёты и история', 'Все заказы']:
+    for name in ['Главная', 'К закрытию', 'Механики', 'Отчёты и история', 'Все заказы']:
         nav.get_by_role('link', name=name, exact=True).click()
         expect(page.get_by_role('heading', name=name, exact=True, level=1)).to_be_visible()
     assert {name: len(rpc_calls(page, name)) for name in sources} == counts
@@ -344,7 +344,7 @@ def run(args):
             card.get_by_label('Причина', exact=True).fill('Synthetic scope reduction')
             card.get_by_role('button', name='Подтвердить отмену', exact=True).click()
             expect(card.get_by_text('Отменено', exact=True)).to_be_visible()
-            expect(page.get_by_role('button', name='Принять и закрыть заказ', exact=True)).to_have_count(0)
+            expect(page.get_by_role('button', name='Закрыть заказ', exact=True)).to_have_count(0)
             assert page.evaluate('__garageOrderState.orders[0].tasks[0].status') == 'completed'
             finish_context(context, errors, live)
             # The Owner can close this visit only after a mechanic has handed it back.
@@ -353,7 +353,13 @@ def run(args):
                 'handoff_tasks': [{key: t[key] for key in ('id', 'work_name', 'status')} for t in owner_order['tasks']]}
             context, page, errors, live = smoke.new_page(browser, {'orders': [owner_order]})
             page.goto(base + '/index.html#orders/' + owner_order['id'])
-            page.get_by_role('button', name='Принять и закрыть заказ', exact=True).click()
+            drawer = page.get_by_role('dialog', name='Карточка заказа')
+            acknowledge = drawer.get_by_role('checkbox')
+            expect(acknowledge).to_be_visible()
+            close = drawer.get_by_role('button', name='Закрыть заказ', exact=True)
+            expect(close).to_be_disabled()
+            acknowledge.check()
+            close.click()
             page.wait_for_function("__garageOrderState.orders[0].status === 'closed'")
             page.get_by_role('button', name='К списку заказов', exact=True).click()
             expect(page.get_by_role('region', name='Подробности заказа')).to_have_count(0)
@@ -386,7 +392,6 @@ def run(args):
             safe_mechanic(page)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             passed.append('mechanic marks an assigned private service inline without seeing other private orders or finances')
-            page.get_by_role('link', name='Заказы менеджеров', exact=True).click()
             shared_card = open_visit(page, shared['id'])
             row = shared_card.locator(f'[data-task-id="{shared["tasks"][0]["id"]}"]')
             row.get_by_role('checkbox').click()

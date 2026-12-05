@@ -123,7 +123,7 @@ def check_wrapping_steps(browser, base):
                 detail.get_by_role('button', name=tab, exact=True).click()
                 for text in labels:
                     expect(detail.get_by_text(text, exact=True)).to_have_count(0)
-            detail.get_by_role('button', name='Оплата механиков', exact=True).click()
+            detail.get_by_role('button', name='Расчёт механиков', exact=True).click()
             section = detail.locator('.order-payroll')
             expect(section.get_by_text('Всего исполнителям', exact=True)).to_be_visible()
             edit_steps = section.get_by_role('button', name='Выбрать исполнителей подготовки и загрева')
@@ -149,7 +149,7 @@ def run(browser, base):
         page.expose_function('__garageRpcFixture', fixture.rpc)
         page.goto(base + '/index.html#orders/visit')
         section = page.locator('.order-payroll')
-        page.get_by_role('button', name='Оплата механиков', exact=True).click()
+        page.get_by_role('button', name='Расчёт механиков', exact=True).click()
         additional = section.get_by_role('button', name='Изменить сумму · доп прем')
         preliminary = section.get_by_text('Предварительно · начислится при закрытии', exact=True)
         expect(additional).to_contain_text('24,00')
@@ -171,10 +171,10 @@ def run(browser, base):
         assert not fixture.saves
         start.click()
         inline_field.fill('235,00')
-        expect(section.get_by_text(re.compile(r'После сохранения выплаты превысят потолок на 10,00'))).to_be_visible()
+        expect(section.get_by_text(re.compile(r'После сохранения начисления превысят потолок на 10,00'))).to_be_visible()
         andrey.get_by_role('button', name='Сохранить расчёт').click()
         expect(start).to_be_focused()
-        expect(section.get_by_text(re.compile(r'Выплаты выше потолка на 10,00'))).to_be_visible()
+        expect(section.get_by_text(re.compile(r'Начисления выше потолка на 10,00'))).to_be_visible()
         expect(additional).to_have_text(re.compile(r'^0,00\sBYN'))
         assert fixture.saves[-1]['p_amounts'] == [{'mechanic_id': 'a', 'kopeks': 23500}]
         section.get_by_role('button', name='Изменить сумму · Андрей').click()
@@ -214,7 +214,7 @@ def run(browser, base):
         section.get_by_role('button', name='Отмена', exact=True).click()
         fixture.pay = {'applicable': False, 'historical': True}
         page.reload()
-        page.get_by_role('button', name='Оплата механиков', exact=True).click()
+        page.get_by_role('button', name='Расчёт механиков', exact=True).click()
         expect(section.get_by_role('link', name='Распределение по работам')).to_be_visible()
         expect(section.get_by_role('button', name='Сохранить расчёт')).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

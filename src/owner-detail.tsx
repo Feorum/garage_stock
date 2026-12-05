@@ -13,6 +13,9 @@ import { OwnerCommercial } from './owner-commercial';
 import { Price } from './owner-summary';
 import { OrderPayroll } from './order-payroll';
 import { OwnerHandoff } from './owner-handoff';
+import { canVerify, ReviewActions } from './owner-review';
+import { OwnerReviewPanel } from './owner-review-panel';
+import { OrderTimeline } from './order-timeline';
 import { OwnerAct } from './owner-act';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
 import { OwnerOrderNote } from './owner-order-note';
@@ -89,7 +92,7 @@ export function OwnerDetail({
   useLayoutEffect(() => {
     if (cancelling) reasonField.current?.focus();
   }, [cancelling]);
-  async function finish(action: string, version: number, note: string) {
+  async function cancel(version: number, note: string) {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
@@ -97,12 +100,12 @@ export function OwnerDetail({
     try {
       await mutate('garage_order_action', {
         p_order_id: order.id,
-        p_action: action,
+        p_action: 'cancel',
         p_expected_version: version,
         p_note: note,
       });
       setCancel(null);
-      notify(action === 'close' ? 'Заказ закрыт.' : 'Оставшиеся работы отменены.');
+      notify('Оставшиеся работы отменены.');
       await reload();
     } catch (err) {
       setError(errorText(err));
@@ -134,13 +137,11 @@ export function OwnerDetail({
       if (mounted.current) setBusy(false);
     }
   }
-  const canClose =
-    order.tasks.some((t) => t.status === 'completed') &&
-    order.tasks.every((t) => ['completed', 'cancelled'].includes(t.status));
   const canEdit = published || order.status === 'closed' || order.tasks.some(task => task.status === 'completed');
   const state = orderPhase(order);
   const workflow = order.vehicle_workflow;
-  const handoff = <OwnerHandoff order={order} mutate={mutate} reload={reload} notify={notify} />;
+  const verifying = canVerify(order);
+  const handoff = <OwnerHandoff order={order} />;
   const canOfferGift = published && offer && qualifies(
     offer,
     order.vehicle_group_code,
@@ -149,7 +150,6 @@ export function OwnerDetail({
   const payrollLink = location.hash === '#orders/' + encodeURIComponent(order.id) + '/payroll';
   const [section, setSection] = useState<OrderSection>(payrollLink ? 'payroll' : 'overview');
   const [visited, setVisited] = useState<Set<OrderSection>>(() => new Set([payrollLink ? 'payroll' : 'overview']));
-  const [closeNote, setCloseNote] = useState('');
   const panel = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
   const documents = useRef<HTMLDivElement>(null);
@@ -187,13 +187,13 @@ export function OwnerDetail({
     </button>
     <article class="owner-order-detail order-sheet" aria-label={'Заказ ' + order.vehicle} ref={sheet}>
       <div class="order-sheet-title"><span>Заказ {order.order_number}</span></div>
-      <OrderSectionBar sections={sections} selected={section} change={choose} />
+      <OrderSectionBar sections={sections} selected={section} change={choose} payrollLabel="Расчёт механиков" />
       <header class="order-detail-head">
         <h2>{order.vehicle}</h2>
         <span class={'owner-board-phase phase-' + state.tone}>{state.label}</span>
       </header>
       <div class="order-section-body" hidden={section !== 'overview'}>
-        <dl class="order-facts">
+        <dl class={'order-facts' + (verifying ? ' review-facts' : '')}>
           {[
             ['Источник', order.manager_label || orderAuthor(order)],
             ['Группа', order.vehicle_group_name],
@@ -214,27 +214,28 @@ export function OwnerDetail({
           : intake?.owner_managed || order.owner_managed
             ? 'Текст таблицы изменился после проверки владельцем. Выбранные работы сохранены.'
             : 'Текст таблицы менеджеров изменился. Проверьте актуальную заявку перед редактированием заказа.'}</p>}
+        {verifying && <OwnerReviewPanel client={client} order={order} active={section === 'overview'} notify={notify} />}
         <section class="order-scope" aria-label="Состав заказа">
-          <h3>Состав работ</h3>
-          {order.tasks.length ? <ul>{order.tasks.map(task => <li key={task.id}>
+          {!verifying && <h3>Состав работ</h3>}
+          {!verifying && (order.tasks.length ? <ul>{order.tasks.map(task => <li key={task.id}>
             <span>{taskName(task)}</span><small>{statusText[task.status] || task.status}</small>
-          </li>)}</ul> : <p class="muted">Работы пока не добавлены.</p>}
+          </li>)}</ul> : <p class="muted">Работы пока не добавлены.</p>)}
           {order.status !== 'cancelled' && <button type="button" class="button button-small" onClick={omit}>
             Добавить пропущенную выполненную работу
           </button>}
         </section>
         <footer class="order-sheet-footer">
-          {workflow && ((workflow.can_return || workflow.can_close) ? handoff :
-            (workflow.taken_at || workflow.handed_at || workflow.handoff_note || workflow.returned_at || workflow.return_note) &&
-              <details class="order-handoff-history"><summary>История передачи автомобиля</summary>{handoff}</details>)}
-          {published && !workflow && canClose && <fieldset class="order-legacy-decision" disabled={busy}>
-            <label>Комментарий к закрытию (необязательно)
-              <textarea value={closeNote} maxLength={1000} onInput={event => setCloseNote(event.currentTarget.value)} />
-            </label>
-            <button type="button" class="button button-primary" onClick={() => finish('close', order.version, closeNote.trim())}>Закрыть заказ</button>
-          </fieldset>}
+          {!verifying && workflow?.can_return && <>
+            {handoff}
+            <ReviewActions client={client} order={order} current={navigator.onLine}
+              refresh={message => { if (message) notify(message); void reload(); }} />
+          </>}
+          <OrderTimeline client={client} orderId={order.id} version={order.version}>
+            {(verifying || !workflow?.can_return) && workflow &&
+              (workflow.handoff_tasks?.length || workflow.handoff_note || workflow.return_note) ? handoff : null}
+          </OrderTimeline>
           <OwnerOrderNote client={client} orderId={order.id} />
-          {cancelling && <form onSubmit={e => { e.preventDefault(); if (reason.trim()) finish('cancel', cancelVersion, reason.trim()); }}>
+          {cancelling && <form onSubmit={e => { e.preventDefault(); if (reason.trim()) cancel(cancelVersion, reason.trim()); }}>
             <fieldset disabled={busy}>
               <legend>Отмена заказа</legend>
               <label>Причина<textarea ref={reasonField} required maxLength={2000} value={reason} onInput={e => setReason(e.currentTarget.value)} /></label>

@@ -92,10 +92,10 @@ export function WorkChecklist({ tasks, confirmation = false }: { tasks: HandoffT
     if (!open.length && !complete.length) return <p class="shift-hint">Нет доступных работ для передачи.</p>;
     return (
       <div class="handoff-checklist">
-        <section class="handoff-remaining">
+        {open.length > 0 && <section class="handoff-remaining">
           <h4>Осталось выполнить <span class="shift-count">{open.length}</span></h4>
           <ChecklistItems tasks={open} />
-        </section>
+        </section>}
         {complete.length > 0 ? (
           <details open={!open.length}>
             <summary>Выполнено · {complete.length}</summary>

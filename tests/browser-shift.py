@@ -1,4 +1,4 @@
-"""Check the two mechanic feeds, inline work, scoped updates and handoff on a built release."""
+"""Check the unified mechanic board, inline work, scoped updates and handoff on a built release."""
 import argparse
 import base64
 import importlib.util
@@ -130,7 +130,7 @@ def check_long_preview(browser, base):
             expect(names.first).to_have_text(expected_names[-1])
             search.clear()
             expect(names).to_have_text(expected_names[:2])
-            expect(page.locator('[data-vehicle-id]')).to_have_count(2)
+            expect(page.locator('[data-vehicle-id]')).to_have_count(3)
         assert not errors and not live, (errors, live)
     finally:
         context.close()
@@ -219,19 +219,23 @@ def check_handoff(browser, base, output=None):
     data['orders'][2]['instructions'] = 'Сохранить общие указания к заказу.'
     context, page, errors, live = smoke.new_page(browser, data, {'width':390,'height':844})
     try:
+        page.goto(base + '/index.html#assigned/assigned')
+        expect(page.locator('[data-shift-target="011"]')).to_have_attribute('aria-expanded', 'true')
         page.goto(base + '/index.html#shift')
         expect(page.locator('[data-vehicle-id="011"]')).to_be_visible()
         expect(page.locator('[data-vehicle-id="012"]')).to_have_count(0)
         mine = open_visit(page, '011')
         expect(mine.get_by_text('Чужое поручение', exact=True)).to_have_count(0)
         expect(mine.locator('[data-task-id="assigned"]').get_by_role('checkbox')).to_be_enabled()
-        navigate_section(page, 'Заказы менеджеров')
+        navigate_section(page, 'Мои работы')
         visits = page.locator('[data-vehicle-id]')
-        expect(visits).to_have_count(2)
-        expect(visits.nth(0)).to_have_attribute('data-vehicle-id', '014')
-        expect(visits.nth(0).locator('time')).to_have_attribute('datetime', '2026-11-19')
-        expect(visits.nth(1).locator('time')).to_have_attribute('datetime', '2026-11-23')
-        assert visits.evaluate_all("rows => rows.every(row => getComputedStyle(row, '::before').width === '3px') && "
+        expect(visits).to_have_count(3)
+        expect(visits.nth(0)).to_have_attribute('data-vehicle-id', '011')
+        expect(visits.nth(1)).to_have_attribute('data-vehicle-id', '014')
+        expect(visits.nth(1).locator('time')).to_have_attribute('datetime', '2026-11-19')
+        expect(visits.nth(2).locator('time')).to_have_attribute('datetime', '2026-11-23')
+        shared = page.locator('[data-vehicle-id="013"], [data-vehicle-id="014"]')
+        assert shared.evaluate_all("rows => rows.every(row => getComputedStyle(row, '::before').width === '3px') && "
                                    "new Set(rows.map(row => getComputedStyle(row, '::before').backgroundColor)).size === 2")
         card = open_visit(page, '013')
         row = card.locator('[data-task-id="glass"]')
@@ -249,7 +253,7 @@ def check_handoff(browser, base, output=None):
         assert len(writes) == 2 and writes[0] == writes[1] and writes[0]['p_task_id'] == 'glass', writes
         expect(box).to_be_checked()
         expect(box).to_be_enabled()
-        give_back = card.get_by_role('button', name='Передать владельцу', exact=True)
+        give_back = card.get_by_role('button', name='Передать с остатком', exact=True)
         # A stale removal must leave the current participant in place until the mechanic reviews and tries again.
         page.evaluate("__garageOrderState.orders.find(o => o.id === '013').tasks[0].version++")
         box.click()
@@ -279,7 +283,7 @@ def check_handoff(browser, base, output=None):
         form = card.locator('form.vehicle-handoff')
         expect(form.get_by_role('heading', name='Передача владельцу')).to_be_focused()
         cancel = form.get_by_role('button', name='Отмена', exact=True)
-        submit = form.get_by_role('button', name='Передать владельцу', exact=True)
+        submit = form.get_by_role('button', name='Передать с остатком', exact=True)
         for width in (320, 1440):
             page.set_viewport_size({'width': width, 'height': 900})
             check_decision_buttons(page, cancel, submit)
@@ -326,8 +330,10 @@ def check_handoff(browser, base, output=None):
             order.version++;
             document.dispatchEvent(new Event('visibilitychange'));
         }""")
-        navigate_section(page, 'Заказы менеджеров')
+        navigate_section(page, 'Мои работы')
         returned = open_visit(page, '013')
+        expect(visits.first).to_have_attribute('data-vehicle-id', '013')
+        expect(returned.get_by_text('Возвращён владельцем', exact=True)).to_be_visible()
         owner_note = returned.get_by_role('region', name='Комментарий владельца', exact=True)
         expect(owner_note.get_by_text('Закончить работу на дверях.', exact=True)).to_be_visible()
         instructions = returned.get_by_text('Сохранить общие указания к заказу.', exact=True)
@@ -339,6 +345,70 @@ def check_handoff(browser, base, output=None):
         for width in (320,390,768,1440):
             page.set_viewport_size({'width':width,'height':844})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
+def check_private_handoff(browser, base):
+    data = fixture()
+    order = data['orders'][0]
+    own_task, peer_task = order['tasks']
+    peer_task['work_name'] = 'Недоступная работа другого механика'
+    peer_task['instructions'] = 'Закрытое указание для коллеги'
+    data['financials'] = {'tasks': [{'task_id': peer_task['id'], 'net_amount': 123.45,
+                                   'private_comment': 'Финансовый комментарий владельца'}]}
+    private_values = [peer_task['work_name'], peer_task['instructions'],
+                      data['financials']['tasks'][0]['private_comment']]
+    context, page, errors, live = smoke.new_page(browser, data, {'width': 320, 'height': 844})
+
+    def read_order():
+        return page.evaluate("""async id => {
+            const { sb } = await import('./sdk.js');
+            const { data, error } = await sb.rpc('garage_list_orders');
+            if (error) throw Error(error.message);
+            return data.find(order => order.id === id);
+        }""", order['id'])
+
+    try:
+        page.goto(base + '/index.html#my-work')
+        card = open_visit(page, order['id'])
+        assert 'has_unfinished_work' not in read_order()['vehicle_workflow']
+        own_checkbox = card.get_by_role('checkbox', name=own_task['work_name'], exact=True)
+        own_checkbox.click()
+        expect(own_checkbox).to_be_checked()
+        record = read_order()
+        assert [task['id'] for task in record['tasks']] == [own_task['id']]
+        flow = record['vehicle_workflow']
+        assert flow['can_submit'] and flow['has_unfinished_work'] is True
+        assert flow['completed_count'] == 1 and flow['unfinished_count'] == 0
+        expect(card.get_by_role('button', name='Передать владельцу', exact=True)).to_have_count(0)
+        card.get_by_role('button', name='Передать с остатком', exact=True).click()
+        form = card.locator('form.vehicle-handoff')
+        expect(form.get_by_text(re.compile('остались работы', re.I))).to_be_visible()
+        submit = form.get_by_role('button', name='Передать с остатком', exact=True)
+        expect(submit).to_be_enabled()
+        for value in private_values:
+            expect(page.get_by_text(value, exact=True)).to_have_count(0)
+            assert value not in str(record)
+        assert not re.search(r'private_comment|net_amount|effective_kopeks|123\.45', str(record))
+        assert not calls(page, 'garage_order_financials')
+        assert not calls(page, 'garage_submit_work')
+        assert not re.search(r'BYN|НДС|123,45', card.inner_text())
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        submit.click()
+        notice = page.get_by_role('status').filter(has_text='Автомобиль передан владельцу.')
+        history = notice.get_by_role('link', name='Открыть в истории', exact=True)
+        expect(history).to_have_attribute('href', f'#history/{order["id"]}')
+        submitted, = calls(page, 'garage_submit_work')
+        assert submitted['p_order_id'] == order['id']
+        flow = read_order()['vehicle_workflow']
+        assert flow['state'] == 'review' and 'has_unfinished_work' not in flow
+        assert [task['id'] for task in flow['handoff_tasks']] == [own_task['id']]
+        history.click()
+        expect(card.get_by_role('checkbox')).to_have_count(0)
+        for value in private_values:
+            expect(page.get_by_text(value, exact=True)).to_have_count(0)
         assert not errors and not live, (errors, live)
     finally:
         context.close()
@@ -387,7 +457,7 @@ def check_photo_protocol(browser, base):
         card.get_by_role('button',name=re.compile(r'^Фото 1')).click()
         expect(card.get_by_role('img',name='Фотография автомобиля по заказу')).to_be_visible()
         card.get_by_role('button',name='Закрыть фото').click()
-        navigate_section(page, 'Заказы менеджеров')
+        navigate_section(page, 'Мои работы')
         other = open_visit(page, '014')
         other.get_by_role('button',name='Показать фотографии').click()
         expect(other.get_by_text('Фотографий пока нет.', exact=True)).to_be_visible()
@@ -447,10 +517,11 @@ def run(directory, chromium, output=None):
                 check_history_order(browser, base)
                 check_updates(browser, base)
                 check_handoff(browser, base, output)
+                check_private_handoff(browser, base)
     finally:
         server.shutdown()
         server.server_close()
-    print('Passed compact mechanic cards and long-order search previews, ascending active feeds, newest-first history and tasks, weekday markers, private rows, shared work, scoped realtime, fallback polling, offline and stale drafts, receipt replay and handoff.')
+    print('Passed mechanic cards, legacy links and filters, return priority, private rows, shared work, realtime, offline drafts, receipt replay and private split-order handoff.')
 
 
 if __name__ == '__main__':

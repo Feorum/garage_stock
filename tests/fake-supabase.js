@@ -44,6 +44,7 @@ export function createClient() {
   const fixtureSession = { access_token: 'fixture-access', refresh_token: 'fixture-refresh' };
   const receipts = new Map();
   const ownerNotes = new Map();
+  const timelines = new Map();
   const inlineCheckedOrders = new Set();
   const inlineChecks = new Map();
   const pricing = new Map();
@@ -101,9 +102,11 @@ export function createClient() {
     const mine = current.holder_id === user.id;
     const completed = tasks.filter(task => task.status === 'completed').length;
     const unfinished = tasks.filter(task => !['completed', 'cancelled'].includes(task.status)).length;
+    const can_submit = !owner && order.status === 'published' && current.state !== 'review' &&
+      tasks.some(task => members(task).some(person => person.mechanic_id === user.id && person.status === 'confirmed'));
     return { ...clone(current), holder_name: current.holder_id ? memberName(current.holder_id) : null,
-      can_submit: !owner && order.status === 'published' && current.state !== 'review' &&
-        tasks.some(task => members(task).some(person => person.mechanic_id === user.id && person.status === 'confirmed')),
+      can_submit,
+      ...(can_submit && { has_unfinished_work: order.tasks.some(task => !['completed', 'cancelled'].includes(task.status)) }),
       completed_count: completed, unfinished_count: unfinished,
       can_take: !owner && current.state === 'available' && tasks.some(task => task.status !== 'cancelled' &&
         (order.source === 'manager' && task.status !== 'completed' || taskVisible(task))),
@@ -137,6 +140,34 @@ export function createClient() {
       ? items.reduce((sum, item) => sum + item.effective_tax_kopeks, 0) : null;
     return {...summary, [itemKey]: items, effective_total_kopeks: total, effective_tax_kopeks: tax,
       effective_gross_kopeks: tax !== null && total !== null ? total + tax : null};
+  }
+  function orderFinancials(order, priceSummary) {
+    const items = (order?.tasks || []).map(task => ({ task_id: task.id, work_code: task.work_code, status: 'needs_pricing' }));
+    const summary = clone(priceSummary || fixture.financials || { status: 'needs_pricing', currency: 'BYN', tasks: items, totals: null });
+    const cancelled = new Set((order?.tasks || []).filter(task => task.status === 'cancelled').map(task => task.id));
+    if (summary.tasks) summary.tasks = summary.tasks.filter(task => !cancelled.has(task.task_id));
+    return withTaskPricing(summary);
+  }
+  function reviewSnapshot(order) {
+    const settlement = fixture.settlementOrders?.[order.id];
+    const prices = fixture.reviewPrices?.find(row => row.order_id === order.id);
+    const financials = settlement?.garage_order_financials || orderFinancials(order, prices && {
+      status: 'priced', currency: 'BYN', tasks: prices.tasks.map(task => ({
+        ...task, catalogue_kopeks: task.net_kopeks ?? null, override_kopeks: task.effective_kopeks ?? null,
+      })),
+    });
+    const payroll = settlement?.garage_order_payroll || { applicable: false, historical: true };
+    const requires_acknowledgement = financials.effective_total_kopeks == null ||
+      order.tasks.some(task => task.status === 'completed' &&
+        !financials.tasks?.some(item => item.task_id === task.id && item.effective_kopeks != null)) ||
+      Boolean(payroll.applicable && (payroll.total_kopeks == null || payroll.missing_rates?.length));
+    return { order_id: order.id, order_version: order.version,
+      token: JSON.stringify([order.version, financials, payroll]), financials, payroll, requires_acknowledgement };
+  }
+  function recordTransition(order, action) {
+    const events = timelines.get(order.id) || [];
+    events.push({ action, created_at: new Date().toISOString() });
+    timelines.set(order.id, events);
   }
   const visibleOrders = () => orders.flatMap(order => {
     const showAll = currentRole() === 'admin' || order.source === 'manager' && order.status === 'published';
@@ -314,6 +345,17 @@ export function createClient() {
       return clone(result);
     }
     if (name === 'garage_list_orders') return { data: visibleOrders(), error: null };
+    if (name === 'garage_order_timeline') {
+      const order = visibleOrders().find(item => item.id === args.p_order_id);
+      if (!order) return errorResult('Order unavailable.', '42501');
+      return { data: { order_id: order.id, status: order.status, closed_at: order.closed_at || null,
+        events: clone(timelines.get(order.id) || []) }, error: null };
+    }
+    if (name === 'garage_review_snapshot') {
+      const order = orders.find(item => item.id === args.p_order_id);
+      if (!owner || !order) return errorResult('Owner access required.', '42501');
+      return { data: clone(reviewSnapshot(order)), error: null };
+    }
     if (name === 'garage_owner_review_prices') return owner
       ? { data: clone((fixture.reviewPrices || []).filter(row => args.p_order_ids?.includes(row.order_id))), error: null }
       : errorResult('Owner access required.', '42501');
@@ -341,11 +383,7 @@ export function createClient() {
     if (name === 'garage_order_financials') {
       if (!owner) return errorResult('Owner access required.', '42501');
       const order = orders.find(item => item.id === args.p_order_id);
-      const items = (order?.tasks || []).map(task => ({ task_id: task.id, work_code: task.work_code, status: 'needs_pricing' }));
-      const summary = clone(fixture.financials || { status: 'needs_pricing', currency: 'BYN', tasks: items, totals: null });
-      const cancelled = new Set((order?.tasks || []).filter(task => task.status === 'cancelled').map(task => task.id));
-      if (summary.tasks) summary.tasks = summary.tasks.filter(task => !cancelled.has(task.task_id));
-      return { data: withTaskPricing(summary), error: null };
+      return { data: orderFinancials(order), error: null };
     }
     if (name === 'garage_quote_order') {
       if (!owner) return errorResult('Owner access required.', '42501');
@@ -531,28 +569,42 @@ export function createClient() {
         handed_at: new Date().toISOString(), handoff_note: args.p_note || '',
         handoff_tasks: order.tasks.map(({id, work_name, status, participants}) => ({id, work_name, status, participants})) });
       order.version++;
+      recordTransition(order, 'handoff');
       result = { data: { order_id: order.id, state: 'review', version: order.version }, error: null };
-    } else if (name === 'garage_vehicle_action') {
+    } else if (name === 'garage_vehicle_action' || name === 'garage_close_review') {
       const order = orders.find(item => item.id === args.p_order_id);
       if (!order || (order.source === 'owner' && !owner && workflow(order).holder_id !== user.id &&
           !order.tasks.some(taskVisible))) return errorResult('Vehicle unavailable.', '42501');
-      if (order.version !== args.p_expected_version) return errorResult('Vehicle version changed.', '40001');
+      if (name === 'garage_close_review' && !owner) return errorResult('Owner access required.', '42501');
+      if (order.version !== args.p_expected_version) return { ...errorResult('Vehicle version changed.', '40001'), status: 500 };
+      const action = name === 'garage_close_review' ? 'close' : args.p_action;
+      if (name === 'garage_close_review') {
+        const snapshot = reviewSnapshot(order);
+        if (snapshot.token !== args.p_expected_token) return { ...errorResult('Review snapshot changed.', '40001'), status: 500 };
+        if (snapshot.requires_acknowledgement && !args.p_acknowledge_missing)
+          return errorResult('Acknowledge missing amounts.', '22023');
+      }
       const current = workflow(order);
       const allowed = readableWorkflow(order, order.tasks);
-      if (!allowed['can_' + args.p_action]) return errorResult('Vehicle action unavailable.', '42501');
-      if (args.p_action === 'take') {
+      if (!allowed['can_' + action]) return errorResult('Vehicle action unavailable.', '42501');
+      if (action === 'take') {
         current.state = 'active'; current.origin = 'explicit'; current.holder_id = user.id; current.taken_at = new Date().toISOString();
-      } else if (args.p_action === 'handoff') {
+      } else if (action === 'handoff') {
         current.state = 'review'; current.handed_at = new Date().toISOString();
         current.handoff_note = args.p_note || '';
         current.handoff_tasks = order.tasks.map(({id, work_name, status}) => ({id, work_name, status}));
-      } else if (args.p_action === 'return') {
+      } else if (action === 'return') {
         current.state = current.origin === 'inline' ? 'available' : 'active';
         if (current.origin === 'inline') current.holder_id = null;
+        current.returned_at = new Date().toISOString();
         current.return_note = args.p_note || '';
+      } else if (action === 'close') {
+        current.state = 'closed';
+        order.status = 'closed';
+        order.closed_at = new Date().toISOString();
       }
-      else if (args.p_action === 'close') { current.state = 'closed'; order.status = 'closed'; }
       order.version += 1;
+      recordTransition(order, action);
       result = { data: { order_id: order.id, version: order.version, state: current.state }, error: null };
     } else if (name === 'garage_team_action') {
       const order = orders.find(row => row.tasks.some(task => task.id === args.p_task_id));

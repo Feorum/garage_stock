@@ -86,7 +86,7 @@ def run(args):
             exercise_owner_act(browser, base, smoke, order, task)
             passed.append('Closed-order Word export, repeat issue, a zero-price gift, missing price and serial/month rollover')
             exercise_owner_review(browser, base, smoke, args.output)
-            passed.append('Owner review shows agreed job prices and handles inline confirmation or return on mobile and desktop')
+            passed.append('Owner queue shows agreed prices, opens a review before closure and supports return on mobile and desktop')
             late = {**order(177, 2), 'planned_date': '2026-11-17'}
             early = {**order(0, 3, source=False), 'planned_date': '2026-11-14', 'source': 'owner'}
             fixture = {'orders': [late, early, order(168, 1)], 'managerIntakes': [intake()]}

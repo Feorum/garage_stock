@@ -26,12 +26,14 @@ export function useWorkspaceRoute(role: Profile['role']) {
   const closing = useRef(false);
   const positions = useRef(new Map<string, number>());
 
-  const navigate: Navigate = (section, recordId) => {
-    const next = '#' + section + (recordId ? '/' + encodeURIComponent(recordId) : '');
+  const navigate: Navigate = (section, recordId, replace = false) => {
     const prior = resolveRoute(role, current.current);
+    const query = role === 'mechanic' && prior.query ? '?' + prior.query : '';
+    const next = '#' + section + (recordId ? '/' + encodeURIComponent(recordId) : '') + query;
     if (role === 'admin' && prior.id === 'orders' && ['new', 'custom-new'].includes(prior.record || '')
         && isOwnerOrderDetail(section, recordId)) savedFromEditor.current = next;
-    location.hash = next;
+    if (replace) location.replace(next);
+    else location.hash = next;
   };
 
   useEffect(() => {

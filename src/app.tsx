@@ -108,7 +108,6 @@ function SignIn({ auth, client, message }: { auth: Auth; client: Client; message
 }
 
 function TabIcon({ icon }: { icon: string }) {
-  if (icon === 'B' || icon === 'G') return <span class="nav-letter" aria-hidden="true">{icon}</span>;
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -212,7 +211,7 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
                 {profile.role === 'admin' && item.id === 'shift' && <OwnerReviewCount />}
               </a>
             ))}
-            {views.map(tab => <a key={tab.id} class="nav-link nav-order-view" href={orderViewHref(tab.id)}
+            {profile.role === 'admin' && views.map(tab => <a key={tab.id} class="nav-link nav-order-view" href={orderViewHref(tab.id)}
               title={tab.name} aria-current={view?.id === tab.id ? 'page' : undefined}>
               <TabIcon icon="orders" /><span class="nav-label">{tab.name}</span>
             </a>)}
@@ -262,7 +261,7 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
             {screen}
           </div>
           {drawer && route.record && <OwnerOrderDialog client={client} profile={profile} navigate={navigate}
-            recordId={route.record} directReview={route.view === 'review'} behind={behind} dismiss={dismiss} returnHash={origin || '#home'} />}
+            recordId={route.record} directReview={route.view === 'review'} behind={behind} dismiss={dismiss} returnHash={origin || '#shift'} />}
         </main>
       </div>
     </div>

@@ -114,6 +114,7 @@ export function Instructions({ order }: { order: BoardOrder }) {
 export function HandoffForm({
   order,
   draft,
+  partial,
   disabled,
   sending,
   update,
@@ -122,6 +123,7 @@ export function HandoffForm({
 }: {
   order: BoardOrder;
   draft: Draft;
+  partial: boolean;
   disabled: boolean;
   sending: boolean;
   update(draft: Draft): void;
@@ -153,7 +155,12 @@ export function HandoffForm({
       <h3 id="mb-handoff-heading" ref={heading} tabIndex={-1}>
         Передача владельцу
       </h3>
-      <WorkChecklist tasks={order.tasks} confirmation />
+      <div aria-label="Доступные работы" role="group">
+        {partial && <p class="mb-handoff-warning">В заказе остались работы. Владелец увидит их при проверке.</p>}
+        {!partial && order.vehicle_workflow?.has_unfinished_work == null &&
+          <p class="mb-handoff-warning">Передаёте весь заказ. В списке показаны только доступные вам работы.</p>}
+        <WorkChecklist tasks={order.tasks} confirmation />
+      </div>
       <label>
         Комментарий владельцу <span class="shift-hint">(необязательно)</span>
         <textarea
@@ -181,7 +188,7 @@ export function HandoffForm({
           Отмена
         </button>
         <button type="submit" class="button button-primary" disabled={disabled || stale}>
-          Передать владельцу
+          {partial ? 'Передать с остатком' : 'Передать владельцу'}
         </button>
       </div>
     </form>

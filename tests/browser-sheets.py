@@ -259,7 +259,7 @@ def run(args):
             }, {'width': 390, 'height': 844})
             page.goto(base + '/index.html#sheets')
             smoke.ready(page, 'Test Mechanic')
-            expect(page.get_by_role('heading', name='Заказы владельца', exact=True)).to_be_visible()
+            expect(page.get_by_role('heading', name='Мои работы', exact=True)).to_be_visible()
             expect(page.get_by_role('link', name='Подключения таблиц', exact=True)).to_have_count(0)
             assert not page.evaluate('(__garageCalls || []).some(c => c.method === "rpc" && /sheet/.test(c.name))')
             passed.append('Mechanic navigation and direct hashes cannot access sheet connection or review APIs')

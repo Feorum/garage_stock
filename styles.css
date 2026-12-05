@@ -163,7 +163,6 @@ input[type='checkbox'], input[type='radio'] { width: 1.1rem; height: 1.1rem; mar
   background: var(--warning-soft); color: var(--warning); border-radius: .45rem;
   font-size: .66rem; font-weight: 650; line-height: 1.4; font-variant-numeric: tabular-nums;
 }
-.nav-letter { width: 1.2rem; text-align: center; font-size: 1.1rem; font-weight: 680; line-height: 1.1; }
 .nav-label { font-size: .72rem; line-height: 1.12; text-align: center; }
 .nav-link:hover { background: var(--surface-raised); color: var(--ink); }
 .nav-link[aria-current=page] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }

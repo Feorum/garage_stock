@@ -1,4 +1,4 @@
-import { workshopDay } from './workspace-types';
+import { workshopDay, type Navigate } from './workspace-types';
 import { compareOrderDays, newestFirst, orderDay, workshopOrderDay } from './order-calendar';
 
 export type ParticipantStatus = 'assigned' | 'working' | 'blocked' | 'confirmed';
@@ -102,7 +102,7 @@ export interface ShiftProps {
   profile: Profile;
   section: Section;
   recordId?: string;
-  navigate(section: string, recordId?: string): void;
+  navigate: Navigate;
 }
 
 export const participantLabel: Record<ParticipantStatus, string> = {

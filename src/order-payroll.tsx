@@ -9,7 +9,7 @@ type Amount = number | null;
 interface Person { mechanic_id: string; name: string }
 interface Worker extends Person { automatic_kopeks: Amount; override_kopeks: Amount; kopeks: Amount }
 interface Line { task_id: string; work_date: string; basis_kopeks: Amount; manual_shares?: {mechanic_id: string}[] | null; people: (Person & { rate_bp: Amount })[] }
-interface Payroll {
+export interface Payroll {
   applicable: boolean; historical?: boolean; wrapping_steps?: boolean; closed: boolean; version: number; token: string;
   prep_ids: string[]; heat_ids: string[]; people: Worker[]; lines: Line[];
   basis_kopeks: Amount; cap_kopeks: Amount; total_kopeks: Amount; excess_kopeks: Amount;
@@ -169,7 +169,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
             <button type="button" class="button" disabled={!editable} onClick={() => void save(true)}>По расчёту</button>
           </div>
         </fieldset>
-        {pendingExcess > 0 && <p class="notice">После сохранения выплаты превысят потолок на {money(pendingExcess)}.</p>}
+        {pendingExcess > 0 && <p class="notice">После сохранения начисления превысят потолок на {money(pendingExcess)}.</p>}
         {stale && <p role="alert">Расчёт изменился. Проверьте актуальные суммы и откройте правку заново.</p>}
         {message && <p role="status">{message}</p>}
       </form>}
@@ -184,7 +184,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
     {model.missing_rates.length > 0 && <p class="notice">Укажите ставки на дату работы: {model.missing_rates.map(r => r.name + ' · ' + dayLabel(r.work_date)).join(', ')}.</p>}
     <dl class="payroll-amounts">
       <div><dt>Внутренняя «Цена» выполненных работ</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
-      <div><dt>Потолок выплат · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
+      <div><dt>Потолок начислений · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
       {model.people.map(p => row(p.name, p.mechanic_id, p.kopeks, p.automatic_kopeks, p.override_kopeks))}
       {missingEditorPerson && row(missingEditorPerson.label, missingEditorPerson.key, null, null, null)}
       <div><dt>Всего исполнителям</dt><dd>{fmt(model.total_kopeks)}</dd></div>
@@ -193,7 +193,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
         model.closed ? undefined : 'Предварительно · начислится при закрытии')}
       <div><dt>Всего в премиальный фонд</dt><dd>{fmt(model.reserve_kopeks == null || additional == null ? null : model.reserve_kopeks + additional)}</dd></div>
     </dl>
-    {(model.excess_kopeks ?? 0) > 0 && <p class="notice">Выплаты выше потолка на {fmt(model.excess_kopeks)}.</p>}
+    {(model.excess_kopeks ?? 0) > 0 && <p class="notice">Начисления выше потолка на {fmt(model.excess_kopeks)}.</p>}
     {(wrappingSteps || savedSteps) && <>
       <dl class="payroll-roles" aria-label="Внутренние этапы оклейки">
         <div><dt>Подготовка</dt><dd>{names(model.prep_ids)}</dd></div>
@@ -206,7 +206,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
       <div class="payroll-role-grid">{(['p_prep_ids', 'p_heat_ids'] as const).map(field =>
         <RoleField key={field} name={field === 'p_prep_ids' ? 'Подготовка' : 'Загрев'} ids={editor.inputs[field]} roster={[...roster.values()]} disabled={busy}
           change={ids => setEditor({ ...editor, inputs: { ...editor.inputs, [field]: ids } })} />)}</div>
-      {retainedOverrides(model.lines, editor.inputs).length < editor.inputs.p_amounts.length && <p class="notice">Ручная выплата снятому исполнителю будет удалена из нового расчёта.</p>}
+      {retainedOverrides(model.lines, editor.inputs).length < editor.inputs.p_amounts.length && <p class="notice">После снятия исполнителя его сумма исчезнет из расчёта.</p>}
       {stale && <p role="alert">Расчёт изменился. Проверьте актуальные суммы и откройте правку заново.</p>}
       <div class="button-row">
         <button class="button button-primary" type="submit" disabled={!editable}>Сохранить расчёт</button>
@@ -228,8 +228,8 @@ function Calculation({ order, client, mutate, staff }: Props) {
   </div>;
 }
 export function OrderPayroll(props: Props) {
-  return <section class="order-payroll" aria-label="Выплаты и премиальный фонд">
-    <h3>Выплаты и премиальный фонд</h3>
+  return <section class="order-payroll" aria-label="Начисления и премиальный фонд">
+    <h3>Начисления и премиальный фонд</h3>
     <Calculation {...props} />
   </section>;
 }

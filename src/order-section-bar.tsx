@@ -4,12 +4,12 @@ const labels = {
 };
 export type OrderSection = keyof typeof labels;
 
-export function OrderSectionBar({ sections, selected, change }: {
-  sections: OrderSection[]; selected: OrderSection; change: (key: OrderSection) => void;
+export function OrderSectionBar({ sections, selected, change, payrollLabel = labels.payroll }: {
+  sections: OrderSection[]; selected: OrderSection; change: (key: OrderSection) => void; payrollLabel?: string;
 }) {
   return <div class="order-section-bar" role="group" aria-label="Разделы заказа">
     {sections.map(key => <button type="button" key={key} aria-pressed={selected === key}
-      onClick={() => change(key)}>{labels[key]}</button>)}
+      onClick={() => change(key)}>{key === 'payroll' ? payrollLabel : labels[key]}</button>)}
   </div>;
 }
 

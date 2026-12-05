@@ -65,10 +65,10 @@ def exercise_owner_review(browser, base, smoke, output):
         {**intake, 'id': '80000000-0000-4000-8003-000000000002', 'order_id': ready},
         {**intake, 'id': '80000000-0000-4000-8003-000000000003', 'status': 'source_completed'},
     ]}
-    labels = ('Главная', 'На проверке', 'Все заказы', 'Отчёты и история', 'Механики')
+    labels = ('К закрытию', 'Главная', 'Все заказы', 'Отчёты и история', 'Механики')
 
     def order_link(page, order_id):
-        return page.locator(f'main a[href="#orders/{order_id}"]')
+        return page.locator(f'main a[href="#orders/{order_id}"]').first
 
     def order_card(page, order_id):
         return page.locator(f'article[data-order-id="{order_id}"]')
@@ -89,12 +89,16 @@ def exercise_owner_review(browser, base, smoke, output):
                 expect(link).to_be_in_viewport(ratio=1)
                 bounds = link.bounding_box()
                 assert min(bounds['height'], bounds['width']) >= 44, bounds
-            expect(nav.get_by_role('link', name='На проверке', exact=True)).to_have_attribute('aria-current', 'page')
-            expect(page.get_by_role('heading', name='На проверке', exact=True)).to_be_visible()
+            expect(nav.get_by_role('link', name='К закрытию', exact=True)).to_have_attribute('aria-current', 'page')
+            expect(page.get_by_role('heading', name='К закрытию', exact=True)).to_be_visible()
             attention = page.get_by_role('region', name='Требует внимания')
             expect(attention.get_by_role('region', name='Передачи механиков')).to_be_visible()
+            ready_region = attention.get_by_role('region', name='Готовы к закрытию', exact=True)
+            partial_region = attention.get_by_role('region', name='Требуют доработки', exact=True)
             for order_id in (ready, missing, zero, unavailable, partial):
                 expect(order_link(page, order_id)).to_be_visible()
+            expect(ready_region.locator('.owner-review-card')).to_have_count(4)
+            expect(partial_region.locator('.owner-review-card')).to_have_count(1)
             for order_id in (active, current, previous, later, cancelled):
                 expect(order_link(page, order_id)).to_have_count(0)
             if width == 320:
@@ -112,12 +116,13 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(job(card, 'Капот')).to_contain_text('Исполнитель Б')
             expect(job(card, 'Зеркала')).not_to_contain_text('Исполнитель Б')
             expect(job(card, 'Зеркала')).to_contain_text(re.compile(r'4,55\s*BYN'))
-            expect(card).not_to_contain_text(re.compile(r'231,45|Отменённый бампер|Исполнитель В|НДС|VAT|T-1'))
+            expect(card).not_to_contain_text(re.compile(r'231,45|Отменённый бампер|Исполнитель В|НДС|VAT'))
+            expect(card).to_contain_text('T-1')
             expect(card).to_contain_text('Графитовый')
             expect(card.locator('time')).to_have_attribute('datetime', '2026-10-30')
             expect(card).to_have_class(re.compile(r'\border-weekday-5\b'))
             assert page.locator('.owner-review-card').evaluate_all("cards => cards.map(card => card.dataset.orderId)") == [
-                zero, missing, ready, partial, unavailable,
+                zero, missing, ready, unavailable, partial,
             ]
             assert card.locator('.owner-review-note p').inner_text() == handoff_note
             jobs_end = card.get_by_role('list').bounding_box()
@@ -132,12 +137,10 @@ def exercise_owner_review(browser, base, smoke, output):
             unfinished = order_card(page, partial)
             expect(job(unfinished, 'Бампер')).to_have_count(0)
             expect(unfinished).to_contain_text('Осталось работ · 1')
-            expect(unfinished.get_by_role('button', name='Подтвердить', exact=True)).to_have_count(0)
-            confirm = card.get_by_role('button', name='Подтвердить', exact=True)
-            check_decision_buttons(page, card.get_by_role('button', name='На доработку', exact=True), confirm)
-            confirm.focus()
-            note_box = card.locator('.owner-review-note').bounding_box()
-            assert note_box['y'] + note_box['height'] <= confirm.bounding_box()['y']
+            expect(unfinished.get_by_role('link', name='Сверить', exact=True)).to_have_count(0)
+            expect(attention.get_by_role('button', name='Закрыть заказ', exact=True)).to_have_count(0)
+            reconcile = card.get_by_role('link', name='Сверить', exact=True)
+            expect(reconcile).to_have_attribute('href', '#orders/' + ready)
             batches = page.evaluate("__garageCalls.filter(c => c.name === 'garage_owner_review_prices').map(c => c.args.p_order_ids)")
             assert set().union(*map(set, batches)) == {ready, missing, zero, unavailable, partial, active, current, previous, later}, batches
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -164,7 +167,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(create).to_have_count(1)
             expect(create).to_have_attribute('href', '#orders/new')
             expect(create).to_be_in_viewport()
-            expect(nav.get_by_role('link', name='На проверке', exact=True)).to_have_accessible_description('Ожидают проверки · 6')
+            expect(nav.get_by_role('link', name='К закрытию', exact=True)).to_have_accessible_description('Готовы к закрытию · 4')
             weekly = page.get_by_role('region', name='Недельная сводка заказов')
             expect(weekly).to_be_hidden()
             schedule = page.get_by_role('region', name='Расписание заказов', exact=True)
@@ -295,7 +298,7 @@ def exercise_owner_review(browser, base, smoke, output):
 
             page.keyboard.press('Escape')
             expect(drawer).to_have_count(0)
-            nav.get_by_role('link', name='На проверке', exact=True).click()
+            nav.get_by_role('link', name='К закрытию', exact=True).click()
             note = 'Перепроверить кромку перед выдачей'
             return_button = unfinished.get_by_role('button', name='На доработку', exact=True)
             return_button.click()
@@ -329,17 +332,44 @@ def exercise_owner_review(browser, base, smoke, output):
             assert returned['vehicle_workflow']['state'] == 'available' and returned['vehicle_workflow']['return_note'] == note
             assert [t['status'] for t in returned['tasks']] == ['completed', 'pending']
 
-            # Simulate losing the connection before the server received the first confirmation.
+            # A failed review read cannot authorize close. Unknown amounts require acknowledgement.
             page.evaluate("""() => {
-                __garageTest.rpcErrors = { garage_vehicle_action: {times: 1, message:'Network timeout', code:'NETWORK'} };
+                __garageTest.rpcErrors = { garage_review_snapshot: {times: 1, message:'Network timeout', code:'NETWORK'} };
             }""")
-            card.get_by_role('button', name='Подтвердить', exact=True).click()
-            card.get_by_role('button', name='Проверить отправку', exact=True).click()
+            order_card(page, missing).get_by_role('link', name='Сверить', exact=True).click()
+            close = drawer.get_by_role('button', name='Закрыть заказ', exact=True)
+            refresh = drawer.get_by_role('button', name='Обновить сверку', exact=True)
+            expect(refresh).to_be_visible()
+            expect(close).to_be_disabled()
+            refresh.click()
+            acknowledge = drawer.get_by_role('checkbox')
+            expect(acknowledge).to_be_visible()
+            expect(close).to_be_disabled()
+            acknowledge.check()
+            expect(close).to_be_enabled()
+            close.click()
+            expect(order_card(page, missing)).to_have_count(0)
+            confirmations = page.evaluate("""id => __garageCalls.filter(c => c.name === 'garage_close_review'
+                && c.args.p_order_id === id).map(c => c.args)""", missing)
+            assert len(confirmations) == 1 and confirmations[0]['p_acknowledge_missing'] is True, confirmations
+            assert confirmations[0]['p_expected_token'] and confirmations[0]['p_request_id']
+            if drawer.is_visible():
+                page.keyboard.press('Escape')
+            card.get_by_role('link', name='Сверить', exact=True).click()
+            expect(close).to_be_enabled()
+            page.evaluate("""() => {
+                __garageTest.rpcErrors = { garage_close_review: {times: 1, message:'Network timeout', code:'NETWORK'} };
+            }""")
+            close.click()
+            drawer.get_by_role('button', name='Проверить отправку', exact=True).click()
             expect(card).to_have_count(0)
-            confirmations = decision_calls(page, ready)
-            assert len(confirmations) == 2 and confirmations[0] == confirmations[1], confirmations
-            assert confirmations[0]['p_action'] == 'close' and confirmations[0]['p_request_id']
+            retries = page.evaluate("""id => __garageCalls.filter(c => c.name === 'garage_close_review'
+                && c.args.p_order_id === id).map(c => c.args)""", ready)
+            assert len(retries) == 2 and retries[0] == retries[1] and retries[0]['p_request_id'], retries
+            assert not decision_calls(page, ready)
             assert page.evaluate("id => __garageOrderState.orders.find(o => o.id === id).status", ready) == 'closed'
+            if drawer.is_visible():
+                page.keyboard.press('Escape')
             if width == 1440:
                 intake_link(page).click()
                 form.get_by_label('Плановая дата', exact=True).fill('2026-10-30')
