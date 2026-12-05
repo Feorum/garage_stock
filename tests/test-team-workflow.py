@@ -516,6 +516,44 @@ def check_review_race(db):
     print('Passed concurrent rate insertion and review, exact payroll capture and idempotent closure.')
 
 
+def check_stale_reviews(db):
+    label = create(db, 'Повторная сверка работ и ставки')
+    record = order(db, C, label)
+    oid = record['id']
+    job = record['tasks'][0]['id']
+
+    def handoff():
+        db.rpc(C, 'garage_submit_work', p_order_id=oid, p_expected_version=order(db, C, label)['version'],
+               p_request_id=str(uuid4()))
+        return db.rpc(OWNER, 'garage_review_snapshot', p_order_id=oid)
+
+    def close(snapshot):
+        return db.transport(OWNER, 'garage_close_review', {
+            'p_order_id': oid, 'p_expected_version': snapshot['order_version'],
+            'p_expected_token': snapshot['token'], 'p_acknowledge_missing': snapshot['requires_acknowledgement'],
+            'p_request_id': str(uuid4()),
+        })
+
+    db.rpc(C, 'garage_check_work', p_task_id=job, p_request_id=str(uuid4()))
+    first = handoff()
+    vehicle_action(db, OWNER, order(db, OWNER, label), 'return', p_note='Уточнить исполнителей')
+    db.rpc(B, 'garage_check_work', p_task_id=job, p_request_id=str(uuid4()))
+    revised = handoff()
+    assert close(first)['error']['code'] == '40001'
+    assert order(db, OWNER, label)['status'] == 'published'
+
+    # check_review_race installed C's first rate. A subsequent change must
+    # invalidate the review even when the order version stays the same.
+    db.rpc(OWNER, 'garage_save_mechanic_rate', p_mechanic_id=C, p_rate_bp=2100,
+           p_effective_date='2000-01-01', p_expected_rate_bp=2000, p_request_id=str(uuid4()))
+    assert close(revised)['error']['code'] == '40001'
+    assert order(db, OWNER, label)['status'] == 'published'
+    fresh = db.rpc(OWNER, 'garage_review_snapshot', p_order_id=oid)
+    assert fresh['order_version'] == revised['order_version'] and fresh['token'] != revised['token']
+    assert close(fresh)['data']['state'] == 'closed'
+    print('Passed stale contributor and rate reviews, then closure with a fresh review.')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sql-only', action='store_true')
@@ -554,5 +592,6 @@ if __name__ == '__main__':
                 exercise_order_pay(database, args.directory, args.chromium, OWNER, A, B)
             from act_issuance import check_act_issuance
             check_act_issuance(database, OWNER, A)
+            check_stale_reviews(database)
     except subprocess.CalledProcessError as failure:
         raise SystemExit(failure.stderr or str(failure)) from failure

@@ -1,4 +1,5 @@
 """Exercise a private two-person order, including a second write immediately after editing it."""
+from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from time import sleep
@@ -57,7 +58,8 @@ def exercise_owner_order(db, directory, chromium, owner, first, second):
                 assert result['colour'] == 'Белый' and len(result['tasks']) == 2
                 assert all({p['mechanic_id'] for p in t['participants']} == {first, second} for t in result['tasks'])
                 omitted = next(t for t in result['tasks'] if t['work_code'] == 'W09')
-                assert omitted['completed_at'].startswith('2026-11-12T11:00')
+                completed = datetime.fromisoformat(omitted['completed_at'].replace('Z', '+00:00'))
+                assert completed == datetime(2026, 11, 12, 11, tzinfo=timezone.utc)
                 assert all(p['confirmation_origin'] == 'owner_recorded' for p in omitted['participants'])
                 page.goto(base + '/index.html#orders/' + result['id'])
                 page.once('dialog', lambda dialog: dialog.accept())
