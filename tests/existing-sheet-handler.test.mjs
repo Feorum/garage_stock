@@ -116,7 +116,7 @@ test('bound ALFORT returns only the read-only acknowledgement and saves the sepa
 
 test('installed feedback_v1 reader delivers A:L with zero write commands or dropdown updates', async () => {
   const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
-  const csv = ALFORT_HEADER + '\r\n21.02.2040,,Synthetic,S50,TEST0000000000001,,W01,,TRUE,Альфорт,Позже,Сверить';
+  const csv = ALFORT_HEADER + '\r\n21.02.2040,,Synthetic,S50,TEST0000000000001,,W01,,TRUE,Альфорт,Позже,Сверить, ';
   const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'feedback_v1' }, '/source', `${SOURCE}.${READER}`));
   assert.equal(response.status, 200);
   assert.deepEqual(await safe(response), { status: 'checked', checked: 1, failed: 0, protocol: 'feedback_v1',

@@ -71,7 +71,7 @@ function alfortSetup({ first, second, extra, title = 'Оклейка', body } = 
 test('ALFORT installs and reads without spreadsheet mutations, using a read-only OAuth scope', () => {
   assert.ok(alfortManifest.oauthScopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
   assert.ok(!alfortManifest.oauthScopes.includes('https://www.googleapis.com/auth/spreadsheets'));
-  const { context, calls, triggers } = alfortSetup();
+  const { context, calls, triggers } = alfortSetup({ extra: { formattedValue: ' ', userEnteredValue: { stringValue: ' ' } } });
   assert.match(context.install().note, /read-only/);
   assert.deepEqual(triggers, [{ handler: 'syncManagerOrders', minutes: 1 }]);
   const google = requests(calls).filter(call => call.url.includes('sheets.googleapis.com'));

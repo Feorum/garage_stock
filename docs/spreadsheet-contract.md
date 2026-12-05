@@ -6,7 +6,7 @@ The authenticated reader must match the registered workbook ID and tab gid.
 The reserved gid `1349432906` selects the read-only profile. The Google
 reader also checks the title «Оклейка». Row 1 must contain «Столбец 1»
 through «Столбец 12». Row 2 must match the labels below. Data starts at row 3.
-A changed layout stops the import. The shared database adapter name alone
+Literal whitespace beyond L is ignored. A changed layout stops the import. The shared database adapter name alone
 cannot distinguish the two formats.
 
 | Column | Row 2 | Meaning in the application |

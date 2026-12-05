@@ -147,6 +147,13 @@ function readerSnapshotData_(config) {
     var cells = row.values || [];
     if (cells.length > grid.columnCount) throw new Error('The operational copy has an unsupported size.');
     cells.forEach(function(cell, columnIndex) {
+      // A literal space beyond L is padding. Hidden values and formulas
+      // must still count toward the occupied extent.
+      if (alfort && columnIndex >= 12 && !String(cell.formattedValue || '').trim()
+          && [cell.userEnteredValue, cell.effectiveValue].every(function(value) {
+            return !value || !Object.keys(value).length ||
+              (typeof value.stringValue === 'string' && !value.stringValue.trim());
+          })) return;
       // Keep the used extent of empty-result formulas, hidden display values,
       // and unchecked FALSE cells; formatting alone does not extend the CSV.
       if (Object.keys(cell.userEnteredValue || {}).length || Object.keys(cell.effectiveValue || {}).length

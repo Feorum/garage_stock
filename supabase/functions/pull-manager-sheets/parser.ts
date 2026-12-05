@@ -372,7 +372,7 @@ export function parseExistingSheetRows(input: unknown[][], profile: SheetProfile
     && expected.every((value, index) => normalized(header[index] || '') === normalized(value))
     && !header.slice(expected.length).some(Boolean);
   if (alfort ? !matchesHeader(grid[0], ALFORT_COLUMN_LABELS) || !matchesHeader(grid[1], ALFORT_HEADERS)
-      || input.some(row => row.slice(ALFORT_HEADERS.length).some(value => value != null && value !== ''))
+      || grid.some(row => row.slice(ALFORT_HEADERS.length).some(Boolean))
       : !matchesHeader(grid[0], HEADERS)) throw new Error('HEADER_MISMATCH');
   const rows: ParsedRow[] = [];
   let ignored = 0;

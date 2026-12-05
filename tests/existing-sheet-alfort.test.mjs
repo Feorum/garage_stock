@@ -48,7 +48,7 @@ test('ALFORT validates both header rows and fails closed on populated cells beyo
   assert.throws(() => parseExistingSheetRows([LABELS, LEGACY_HEADER, work()], PROFILE), /HEADER_MISMATCH/);
   assert.throws(() => parseExistingSheetRows([LABELS, HEADER, work()]), /HEADER_MISMATCH/);
   assert.throws(() => parse([...work(), 'Synthetic unexpected data']), /HEADER_MISMATCH/);
-  assert.throws(() => parse([...work(), ' ']), /HEADER_MISMATCH/);
+  assert.equal(parse([...work(), ' ']).rows[0].state, 'ready');
   assert.equal(parse([...work(), '', null]).rows[0].state, 'ready');
 });
 
