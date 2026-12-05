@@ -8,6 +8,7 @@ import {
   feedbackMessage,
   REVIEW_MESSAGES,
   connectionUrl,
+  isAlfortConnection,
 } from './sheet-format.js';
 import { useOwnerData, useResource } from './owner-data';
 import { readRpc } from './workspace-rpc';
@@ -25,7 +26,12 @@ export interface Source {
   review_count: number;
   last_success_at?: string;
   last_error_code?: string;
-  summary?: { awaiting_stability?: number; feedback_confirmed?: number; feedback_pending?: number };
+  summary?: {
+    awaiting_stability?: number;
+    feedback_confirmed?: number;
+    feedback_pending?: number;
+    alfort_read_only?: number;
+  };
 }
 interface Review {
   row_number: number;
@@ -39,6 +45,7 @@ interface Intake {
   order_id?: string;
   source_id: string;
   source_key?: string;
+  row_numbers?: number[];
 }
 interface Setup {
   source: Source;
@@ -51,6 +58,7 @@ const reasons: Record<string, string> = REVIEW_MESSAGES;
 function ReaderSetup({ setup, close }: { setup: Setup; close: () => void }) {
   const [reveal, setReveal] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const alfort = isAlfortConnection(setup.source);
   const values = {
     SPREADSHEET_ID: setup.source.spreadsheet_id,
     SHEET_GID: String(setup.source.sheet_gid),
@@ -80,24 +88,26 @@ function ReaderSetup({ setup, close }: { setup: Setup; close: () => void }) {
   return (
     <section class="sheet-setup" aria-label="Настройка закрытого загрузчика">
       <h2>Настройка закрытого загрузчика</h2>
-      <p>
+      {alfort ? <p>Для GPT ALFORT используйте версию загрузчика с поддержкой A:L в режиме чтения.</p> : <p>
         Google запрашивает разрешение на редактирование таблиц. В рабочей копии скрипт добавляет список
         моделей в столбец D и записывает результаты работ в столбцы I и J.
-      </p>
+      </p>}
       <ol>
         <li>Создайте отдельный закрытый проект Google Apps Script.</li>
         <li>
-          Скопируйте файлы Code.gs, Feedback.gs и манифест из инструкции, затем добавьте функцию настройки
-          ниже.
+          {alfort
+            ? <>Скопируйте <code>Code.gs</code> и <code>Feedback.gs</code> загрузчика GPT ALFORT.
+              Используйте <code>appsscript.alfort.json</code> как манифест <code>appsscript.json</code>.</>
+            : 'Скопируйте файлы Code.gs, Feedback.gs и манифест из инструкции, затем добавьте функцию настройки ниже.'}
         </li>
         <li>
           Запустите setupConnection и предоставьте разрешения. После настройки удалите временную функцию из
           проекта.
         </li>
       </ol>
-      <a href={READER_GUIDE} target="_blank" rel="noopener noreferrer">
+      {!alfort && <a href={READER_GUIDE} target="_blank" rel="noopener noreferrer">
         Открыть код загрузчика и инструкцию
-      </a>
+      </a>}
       <div class="form-grid">
         {Object.entries(values).map(([key, value]) => (
           <label key={key}>
@@ -243,7 +253,7 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
         { p_source_id: keyOf(source) },
         scope.current.signal,
       );
-      const intakes = rows.some((row) => row.source_key)
+      const intakes = (isAlfortConnection(source) ? rows.length > 0 : rows.some((row) => row.source_key))
         ? await readRpc<Intake[]>(client, 'garage_manager_intakes', {}, scope.current.signal).catch(() => [])
         : [];
       if (!scope.current.signal.aborted) setReview({ source, rows, intakes });
@@ -276,6 +286,7 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
         {sources.map((source) => {
           const url = connectionUrl(source, 0),
             summary = source.summary;
+          const alfort = isAlfortConnection(source);
           const state = !source.active
             ? 'Импорт приостановлен'
             : source.last_error_code
@@ -289,6 +300,18 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
             <article key={keyOf(source)} class="sheet-source-card" data-source-id={keyOf(source)}>
               <h3>{source.name}</h3>
               <span class="tag">{state}</span>
+              {alfort && <p data-alfort-read-only>
+                GPT ALFORT · только чтение A:L. Обратная запись отключена. Столбец J содержит место.
+              </p>}
+              {alfort && source.last_error_code === 'ALFORT_FEEDBACK_DISABLED' && <p role="status">
+                Установленная версия загрузчика запрашивает запись. Для импорта нужен загрузчик GPT ALFORT с чтением A:L.
+              </p>}
+              {source.last_error_code === 'SHEET_PROFILE_MISMATCH' && <p role="status">
+                Профиль загрузчика не совпадает с подключением. Сверьте идентификатор вкладки и режим загрузчика.
+              </p>}
+              {alfort && source.last_error_code === 'SHEET_FORMAT_CHANGED' && <p role="status">
+                Проверьте два ряда заголовков и столбцы A:L на вкладке «Оклейка».
+              </p>}
               {source.last_success_at && (
                 <p>
                   Последняя успешная проверка:{' '}
@@ -308,7 +331,7 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
                   остаться неизменными при двух чтениях с интервалом не менее минуты.
                 </p>
               )}
-              {Number.isInteger(summary?.feedback_confirmed) &&
+              {!alfort && Number.isInteger(summary?.feedback_confirmed) &&
                 Number.isInteger(summary?.feedback_pending) && (
                   <p>
                     Результаты выполнения: подтверждено {summary?.feedback_confirmed} · ожидает{' '}
@@ -342,8 +365,9 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
           {review.rows.map((row, i) => {
             const url = connectionUrl(review.source, row.row_number);
             const matches = review.intakes.filter(
-              (d) =>
-                row.source_key && d.source_key === row.source_key && d.source_id === keyOf(review.source),
+              (d) => d.source_id === keyOf(review.source) &&
+                ((row.source_key && d.source_key === row.source_key) ||
+                  (isAlfortConnection(review.source) && d.row_numbers?.includes(row.row_number))),
             );
             return (
               <article class="sheet-source-card" key={i}>

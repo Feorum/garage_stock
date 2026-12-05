@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { AlfortDetails, AlfortPreview } from './alfort-source-view';
+import { isAlfortSource } from './alfort-source';
 import { OrderPhotos } from './order-photos';
 import { OrderTimeline } from './order-timeline';
 import { WorkRow, Instructions, HandoffForm, type Draft } from './mechanic-vehicle';
@@ -255,6 +257,9 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
           const panelId = 'mb-works-' + order.id;
           const headingId = 'mb-heading-' + order.id;
           const summaryId = 'mb-summary-' + order.id;
+          const sourcePreviewId = 'mb-alfort-' + order.id;
+          const alfort = isAlfortSource(order.alfort_source) ? order.alfort_source : undefined;
+          const descriptions = [alfort && sourcePreviewId, preview.length && summaryId].filter(Boolean).join(' ');
           return (
             <article class={`mb-card ${weekdayClass(day)}${expanded ? ' mb-open' : ''}`} key={order.id} data-vehicle-id={order.id}>
               <button
@@ -264,7 +269,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 aria-expanded={expanded}
                 aria-controls={panelId}
                 aria-labelledby={headingId}
-                aria-describedby={preview.length ? summaryId : undefined}
+                aria-describedby={descriptions || undefined}
                 onClick={() => {
                   setNotice('');
                   navigate(section, expanded ? undefined : order.id);
@@ -281,6 +286,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                   {status && <small class={`mb-order-status${returned ? ' mb-returned' : ''}`}>{status}</small>}
                   <span aria-hidden="true" class="mb-chevron" />
                 </span>
+                {alfort && <AlfortPreview source={alfort} id={sourcePreviewId} />}
                 {preview.length > 0 && (
                   <span class="mb-summary" id={summaryId}>
                     <span class="mb-summary-tasks">
@@ -299,6 +305,12 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 {expanded && (
                   <div class="mb-panel">
                     {feedback(true)}
+                    {order.alfort_source_ambiguous && <p class="mb-history-note">
+                      Показана последняя подтверждённая строка GPT ALFORT. Владельцу доступны совпадающие строки.
+                    </p>}
+                    {alfort && order.source_missing && <p class="mb-history-note">
+                      Показана последняя сохранённая строка GPT ALFORT.
+                    </p>}
                     {flow?.return_note && <section class="mb-return-note" aria-labelledby={'mb-return-' + order.id}>
                       <h3 id={'mb-return-' + order.id}>{returned ? 'Комментарий владельца' : 'Комментарий при возврате'}</h3>
                       <p>{flow.return_note}</p>
@@ -328,6 +340,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                         </ul>
                         {!order.tasks.length && <p class="shift-hint">Нет доступных работ.</p>}
                         <Instructions order={order} />
+                        {alfort && <AlfortDetails source={alfort} />}
                       </>
                     )}
                     <OrderPhotos key={order.id} client={client} orderId={order.id} upload={order.status === 'published'} offline={locked} />

@@ -15,7 +15,8 @@ const item = (row, extra = {}) => ({ source_key: '2026-11-12|TEST0000000000001',
   known_outputs: [{ block, complete: true }], ...extra });
 const result = feedback => ({ protocol: 'feedback_v1', feedback });
 function setup(options = {}) {
-  const calls = [], rows = [['Date', 'Day', 'Manager', 'Vehicle', 'VIN', 'Colour', 'Works', 'Tint', 'Done', 'Notes'], ...(options.rows || [initial()])];
+  const calls = [], rows = [options.header || ['Столбец 1', 'День', 'Менеджер', 'Автомобиль', 'VIN', 'Цвет',
+    'Оклейка', 'Тонировка', 'Готовность', 'Примечание'], ...(options.rows || [initial()])];
   let metadata = options.metadata || null;
   const cells = row => row.map((value, i) => i === 8 ? { formattedValue: value,
     effectiveValue: { boolValue: value === 'TRUE' }, userEnteredValue: { boolValue: value === 'TRUE' } }
@@ -157,4 +158,21 @@ test('installation protects only Notes and never touches existing Manager inputs
     { sheetId: 12345, startRowIndex: 1, startColumnIndex: 9, endColumnIndex: 10 });
   assert.deepEqual(request.addProtectedRange.protectedRange.editors, { users: [], groups: [], domainUsersCanEdit: false });
   assert.equal(writes(state).length, 0);
+});
+
+test('ALFORT and wider legacy layouts are refused even when the writer is called directly', () => {
+  for (const gid of ['1349432906', '0001349432906']) {
+    const state = setup();
+    const config = { ...state.config, sheetGid: gid };
+    assert.throws(() => state.context.feedbackPrepare_(config), /ALFORT_READ_ONLY/);
+    assert.throws(() => state.context.feedbackApply_(config, result([item(initial())])), /ALFORT_READ_ONLY/);
+    assert.throws(() => state.context.updateVehicleDropdown_(config, ['BELGEE X50+']), /ALFORT_READ_ONLY/);
+    assert.throws(() => state.context.feedbackGoogle_(config, ':batchUpdate', {}), /ALFORT_READ_ONLY/);
+    assert.equal(state.calls.length, 0);
+  }
+  const extraCell = [...initial(), '', 'Synthetic extra data'];
+  const state = setup({ rows: [extraCell] });
+  assert.throws(() => state.context.feedbackPrepare_(state.config), /FEEDBACK_NOT_CONFIRMED/);
+  assert.throws(() => state.apply([item(extraCell)]), /FEEDBACK_NOT_CONFIRMED/);
+  assert.equal(state.calls.filter(call => call.request.method === 'post').length, 0);
 });

@@ -1,6 +1,7 @@
 /* Completion feedback is restricted to the configured copy and its I/J cells.
  * Source text and OAuth/source credentials never enter logs or other hosts. */
 function feedbackGoogle_(config, suffix, body) {
+  if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
   var response = UrlFetchApp.fetch('https://sheets.googleapis.com/v4/spreadsheets/'
     + encodeURIComponent(config.spreadsheetId) + suffix, {
     method: 'post', contentType: 'application/json', followRedirects: false,
@@ -11,7 +12,9 @@ function feedbackGoogle_(config, suffix, body) {
   return JSON.parse(response.getContentText());
 }
 
-function feedbackPrepare_(config) {
+function feedbackPrepare_(config, snapshot) {
+  if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
+  assertLegacyFeedbackSheet_(config, snapshot || readerSnapshotData_(config));
   var workbook = readerGoogleRead_(config, {
     fields: 'sheets(properties(sheetId),protectedRanges(protectedRangeId,description,range,warningOnly,editors))'
   });
@@ -127,10 +130,12 @@ function feedbackBoundRow_(config, metadataId) {
 }
 
 function feedbackApply_(config, result) {
+  if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
   if (result.protocol !== 'feedback_v1' || !Array.isArray(result.feedback) || result.feedback.length > 5000
       || !result.feedback.every(feedbackValid_)) throw new Error('FEEDBACK_NOT_CONFIRMED');
   if (!result.feedback.length) return { updated: 0, deferred: 0 };
   var snapshot = readerSnapshotData_(config), hashes = {}, orderIds = {}, updated = 0, deferred = 0, attempted = 0;
+  assertLegacyFeedbackSheet_(config, snapshot);
   snapshot.values.forEach(function(row, index) {
     if (index === 0) return;
     var hash = feedbackHash_(row);

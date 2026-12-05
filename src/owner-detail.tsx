@@ -7,10 +7,11 @@ import { TaskPricing } from './owner-pricing';
 import { OrderPhotos } from './order-photos';
 import { OrderFilm } from './order-film';
 import { customerPrice, money } from './pay-model';
-import { orderAuthor, orderPhase, statusText, errorText, type Money, type OwnerOrder, type OwnerIntake, type Staff, type Mutate } from './owner-model';
+import { orderAuthor, orderPhase, statusText, errorText, intakeAlfortSource, type Money, type OwnerOrder, type OwnerIntake, type Staff, type Mutate } from './owner-model';
 import { useOrderFinancials } from './owner-order-financials';
 import { OwnerCommercial } from './owner-commercial';
-import { Price } from './owner-summary';
+import { Price, SourceReference } from './owner-summary';
+import { isAlfortSource } from './alfort-source';
 import { OrderPayroll } from './order-payroll';
 import { OwnerHandoff } from './owner-handoff';
 import { canVerify, ReviewActions } from './owner-review';
@@ -181,6 +182,8 @@ export function OwnerDetail({
     });
   }
   const sourceChanged = order.source_changed || intake?.source_changed;
+  const alfort = isAlfortSource(order.alfort_source) ? order.alfort_source : undefined;
+  const alfortIntake = intakeAlfortSource(intake) ? intake : undefined;
   return <>
     <button class="order-back" type="button" aria-label="К списку заказов" onClick={back}>
       <span aria-hidden="true">‹ </span>К списку
@@ -195,7 +198,8 @@ export function OwnerDetail({
       <div class="order-section-body" hidden={section !== 'overview'}>
         <dl class={'order-facts' + (verifying ? ' review-facts' : '')}>
           {[
-            ['Источник', order.manager_label || orderAuthor(order)],
+            ['Источник', alfort || alfortIntake ? 'GPT ALFORT' : order.manager_label || orderAuthor(order)],
+            ['Менеджер', (alfort || alfortIntake) && order.manager_label],
             ['Группа', order.vehicle_group_name],
             ['Цвет', order.colour], ['VIN', order.vin],
             ['План', order.planned_date && dayLabel(order.planned_date)],
@@ -214,6 +218,10 @@ export function OwnerDetail({
           : intake?.owner_managed || order.owner_managed
             ? 'Текст таблицы изменился после проверки владельцем. Выбранные работы сохранены.'
             : 'Текст таблицы менеджеров изменился. Проверьте актуальную заявку перед редактированием заказа.'}</p>}
+        {order.alfort_source_ambiguous && <p class="notice">
+          Для заказа найдено несколько строк GPT ALFORT. Механики видят последнюю подтверждённую строку.
+        </p>}
+        {(alfort || alfortIntake) && <SourceReference intake={alfortIntake} alfortSource={alfort} />}
         {verifying && <OwnerReviewPanel client={client} order={order} active={section === 'overview'} notify={notify} />}
         <section class="order-scope" aria-label="Состав заказа">
           {!verifying && <h3>Состав работ</h3>}

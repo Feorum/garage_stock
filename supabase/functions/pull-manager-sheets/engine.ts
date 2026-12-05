@@ -1,5 +1,7 @@
 // Private delivery state for a read-only Manager source. Source rows are never
 // identities by position and never receive application IDs or delivery writes.
+import { ALFORT_PROFILE, sheetProfile } from './intake.ts';
+
 type SourceRow = {
   row_number: number;
   source_key: string | null;
@@ -11,7 +13,8 @@ type SourceRow = {
 };
 type ParsedSheet = { rows: SourceRow[]; summary: Record<string, number>; parser_version?: string | number };
 type Accepted = { input_hash: string; revision: number; order_version: number; order_number: string; task_ids: Record<string, string> };
-type Pending = { input_hash: string; payload: Record<string, any>; task_ids: Record<string, string>; attempts: number };
+type Pending = { input_hash: string; payload: Record<string, any>; task_ids: Record<string, string>; attempts: number;
+  profile?: typeof ALFORT_PROFILE };
 type Entry = {
   source_key: string; vin: string; planned_date: string | null; row_number: number; vehicle: string;
   origin: 'completed' | 'request'; external_order_id?: string; accepted?: Accepted; pending?: Pending;
@@ -32,6 +35,8 @@ type Dependencies = {
   ownerManagedKeys?: string[];
   ownerManagedRows?: number[];
   unchangedScopeKeys?: string[];
+  alfortHistoricalKeys?: string[];
+  alfortHistoricalRows?: number[];
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PERMANENT = new Set(['ORDER_CHANGED', 'ORDER_CLOSED', 'REVISION_CONFLICT', 'TASK_ID_REUSED', 'SUBMISSION_ID_REUSED']);
@@ -68,6 +73,7 @@ async function hash(value: unknown): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(value => value.toString(16).padStart(2, '0')).join('');
 }
 function normalized(value: unknown): string { return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase(); }
+function sortedTasks(row: SourceRow) { return [...row.tasks].sort((a, b) => a.task_key.localeCompare(b.task_key)); }
 function reviewRow(row: SourceRow | Entry, reasons: string[]): Review {
   const source = 'source' in row ? row.source : row;
   return { row_number: row.row_number, source_key: row.source_key,
@@ -91,9 +97,25 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
   if (!Number.isFinite(observedAt) || observedAt < 0 || !Number.isFinite(quietPeriodMs)) throw new Error('INVALID_STABILITY_CLOCK');
   const maxDeliveries = Math.max(0, Math.min(20, dependencies.maxDeliveries ?? 20));
   const state = safeState(feed.state);
+  const alfort = sheetProfile(feed.sheet_gid) === ALFORT_PROFILE;
   const managedKeys = new Set(dependencies.ownerManagedKeys || []);
   const managedRows = new Set(dependencies.ownerManagedRows || []);
   const unchangedScopes = new Set(dependencies.unchangedScopeKeys || []);
+  const sourceRows = parsed?.rows || [];
+  const observations = new Map<string, SourceRow[]>();
+  for (const row of sourceRows) if (row.source_key) {
+    const existing = observations.get(row.source_key);
+    if (existing) existing.push(row);
+    else observations.set(row.source_key, [row]);
+  }
+  const currentKeys = new Set(observations.keys());
+  const historicalRows = new Set(alfort ? dependencies.alfortHistoricalRows || [] : []);
+  const historicalKeys = new Set(alfort ? dependencies.alfortHistoricalKeys || [] : []);
+  if (alfort) {
+    for (const row of sourceRows) if (row.source_key && (row.state === 'completed' || historicalRows.has(row.row_number))) {
+      historicalKeys.add(row.source_key);
+    }
+  }
   let version = feed.version, deliveries = 0, acceptedThisRun = 0;
   let changed = false;
   const review: Review[] = [];
@@ -142,21 +164,41 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
   // An authoritative Owner binding retires stale delivery snapshots before
   // replay. Persist only the source key; row bindings last for this read only.
   for (const entry of Object.values(state.entries)) {
-    if (!entry.owner_managed && !managedKeys.has(entry.source_key)) continue;
-    if (!entry.owner_managed || entry.pending || entry.candidate || entry.blocked) {
+    if ((entry.owner_managed || managedKeys.has(entry.source_key))
+        && (!entry.owner_managed || entry.pending || entry.candidate || entry.blocked)) {
       entry.owner_managed = true;
       delete entry.pending; delete entry.candidate; delete entry.blocked;
       changed = true;
     }
+    if (historicalKeys.has(entry.source_key)) {
+      // Capture has already looked for any linked order from a lost receipt.
+      // Observed history must never replay a request or amendment on its own.
+      if (entry.pending || entry.candidate) {
+        delete entry.pending; delete entry.candidate;
+        changed = true;
+      }
+      if (!entry.accepted && entry.origin !== 'completed') {
+        entry.origin = 'completed';
+        delete entry.blocked;
+        changed = true;
+      }
+    }
   }
   if (changed) { await save(); changed = false; }
   const priorPending = Object.values(state.entries).filter(entry => entry.pending);
-  for (const entry of priorPending) await deliver(entry);
-
-  const sourceRows = parsed?.rows || [];
-  const currentKeys = new Set(sourceRows.map(row => row.source_key).filter((key): key is string => !!key));
-  const keyCounts = new Map<string, number>();
-  for (const row of sourceRows) if (row.source_key) keyCounts.set(row.source_key, (keyCounts.get(row.source_key) || 0) + 1);
+  for (const entry of priorPending) {
+    if (alfort) {
+      const current = observations.get(entry.source_key);
+      const row = current?.length === 1 ? current[0] : null;
+      if (entry.pending?.profile !== ALFORT_PROFILE || row?.state !== 'ready' || !row.order
+          || managedRows.has(row.row_number)
+          || entry.pending.input_hash !== await hash({ order: row.order, tasks: sortedTasks(row) })) {
+        addReview(entry, ['ALFORT_PENDING_REQUIRES_REVIEW']);
+        continue;
+      }
+    }
+    await deliver(entry);
+  }
   // Resolve every identity before creating requests: sorting has no meaning,
   // and an absent previous visit plus a changed date is ambiguous rather than a
   // new order. Distinct visits concurrently present in the source stay distinct.
@@ -171,11 +213,18 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
   for (const row of sourceRows) {
     if (managedRows.has(row.row_number) || (row.source_key
         && (managedKeys.has(row.source_key) || state.entries[row.source_key]?.owner_managed))) continue;
-    if (!row.source_key) { if (row.state !== 'completed') addReview(row, row.issues.length ? row.issues : ['INVALID_SOURCE_IDENTITY']); continue; }
-    if ((keyCounts.get(row.source_key) || 0) > 1) {
+    if (!row.source_key) {
+      if (alfort || row.state !== 'completed') {
+        addReview(row, historicalRows.has(row.row_number) && row.state !== 'completed'
+          ? ['COMPLETED_HISTORY_REOPENED'] : row.issues.length ? row.issues : ['INVALID_SOURCE_IDENTITY']);
+      }
+      continue;
+    }
+    const historical = row.state === 'completed' || historicalKeys.has(row.source_key);
+    if ((observations.get(row.source_key)?.length || 0) > 1) {
       // A completed occurrence still reserves historical identity even where a
       // duplicate prevents any current request from being trusted.
-      if (row.state === 'completed' && !state.entries[row.source_key]) {
+      if (historical && !state.entries[row.source_key]) {
         state.entries[row.source_key] = { source_key: row.source_key, vin: String(row.source.vin || '').toUpperCase(),
           planned_date: row.source.planned_date || null, row_number: row.row_number,
           vehicle: String(row.source.vehicle || ''), origin: 'completed' };
@@ -189,7 +238,7 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
     const missingPrior = !entry && priorEntries.some(previous => previous.source_key !== row.source_key
       && !currentKeys.has(previous.source_key)
       && ((previous.vin === vin && (previous.origin === 'completed' || !!previous.external_order_id))
-        || (previous.origin === 'request' && !!previous.external_order_id
+        || (((previous.origin === 'request' && !!previous.external_order_id) || (alfort && previous.origin === 'completed'))
           && previous.planned_date === (row.source.planned_date || null)
           && normalized(previous.vehicle) === normalized(row.source.vehicle))));
     if (missingPrior) {
@@ -198,7 +247,7 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
     if (!entry) {
       entry = { source_key: row.source_key, vin, planned_date: row.source.planned_date || null,
         row_number: row.row_number, vehicle: String(row.source.vehicle || ''),
-        origin: row.state === 'completed' ? 'completed' : 'request' };
+        origin: historical ? 'completed' : 'request' };
       state.entries[row.source_key] = entry; changed = true;
     }
     if (entry.row_number !== row.row_number || entry.vehicle !== String(row.source.vehicle || '')) {
@@ -210,14 +259,14 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
       else if (entry.origin !== 'completed') { entry.origin = 'completed'; changed = true; }
       continue;
     }
-    if (entry.origin === 'completed') { clearCandidate(entry); addReview(row, ['COMPLETED_HISTORY_REOPENED']); continue; }
+    if (entry.origin === 'completed' || historical) { clearCandidate(entry); addReview(row, ['COMPLETED_HISTORY_REOPENED']); continue; }
     if (row.state === 'review' || !row.order || !row.tasks.length) {
       clearCandidate(entry);
       addReview(row, row.issues.length ? row.issues : ['INVALID_SOURCE_SCOPE']); continue;
     }
     if (entry.pending) { clearCandidate(entry); addReview(row, ['DELIVERY_PENDING']); continue; }
     if (entry.blocked?.permanent) { clearCandidate(entry); addReview(row, [entry.blocked.code]); continue; }
-    const tasks = [...row.tasks].sort((a, b) => a.task_key.localeCompare(b.task_key));
+    const tasks = sortedTasks(row);
     const inputHash = await hash({ order: row.order, tasks });
     if (entry.accepted && unchangedScopes.has(row.source_key)) {
       clearCandidate(entry);
@@ -225,6 +274,9 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
       continue;
     }
     if (entry.accepted?.input_hash === inputHash) { clearCandidate(entry); continue; }
+    // Owner review handles substantive ALFORT scope amendments. A source
+    // refresh can still update the observed row without republishing the order.
+    if (alfort && entry.accepted) { clearCandidate(entry); addReview(row, ['ORDER_CHANGED']); continue; }
     if (entry.blocked?.input_hash === inputHash) { clearCandidate(entry); addReview(row, [entry.blocked.code]); continue; }
     if (quietPeriodMs > 0) {
       // Native multi-select edits arrive one click at a time. Wait for the same
@@ -244,6 +296,7 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
       return { external_task_id: taskIds[task.task_key], work_code: task.work_code, options: task.options, instructions: task.instructions };
     });
     entry.pending = { input_hash: inputHash, task_ids: taskIds, attempts: 0,
+      ...(alfort ? { profile: ALFORT_PROFILE } : {}),
       payload: { schema_version: 1, spreadsheet_id: feed.spreadsheet_id, submission_id: uuid(),
         external_order_id: entry.external_order_id, revision: (entry.accepted?.revision || 0) + 1,
         expected_order_version: entry.accepted?.order_version || null, action: 'submit', order: row.order, tasks: payloadTasks } };

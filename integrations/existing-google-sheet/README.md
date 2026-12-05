@@ -1,4 +1,54 @@
-# Read an existing private operational copy
+# Read an existing private Manager workbook
+
+The private reader has two spreadsheet profiles. The integration ID and secret
+bind each reader to the Owner's configured workbook and tab. Both profiles
+leave Managers in Google Sheets.
+
+## GPT ALFORT
+
+The ALFORT profile reads the configured **Оклейка** tab with gid
+`1349432906`. Row 1 contains `Столбец 1` through `Столбец 12`, row 2
+contains the operational labels, and data starts at row 3. The profile
+accepts A:L and rejects a different header or any populated cell beyond L.
+
+| Column | Source value |
+| --- | --- |
+| A | Planned date |
+| B | Source weekday, including a blank or displayed error |
+| C | Manager label |
+| D | Vehicle |
+| E | VIN |
+| F | Colour |
+| G | Wrapping selections or free text |
+| H | Tint selections or free text |
+| I | Source readiness checkbox |
+| J | Location, Альфорт or Виталик when selected |
+| K | Handover date or displayed text |
+| L | Source note |
+
+Use the common `Code.gs` and `Feedback.gs` in a private standalone project,
+with `appsscript.alfort.json` as its `appsscript.json` manifest. The ALFORT
+manifest authorizes spreadsheet reads and enables the Sheets API service for a
+default Apps Script Cloud project. If you use a standard Cloud project, enable
+the Google Sheets API there too. Complete the settings shown in the Owner app
+for this tab before running `install()` in the authorized project.
+
+The reader requests `alfort_v1` and requires an `ALFORT_READ_ONLY` acknowledgement.
+This profile makes zero spreadsheet changes, including during setup. In
+particular, I remains the source checkbox and J:L remain Manager inputs. The
+legacy feedback response and vehicle dropdown updates apply only to the
+verified A:J profile. Already scheduled `feedback_v1` readers can deliver
+a verified A:L snapshot. The server responds with an empty command list,
+no vehicle choices and `ALFORT_READ_ONLY`. A layout mismatch is rejected
+with `ALFORT_FEEDBACK_DISABLED`. Never run the old installer on ALFORT.
+
+The Owner can reconcile unrecognized work and historical rows. Automatic
+publication requires a unique source visit and exact, compatible catalogue
+selections. Source checkmarks are recorded separately from execution. Rows
+observed as historical cannot create new work. Edits to weekday, location,
+handover and note values refresh the recorded source independently of work.
+
+## Legacy A:J profile
 
 Use the complete approved copy of the existing Manager workbook. Never edit or
 connect the original when the Owner has requested copy-only development. No

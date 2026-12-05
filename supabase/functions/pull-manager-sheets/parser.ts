@@ -2,7 +2,7 @@
 // guessed scope, row-number identities, or spreadsheet formula evaluation.
 import { WORKS, VEHICLE_GROUPS, AVAILABLE_WORKS } from './catalogue.ts';
 import { findVehicleChoice, vehicleChoices } from '../_shared/vehicle-models.ts';
-import { rawSource, type RawSource } from './intake.ts';
+import { ALFORT_PROFILE, rawSource, type RawSource, type SheetProfile } from './intake.ts';
 
 export const PARSER_VERSION = 'alfort-manager-models-v7';
 export const managerVehicleChoices = vehicleChoices(VEHICLE_GROUPS);
@@ -10,7 +10,10 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ROWS = 5000;
 const MAX_COLUMNS = 26;
 const HEADERS = ['Столбец 1', 'День', 'Менеджер', 'Автомобиль', 'VIN', 'Цвет', 'Оклейка', 'Тонировка', 'Готовность', 'Примечание'];
+const ALFORT_HEADERS = [...HEADERS.slice(0, 9), 'Место', 'Дата выдачи авто', 'Примечание'];
+const ALFORT_COLUMN_LABELS = ALFORT_HEADERS.map((_, index) => `Столбец ${index + 1}`);
 const VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
+const FORMULA_OR_ERROR = /^(?:=|#REF!|#VALUE!|#ERROR!|#N\/A\b)/i;
 const FINANCIAL_NOTE = /(?:[€$£₽¥]|(?:\d[\d\s.,]*\s*р\.)|(?:^|[^\p{L}])(?:BYN|EUR|USD|VAT|GBP|RUB|PLN|UAH|CNY|BR|price|cost|rate|amount|discount|НДС|руб(?:ль|ля|лей)?|цен(?:а|ы|у|е|ой|ам|ами|ах)?|стоимост[а-я]*|скидк[а-я]*|оплат[а-я]*|сумм(?:а|ы|у|е|ой)?|тариф[а-я]*|ставк[а-я]*|прайс[а-я]*)(?=$|[^\p{L}]))/iu;
 
 export type ParsedTask = {
@@ -287,7 +290,76 @@ function completedSelectedWork(value: string, tasks: ParsedTask[]): boolean {
   });
 }
 
-export function parseExistingSheetRows(input: unknown[][]): ParsedSheet {
+function alfortTask(value: string, field: 'wrapping' | 'tint'): ParsedTask | null {
+  const name = normalized(value);
+  if (field === 'tint') {
+    // Both the rear-hemisphere package and its option must be explicit.
+    const option = /^тонировка задней полусферы\s*(?:(?:5|15)\s*%|\(\s*(?:5|15)\s*%\s*\))$/;
+    if (option.test(name)) return workTask(value);
+    const code = /^w19:(5|15)(?:\s*[—–-]\s*(.+))?$/.exec(name);
+    const label = code?.[2];
+    return code && (!label || option.test(label) || label === normalized(WORKS.find(work => work.code === 'W19')!.name))
+      ? workTask(value) : null;
+  }
+  const work = WORKS.find(candidate => candidate.code !== 'W19'
+    && [normalized(candidate.code), normalized(candidate.name)].includes(name));
+  if (work) return { task_key: work.code, work_code: work.code, options: {}, instructions: '' };
+  const labeledCode = /^(w\d{2})\s*[—–-]\s*(.+)$/.exec(name);
+  return labeledCode && labeledCode[1] !== 'w19' ? workTask(value) : null;
+}
+
+function prepareAlfortRow(item: ParsedRow, values: string[]) {
+  const { source } = item;
+  const issues: string[] = [];
+  if (!source.planned_date) issues.push('INVALID_PLANNED_DATE');
+  if (!VIN.test(source.vin)) issues.push('INVALID_VIN');
+  if (source.completed === null) issues.push('INVALID_COMPLETION_FLAG');
+  // An incomplete historical row is still useful in Owner history.
+  if (item.state === 'completed') { item.issues = issues; return; }
+  if (!source.manager_label || source.manager_label.length > 120) issues.push('INVALID_MANAGER');
+  if (!source.vehicle || source.vehicle.length > 200) issues.push('INVALID_VEHICLE');
+  if (source.colour.length > 80 || source.wrapping.length > 4000 || source.tint.length > 4000) issues.push('FIELD_TOO_LONG');
+  if ([0, 2, 3, 4, 5, 6, 7, 8].some(column => FORMULA_OR_ERROR.test(values[column]))) issues.push('FORMULA_OR_ERROR_IN_INPUT');
+  const previousGroup = vehicleGroup(source.vehicle);
+  const model = findVehicleChoice(source.vehicle, managerVehicleChoices);
+  const group = model?.group || previousGroup;
+  const vehicle = !previousGroup && model ? model.label : source.vehicle;
+  if (!group) issues.push('UNKNOWN_VEHICLE_GROUP');
+
+  const tasks: ParsedTask[] = [];
+  for (const field of ['wrapping', 'tint'] as const) {
+    if (!source[field]) continue;
+    const { parts, malformed } = scopeParts(source[field]);
+    const selections = malformed ? [] : parts.map(part => alfortTask(part, field));
+    if (!selections.length || selections.includes(null)) {
+      issues.push(field === 'wrapping' ? 'UNKNOWN_WRAPPING_WORK' : 'UNKNOWN_TINT_WORK');
+      continue;
+    }
+    for (const task of selections) if (task && !tasks.some(existing => existing.task_key === task.task_key)) tasks.push(task);
+  }
+  if (!tasks.length) issues.push('NO_APPROVED_TASKS');
+  if (tasks.filter(task => ['W01', 'W03', 'W04'].includes(task.work_code)).length > 1) issues.push('CONFLICTING_HOOD_SCOPE');
+  if (tasks.filter(task => task.work_code === 'W19').length > 1) issues.push('CONFLICTING_TINT_OPTIONS');
+  if (group && tasks.some(task => !(AVAILABLE_WORKS as Record<string, string[]>)[group]?.includes(task.work_code))) issues.push('WORK_UNAVAILABLE_FOR_VEHICLE');
+
+  item.tasks = tasks;
+  item.suggested_order = {
+    vehicle, vin: source.vin, colour: source.colour, vehicle_group_code: group, planned_date: source.planned_date,
+    due_date: null, priority: 'normal', manager_label: source.manager_label, instructions: '',
+  };
+  if (!issues.length && group && source.planned_date) {
+    item.state = 'ready';
+    item.order = { vehicle, vin: source.vin, colour: source.colour,
+      vehicle_group_code: group, planned_date: source.planned_date, due_date: null,
+      priority: 'normal', manager_label: source.manager_label, instructions: '' };
+  }
+  // A surprising location is visible for reconciliation without changing task
+  // eligibility. B and J–L never supply order instructions, dates or scope.
+  if (values[9] && !['Альфорт', 'Виталик'].includes(values[9])) issues.push('INVALID_SOURCE_LOCATION');
+  item.issues = issues;
+}
+
+export function parseExistingSheetRows(input: unknown[][], profile: SheetProfile = 'legacy'): ParsedSheet {
   if (!Array.isArray(input) || !input.length || input.length > MAX_ROWS) throw new Error('INVALID_ROWS');
   if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_BYTES) throw new Error('CSV_TOO_LARGE');
   const grid = input.map(row => {
@@ -295,24 +367,31 @@ export function parseExistingSheetRows(input: unknown[][]): ParsedSheet {
     return row.map(text);
   });
   if (new TextEncoder().encode(JSON.stringify(grid)).length > MAX_BYTES) throw new Error('CSV_TOO_LARGE');
-  const header = grid[0];
-  if (HEADERS.some((value, index) => normalized(header[index] || '') !== normalized(value))
-      || header.slice(10).some(Boolean)) throw new Error('HEADER_MISMATCH');
+  const alfort = profile === ALFORT_PROFILE;
+  const matchesHeader = (header: string[] | undefined, expected: string[]) => header
+    && expected.every((value, index) => normalized(header[index] || '') === normalized(value))
+    && !header.slice(expected.length).some(Boolean);
+  if (alfort ? !matchesHeader(grid[0], ALFORT_COLUMN_LABELS) || !matchesHeader(grid[1], ALFORT_HEADERS)
+      || grid.some(row => row.slice(ALFORT_HEADERS.length).some(Boolean))
+      : !matchesHeader(grid[0], HEADERS)) throw new Error('HEADER_MISMATCH');
   const rows: ParsedRow[] = [];
   let ignored = 0;
-  for (let index = 1; index < grid.length; index++) {
+  const contentColumns = alfort ? [2, 3, 4, 5, 6, 7, 9, 10, 11] : [2, 3, 4, 5, 6, 7, 9];
+  for (let index = alfort ? 2 : 1; index < grid.length; index++) {
     const values = Array.from({ length: MAX_COLUMNS }, (_, column) => grid[index][column] || '');
     // Notice/date-only rows and prefilled empty checkboxes have no order content.
-    if (![2, 3, 4, 5, 6, 7, 9].some(column => values[column] !== '')) { ignored++; continue; }
+    if (!contentColumns.some(column => values[column] !== '')
+        && (!alfort || !values[8] || completion(values[8]) === false)) { ignored++; continue; }
     const source = {
       planned_date: plannedDate(values[0]), manager_label: values[2], vehicle: values[3],
       vin: values[4].toUpperCase(), colour: values[5], wrapping: values[6], tint: values[7],
-      completed: completion(values[8]), notes: values[9],
+      completed: completion(values[8]), notes: values[alfort ? 11 : 9],
     };
     const sourceKey = source.planned_date && VIN.test(source.vin) ? `${source.planned_date}|${source.vin}` : null;
-    const item: ParsedRow = { row_number: index + 1, source_key: sourceKey, source, raw: rawSource(input[index]), suggested_order: null,
+    const item: ParsedRow = { row_number: index + 1, source_key: sourceKey, source, raw: rawSource(input[index], profile), suggested_order: null,
       state: source.completed === true ? 'completed' : 'review', order: null, tasks: [], manager_comment: '', issues: [] };
     rows.push(item);
+    if (alfort) { prepareAlfortRow(item, values); continue; }
     if (source.completed === true) continue;
     const issues: string[] = [];
     if (!source.planned_date) issues.push('INVALID_PLANNED_DATE');
@@ -322,7 +401,7 @@ export function parseExistingSheetRows(input: unknown[][]): ParsedSheet {
     if (!source.vehicle || source.vehicle.length > 200) issues.push('INVALID_VEHICLE');
     if (source.colour.length > 80 || source.notes.length > 4000 || source.wrapping.length > 4000 || source.tint.length > 4000) issues.push('FIELD_TOO_LONG');
     if (values.slice(10).some(Boolean)) issues.push('UNEXPECTED_COLUMN_CONTENT');
-    if ([0, 2, 3, 4, 5, 6, 7, 8, 9].some(column => /^(?:=|#REF!|#VALUE!|#ERROR!|#N\/A\b)/i.test(values[column]))) issues.push('FORMULA_OR_ERROR_IN_INPUT');
+    if ([0, 2, 3, 4, 5, 6, 7, 8, 9].some(column => FORMULA_OR_ERROR.test(values[column]))) issues.push('FORMULA_OR_ERROR_IN_INPUT');
     const previousGroup = vehicleGroup(source.vehicle);
     const model = findVehicleChoice(source.vehicle, managerVehicleChoices);
     const group = model?.group || previousGroup;
@@ -390,6 +469,6 @@ export function parseExistingSheetRows(input: unknown[][]): ParsedSheet {
   } };
 }
 
-export function parseExistingSheetCsv(csv: string): ParsedSheet {
-  return parseExistingSheetRows(parseCsv(csv));
+export function parseExistingSheetCsv(csv: string, profile: SheetProfile = 'legacy'): ParsedSheet {
+  return parseExistingSheetRows(parseCsv(csv), profile);
 }

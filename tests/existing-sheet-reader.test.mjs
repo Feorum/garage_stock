@@ -5,6 +5,10 @@ import vm from 'node:vm';
 
 const script = ['Code.gs', 'Feedback.gs'].map(name => fs.readFileSync(new URL(`../integrations/existing-google-sheet/${name}`, import.meta.url), 'utf8')).join('\n');
 const manifest = JSON.parse(fs.readFileSync(new URL('../integrations/existing-google-sheet/appsscript.json', import.meta.url), 'utf8'));
+const alfortManifest = JSON.parse(fs.readFileSync(new URL('../integrations/existing-google-sheet/appsscript.alfort.json', import.meta.url), 'utf8'));
+const ALFORT_GID = 1349432906;
+const ALFORT_HEADERS = ['Столбец 1', 'День ', 'Менеджер', 'Автомобиль', 'VIN', 'Цвет', 'Оклейка', 'Тонировка',
+  'Готовность', 'Место', 'Дата выдачи авто', 'Примечание'];
 const googleToken = 'synthetic_google_oauth_token';
 function setup(overrides = {}) {
   const calls = [], triggers = [];
@@ -45,6 +49,54 @@ function setup(overrides = {}) {
 }
 const requests = calls => calls.filter(call => call.name === 'fetch');
 const upload = calls => requests(calls).find(call => call.url.startsWith('https://example.supabase.co/'));
+
+function alfortSetup({ first, second, extra, title = 'Оклейка', body } = {}) {
+  const displayed = [
+    first || ALFORT_HEADERS.map((_, index) => `Столбец ${index + 1}`),
+    second || ALFORT_HEADERS,
+    ['21.02.2040', '#REF!', 'Synthetic dispatcher', 'S50', 'TEST0000000000001', 'Synthetic colour',
+      'W01', '', 'ИСТИНА', 'Альфорт', 'Ожидается после обеда', 'Синтетическое примечание'],
+  ];
+  const rows = displayed.map(row => ({ values: row.map(value => ({ formattedValue: value })) }));
+  rows[2].values[8] = { formattedValue: 'ИСТИНА', effectiveValue: { boolValue: true }, userEnteredValue: { boolValue: true } };
+  if (extra) rows[2].values.push(extra);
+  return setup({
+    properties: { SHEET_GID: String(ALFORT_GID) },
+    metadata: { sheets: [{ properties: { sheetId: ALFORT_GID, title, gridProperties: { rowCount: 978, columnCount: 26 } } }] },
+    snapshot: { sheets: [{ properties: { sheetId: ALFORT_GID }, data: [{ rowData: rows }] }] },
+    body: body || '{"status":"checked","protocol":"alfort_v1","mode":"read_only","diagnostic":"ALFORT_READ_ONLY"}',
+  });
+}
+
+test('ALFORT installs and reads without spreadsheet mutations, using a read-only OAuth scope', () => {
+  assert.ok(alfortManifest.oauthScopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
+  assert.ok(!alfortManifest.oauthScopes.includes('https://www.googleapis.com/auth/spreadsheets'));
+  const { context, calls, triggers } = alfortSetup({ extra: { formattedValue: ' ', userEnteredValue: { stringValue: ' ' } } });
+  assert.match(context.install().note, /read-only/);
+  assert.deepEqual(triggers, [{ handler: 'syncManagerOrders', minutes: 1 }]);
+  const google = requests(calls).filter(call => call.url.includes('sheets.googleapis.com'));
+  assert.ok(google.length > 0 && google.every(call => call.options.method === 'get'));
+  const payload = JSON.parse(upload(calls).options.payload);
+  assert.equal(payload.protocol, 'alfort_v1');
+  assert.deepEqual(payload.csv.split('\r\n').map(line => line.split(',').length), [12, 12, 12]);
+  assert.ok(payload.csv.includes(',TRUE,Альфорт,Ожидается после обеда,Синтетическое примечание'));
+  assert.ok(payload.csv.includes('#REF!'));
+});
+
+test('ALFORT layout drift and stale feedback never write I/J or change validation or protection', () => {
+  const legacy = [...ALFORT_HEADERS.slice(0, 9), 'Примечание'];
+  for (const options of [{ first: legacy }, { second: legacy }, { title: 'Renamed' },
+    { extra: { userEnteredValue: { formulaValue: '=""' }, formattedValue: '' } }]) {
+    const { context, calls, triggers } = alfortSetup(options);
+    assert.throws(() => context.install(), /ALFORT_SHEET_FORMAT_CHANGED/);
+    assert.equal(triggers.length, 0);
+    assert.equal(upload(calls), undefined);
+    assert.ok(requests(calls).every(call => call.options.method === 'get'));
+  }
+  const stale = alfortSetup({ body: '{"status":"checked","protocol":"feedback_v1","feedback":[],"vehicle_choices":["BELGEE X50+"]}' });
+  assert.throws(() => stale.context.syncManagerOrders(), /read-only acknowledgement/);
+  assert.ok(requests(stale.calls).filter(call => call.url.includes('sheets.googleapis.com')).every(call => call.options.method === 'get'));
+});
 
 test('installs the exact model selector in column D of the configured copy once', () => {
   const choices = ['BELGEE X50+', 'GEELY MONJARO (матовый)'];

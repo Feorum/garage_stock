@@ -1,6 +1,6 @@
 import { managerVehicleChoices, parseExistingSheetCsv } from './parser.ts';
 import { runFeed } from './engine.ts';
-import { intakeRows, ownerBindings } from './intake.ts';
+import { ALFORT_PROFILE, intakeRows, ownerBindings, sheetProfile } from './intake.ts';
 import { feedbackRows, feedbackSummary, managerComments, normalizeFeedbackCsv, publicFeedback, unchangedScopeKeys } from './feedback.ts';
 
 type Dependencies = {
@@ -12,6 +12,7 @@ type Dependencies = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CSV_BYTES = 2 * 1024 * 1024;
+const MAX_SAVED_REVIEWS = 2000;
 
 function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -137,7 +138,7 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       input = body.trim() ? JSON.parse(body) : {};
       if (typeof input !== 'object' || input === null || Array.isArray(input)
           || (readerRoute ? ![3, 4].includes(Object.keys(input).length) || Object.keys(input).some(key => !['spreadsheet_id', 'sheet_gid', 'csv', 'protocol'].includes(key))
-            || ('protocol' in input && input.protocol !== 'feedback_v1')
+            || ('protocol' in input && !['feedback_v1', ALFORT_PROFILE].includes(input.protocol))
             || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id) || typeof input.csv !== 'string'
             || typeof input.sheet_gid !== 'string' || !/^\d{1,20}$/.test(input.sheet_gid)
             || new TextEncoder().encode(input.csv).length > MAX_CSV_BYTES : Object.keys(input).length !== 0)) {
@@ -158,7 +159,10 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
 
     let checked = 0, failed = 0;
     let feedback: Awaited<ReturnType<typeof publicFeedback>> = [];
-    const feedbackEnabled = readerRoute && input.protocol === 'feedback_v1';
+    const feedbackRequested = readerRoute && input.protocol === 'feedback_v1';
+    let readerDiagnostic: string | null = null;
+    let readerProfileError: string | null = null;
+    let readerAlfort = false;
     for (const feed of feeds) {
       if (!feed || !UUID.test(feed.source_id) || !UUID.test(feed.lease_token)
           || !Number.isInteger(feed.version) || feed.version < 1 || feed.adapter !== 'alfort_v1'
@@ -169,16 +173,41 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       let errorCode: string | null = null;
       let durableState = feed.state;
       let version = feed.version;
-      let feedbackHealth: Record<string, number> = {};
+      const profile = sheetProfile(feed.sheet_gid);
+      const alfort = profile === ALFORT_PROFILE;
+      const feedbackEnabled = !alfort && feedbackRequested;
+      let profileError = !alfort && input.protocol === ALFORT_PROFILE ? 'SHEET_PROFILE_MISMATCH' : null;
+      // Installed feedback_v1 readers already send the full grid. Admit only
+      // the exact ALFORT layout and never enable either feedback RPC for it.
+      if (alfort && feedbackRequested) {
+        try { parsed = parseExistingSheetCsv(input.csv, ALFORT_PROFILE); }
+        catch { profileError = 'ALFORT_FEEDBACK_DISABLED'; }
+      }
+      const modeSummary = alfort ? { alfort_read_only: 1 } : {};
+      const previousSummary = { ...(feed.summary || {}), ...modeSummary };
+      if (alfort) {
+        delete previousSummary.feedback_confirmed;
+        delete previousSummary.feedback_pending;
+      }
+      if (readerRoute) { readerAlfort = alfort; readerProfileError = profileError; }
       try {
+        if (profileError) {
+          await rpc('garage_commit_sheet_pull', {
+            p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
+            p_state: durableState, p_summary: previousSummary, p_review: feed.review || [], p_error_code: profileError
+          });
+          failed++;
+          continue;
+        }
         let csv: string | null = null;
+        let feedbackHealth: Record<string, number> = {};
         try { csv = readerRoute ? input.csv : await readGoogleCsv(feed.spreadsheet_id, feed.sheet_gid, fetchImpl); }
         catch { errorCode = 'SHEET_FETCH_UNAVAILABLE'; }
         const issued = feedbackEnabled ? feedbackRows(await rpc('garage_sheet_feedback', {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version
         }), version) : [];
-        if (csv !== null) {
-          try { parsed = feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv); }
+        if (!parsed && csv !== null) {
+          try { parsed = feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv, profile); }
           catch { errorCode = 'SHEET_FORMAT_CHANGED'; }
         }
         // Capture free writing privately before any new or replayed delivery.
@@ -218,10 +247,12 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
           feedback = await publicFeedback(csv!, latest);
           feedbackHealth = feedbackSummary(csv!, feedback);
         }
+        if (readerRoute && alfort) readerDiagnostic = errorCode;
+        const review = parsed ? result.review : mergedReviews(feed.review || [], result.review);
         const committed = await rpc('garage_commit_sheet_pull', {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
-          p_state: durableState, p_summary: parsed ? { ...result.summary, ...feedbackHealth } : { ...(feed.summary || {}), ...result.summary },
-          p_review: parsed ? result.review : mergedReviews(feed.review || [], result.review), p_error_code: errorCode
+          p_state: durableState, p_summary: parsed ? { ...result.summary, ...feedbackHealth, ...modeSummary } : { ...previousSummary, ...result.summary },
+          p_review: review.slice(0, MAX_SAVED_REVIEWS), p_error_code: errorCode
         });
         if (!Number.isInteger(committed?.version) || committed.version <= version) throw new Error('Unconfirmed result');
         if (errorCode) failed++; else checked++;
@@ -230,13 +261,21 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         // Best-effort release uses only the latest confirmed durable state.
         try { await rpc('garage_commit_sheet_pull', {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
-          p_state: durableState, p_summary: feed.summary || {}, p_review: feed.review || [], p_error_code: 'SHEET_SYNC_UNAVAILABLE'
+          p_state: durableState, p_summary: previousSummary, p_review: feed.review || [], p_error_code: 'SHEET_SYNC_UNAVAILABLE'
         }); } catch { /* Lease expires; next run resumes only persisted state. */ }
+        if (readerRoute && alfort) readerDiagnostic = 'SHEET_SYNC_UNAVAILABLE';
         failed++;
       }
     }
     return reply({ status: failed ? 'attention' : 'checked', checked, failed,
-      ...(feedbackEnabled && !failed ? { protocol: 'feedback_v1', feedback,
-        vehicle_choices: managerVehicleChoices.map(model => model.label) } : {}) }, failed && !checked ? 503 : 200);
+      ...(readerAlfort ? {
+        // An empty array short-circuits the installed writer. Never attach
+        // vehicle choices or derive this literal from database feedback.
+        ...(feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback: [] } : { protocol: ALFORT_PROFILE }),
+        mode: 'read_only', diagnostic: readerProfileError || readerDiagnostic || 'ALFORT_READ_ONLY' }
+        : readerProfileError ? { diagnostic: readerProfileError }
+        : feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback,
+          vehicle_choices: managerVehicleChoices.map(model => model.label) } : {}) },
+    readerProfileError ? 409 : failed && !checked ? 503 : 200);
   };
 }
