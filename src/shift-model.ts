@@ -1,3 +1,4 @@
+import { matchingAlfortFields, type AlfortSource } from './alfort-source';
 import { workshopDay, type Navigate } from './workspace-types';
 import { compareOrderDays, newestFirst, orderDay, workshopOrderDay } from './order-calendar';
 
@@ -78,6 +79,9 @@ export interface Order {
   instructions_from_manager?: boolean;
   manager_comment?: string;
   manager_comment_updated_at?: string;
+  alfort_source?: AlfortSource;
+  alfort_source_ambiguous?: boolean;
+  source_missing?: boolean;
   tasks: Task[];
 }
 export interface TaskRow { order: Order; task: Task }
@@ -182,7 +186,8 @@ export function sortVisits<T extends Order>(orders: T[]) {
 }
 export function matchesVisit(order: Order, query: string) {
   const needle = query.trim().toLocaleLowerCase('ru-RU');
-  return !needle || [order.order_number, order.vehicle, order.vin, ...order.tasks.map(taskName)].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));
+  return !needle || [order.order_number, order.vehicle, order.vin, ...order.tasks.map(taskName),
+    ...matchingAlfortFields(order.alfort_source)].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));
 }
 export function finishedAt(task: Task, id: string) {
   return participants(task).find(person => person.mechanic_id === id)?.confirmed_at || task.completed_at || '';

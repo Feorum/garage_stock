@@ -12,6 +12,9 @@ const SHEET = 'SyntheticCopyWorkbook0000000000001';
 const URL = 'https://db.example.invalid';
 const EDGE = 'https://edge.example.invalid/functions/v1/pull-manager-sheets';
 const HEADER = 'Столбец 1,День,Менеджер,Автомобиль,VIN,Цвет,Оклейка,Тонировка,Готовность,Примечание';
+const ALFORT_GID = '1349432906';
+const ALFORT_HEADER = Array.from({ length: 12 }, (_, index) => `Столбец ${index + 1}`).join(',') + '\r\n'
+  + HEADER.replace(/Примечание$/, 'Место,Дата выдачи авто,Примечание');
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const feed = overrides => ({ source_id: SOURCE, spreadsheet_id: SHEET, sheet_gid: '12345', adapter: 'alfort_v1',
   version: 1, lease_token: LEASE, credential: READER, state: {}, summary: {}, review: [], ...overrides });
@@ -94,6 +97,50 @@ test('an overlapping private reader receives a safe busy acknowledgement', async
   const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: '12345', csv: HEADER }, '/source', `${SOURCE}.${READER}`));
   assert.deepEqual(await safe(response), { status: 'busy', checked: 0, failed: 0 }); assert.equal(calls.length, 1);
 });
+test('bound ALFORT returns only the read-only acknowledgement and saves the separate source flag and fields', async () => {
+  const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+  const csv = ALFORT_HEADER + '\r\n21.02.2040,#REF!,Synthetic dispatcher,S50,TEST0000000000001,Synthetic colour,W01,,TRUE,Альфорт,Ожидается после обеда,Synthetic note';
+  const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'alfort_v1' }, '/source', `${SOURCE}.${READER}`));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await safe(response), { status: 'checked', checked: 1, failed: 0, protocol: 'alfort_v1', mode: 'read_only',
+    diagnostic: 'ALFORT_READ_ONLY' });
+  assert.ok(calls.every(call => !/garage_(?:sheet_feedback|sync_manager_comments|ingest_sheet)$/.test(call.url)));
+  const captured = JSON.parse(calls.find(call => call.url.endsWith('garage_capture_manager_rows')).init.body).p_rows[0];
+  assert.equal(captured.row_number, 3);
+  assert.equal(captured.raw.profile, 'alfort_v1');
+  assert.deepEqual([captured.raw.completion, captured.raw.location, captured.raw.handover, captured.raw.notes],
+    ['TRUE', 'Альфорт', 'Ожидается после обеда', 'Synthetic note']);
+  const committed = JSON.parse(calls.find(call => call.url.endsWith('garage_commit_sheet_pull')).init.body);
+  assert.equal(committed.p_summary.alfort_read_only, 1);
+});
+
+test('ALFORT rejects legacy feedback even if its CSV is downgraded to legacy headers', async () => {
+  for (const csv of [HEADER, ALFORT_HEADER]) {
+    const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID, summary: { feedback_pending: 9 } }) });
+    const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'feedback_v1' }, '/source', `${SOURCE}.${READER}`));
+    assert.equal(response.status, 409);
+    const body = await safe(response);
+    assert.equal(body.diagnostic, 'ALFORT_FEEDBACK_DISABLED');
+    assert.equal(Object.hasOwn(body, 'feedback'), false);
+    assert.equal(Object.hasOwn(body, 'vehicle_choices'), false);
+    assert.deepEqual(calls.map(call => call.url.split('/').pop()), ['garage_acquire_sheet_reader', 'garage_commit_sheet_pull']);
+    const committed = JSON.parse(calls.at(-1).init.body);
+    assert.deepEqual(committed.p_summary, { alfort_read_only: 1 });
+    assert.equal(committed.p_error_code, 'ALFORT_FEEDBACK_DISABLED');
+  }
+});
+
+test('ALFORT format drift never falls back to legacy or checkpoints a pending snapshot', async () => {
+  for (const csv of [HEADER, ALFORT_HEADER + '\r\n,,,,,,,,,,,,Synthetic extra column']) {
+    const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+    const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'alfort_v1' }, '/source', `${SOURCE}.${READER}`));
+    assert.equal(response.status, 503);
+    assert.equal((await safe(response)).status, 'attention');
+    assert.deepEqual(calls.map(call => call.url.split('/').pop()), ['garage_acquire_sheet_reader', 'garage_commit_sheet_pull']);
+    assert.equal(JSON.parse(calls.at(-1).init.body).p_error_code, 'SHEET_FORMAT_CHANGED');
+  }
+});
+
 test('malformed CSV records a format error and preserves prior private review', async () => {
   const previousReview = [{ row_number: 2, source_key: null, reason_codes: ['INVALID_VIN'], vehicle: 'Synthetic' }];
   const { handler, calls } = setup({ csv: '<html>Sign in</html>', feeds: [feed({ summary: { completed: 9 }, review: previousReview })] });

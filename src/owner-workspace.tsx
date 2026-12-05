@@ -13,7 +13,7 @@ import { compareOrderDays, formatOrderDay, newestFirst, orderDay, weekdayClass, 
 import './owner-workspace.css';
 import { CustomOrderError, CustomOrderPage } from './owner-custom-orders';
 import { lastDayOfWeek, parseDashboardScope } from './dashboard-model';
-import { ManagerIntakes } from './owner-intakes';
+import { AlfortIntakeArchive, ManagerIntakes } from './owner-intakes';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
 import { ownerReportTools } from './navigation.js';
@@ -191,8 +191,12 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     {section !== 'home' && !review && !(section === 'orders' && scoped) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
       renderMonthly={section === 'reports' ? opts => orders && <MonthlyReport {...opts} closed={closed}
         prices={prices} priceError={priceError} /> : undefined} />}
+    {section === 'reports' && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
+      retry={refreshReview} history />}
     {journal && <>
       {intakeList}
+      {showIntakes && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
+        retry={refreshReview} history={false} />}
       {custom.failed && <CustomOrderError retry={refreshReview} />}
       {(orders || custom.data?.length) ? (section === 'home' ? <DashboardHome orders={rows} query={query} />
         : <DashboardOrderList orders={rows} query={query} />)

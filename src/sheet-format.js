@@ -1,5 +1,8 @@
 const SHEET_ID = /^[A-Za-z0-9_-]{20,200}$/;
 export const TAB_ID = /^\d{1,10}$/;
+export function isAlfortConnection(source) {
+  return Number(source.sheet_gid) === 1349432906 || source.summary?.alfort_read_only === 1;
+}
 export const READER_GUIDE = 'https://github.com/Feorum/garage_stock/tree/main/integrations/existing-google-sheet';
 
 export function generateSecret() {
@@ -64,6 +67,8 @@ export const REVIEW_MESSAGES = {
   SOURCE_MARKED_COMPLETED: 'В исходной таблице импортированный визит отмечен как завершённый. Владельцу нужно сверить его с приложением: отметка в таблице не завершает задачи в приложении.',
   DUPLICATE_SOURCE_IDENTITY: 'Несколько строк описывают один визит автомобиля. Владельцу нужно сверить их.',
   DUPLICATE_SOURCE_KEY: 'Несколько строк описывают один визит автомобиля. Владельцу нужно сверить их.',
+  DUPLICATE_SOURCE_OBSERVATION: 'Несколько строк GPT ALFORT относятся к одному визиту. Сверьте все исходные строки.',
+  ALFORT_PENDING_REQUIRES_REVIEW: 'Данные GPT ALFORT изменились до подтверждения импорта. Сверьте исходную строку.',
   DELIVERY_PENDING: 'Ожидается подтверждение передачи. Повторная попытка будет выполнена автоматически.',
 
   invalid_or_missing_vin: 'Укажите корректный идентификационный номер автомобиля.',
@@ -98,6 +103,7 @@ export function connectionUrl(source, row) {
   const gid = Number(source.sheet_gid);
   if (!Number.isSafeInteger(gid) || gid < 0 || gid > 2147483647) return null;
   const rowNumber = Number(row);
-  const range = Number.isSafeInteger(rowNumber) && rowNumber > 0 ? `&range=A${rowNumber}:J${rowNumber}` : '';
+  const lastColumn = isAlfortConnection(source) ? 'L' : 'J';
+  const range = Number.isSafeInteger(rowNumber) && rowNumber > 0 ? `&range=A${rowNumber}:${lastColumn}${rowNumber}` : '';
   return `https://docs.google.com/spreadsheets/d/${source.spreadsheet_id}/edit#gid=${gid}${range}`;
 }

@@ -1,16 +1,17 @@
-/* Private standalone Owner project. Uses ONLY the configured operational copy.
- * Never share this project or paste its credential into a Manager spreadsheet.
- * Manager inputs remain unchanged; verified execution results use I/J only. */
+/* Private standalone Owner project for the configured operational workbook.
+ * The ALFORT tab is read-only. The legacy A:J copy supports I/J feedback. */
 function install() {
   var config = readerConfig_();
-  readerSnapshot_(config);
-  feedbackPrepare_(config);
+  var snapshot = readerSnapshotData_(config);
+  if (!readerIsAlfort_(config)) feedbackPrepare_(config, snapshot);
   syncManagerOrders();
   ScriptApp.getProjectTriggers().forEach(function(trigger) {
     if (trigger.getHandlerFunction() === 'syncManagerOrders') ScriptApp.deleteTrigger(trigger);
   });
   ScriptApp.newTrigger('syncManagerOrders').timeBased().everyMinutes(1).create();
-  return { installed: true, note: 'The working copy and completion feedback have been checked.' };
+  return { installed: true, note: readerIsAlfort_(config)
+    ? 'ALFORT is connected read-only; the source checkbox and notes stay in Google Sheets.'
+    : 'The working copy and completion feedback have been checked.' };
 }
 
 function syncManagerOrders() {
@@ -18,29 +19,43 @@ function syncManagerOrders() {
   if (!lock.tryLock(5000)) return;
   try {
     var config = readerConfig_();
-    var csv = readerSnapshot_(config);
+    var alfort = readerIsAlfort_(config), csv = readerSnapshotData_(config).csv;
     var response = UrlFetchApp.fetch(config.apiUrl, {
       method: 'post', contentType: 'application/json', followRedirects: false,
       muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + config.sourceId + '.' + config.secret },
       payload: JSON.stringify({ spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
-        csv: csv, protocol: 'feedback_v1' })
+        csv: csv, protocol: alfort ? 'alfort_v1' : 'feedback_v1' })
     });
     if (response.getResponseCode() !== 200) throw new Error('READ_NOT_CONFIRMED');
     var result = JSON.parse(response.getContentText());
     if (['checked', 'busy'].indexOf(result.status) < 0) throw new Error('READ_NOT_CONFIRMED');
+    if (alfort) {
+      if (result.status === 'checked' && (result.protocol !== 'alfort_v1' || result.mode !== 'read_only'
+          || result.diagnostic !== 'ALFORT_READ_ONLY' || 'feedback' in result || 'vehicle_choices' in result)) {
+        throw new Error('ALFORT_READ_ONLY');
+      }
+      return { status: result.status, mode: 'read_only', diagnostic: 'ALFORT_READ_ONLY', updated: 0, deferred: 0 };
+    }
     var feedback = result.status === 'checked' ? feedbackApply_(config, result) : { updated: 0, deferred: 0 };
     if (result.status === 'checked' && result.vehicle_choices) {
       updateVehicleDropdown_(config, result.vehicle_choices);
     }
     return { status: result.status, updated: feedback.updated, deferred: feedback.deferred };
-  } catch (_) {
+  } catch (error) {
     // No source content, credentials or raw server errors enter execution logs.
+    if (error && error.message === 'ALFORT_SHEET_FORMAT_CHANGED') {
+      throw new Error('ALFORT must use the configured Оклейка tab and its two-row A:L layout.');
+    }
+    if (error && error.message === 'ALFORT_READ_ONLY') {
+      throw new Error('ALFORT requires a read-only acknowledgement from the Owner application.');
+    }
     throw new Error('The spreadsheet sync could not be confirmed. Check the Owner connection and Google authorization; the next trigger retries.');
   } finally { lock.releaseLock(); }
 }
 
 function updateVehicleDropdown_(config, choices) {
+  if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
   if (!Array.isArray(choices) || !choices.length || choices.length > 200
       || !choices.every(function(label) { return typeof label === 'string' && /^(GEELY|BELGEE) [^\r\n]{1,70}$/.test(label); })) {
     throw new Error('INVALID_VEHICLE_CATALOGUE');
@@ -48,6 +63,7 @@ function updateVehicleDropdown_(config, choices) {
   var properties = PropertiesService.getScriptProperties();
   var signature = JSON.stringify([config.spreadsheetId, config.sheetGid, choices]);
   if (properties.getProperty('APPLIED_VEHICLE_CHOICES') === signature) return;
+  assertLegacyFeedbackSheet_(config, readerSnapshotData_(config));
   // Only the validation rule changes. Existing D values, including older labels, remain available.
   feedbackGoogle_(config, ':batchUpdate', { requests: [{ setDataValidation: {
     range: { sheetId: Number(config.sheetGid), startRowIndex: 1, startColumnIndex: 3, endColumnIndex: 4 },
@@ -76,8 +92,25 @@ function readerConfig_() {
   return config;
 }
 
-function readerSnapshot_(config) {
-  return readerSnapshotData_(config).csv;
+function readerIsAlfort_(config) {
+  return /^0*1349432906$/.test(String(config.sheetGid));
+}
+
+function readerHeaders_(values, expected) {
+  return values && expected.every(function(label, index) {
+    return String(values[index] || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ') === label.toLowerCase();
+  });
+}
+
+function legacyHeader_() {
+  return ['Столбец 1', 'День', 'Менеджер', 'Автомобиль', 'VIN', 'Цвет', 'Оклейка', 'Тонировка', 'Готовность', 'Примечание'];
+}
+
+function assertLegacyFeedbackSheet_(config, snapshot) {
+  if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
+  if (snapshot.columns !== 10 || !readerHeaders_(snapshot.values[0], legacyHeader_())) {
+    throw new Error('FEEDBACK_NOT_CONFIRMED');
+  }
 }
 
 function readerSnapshotData_(config) {
@@ -88,7 +121,8 @@ function readerSnapshotData_(config) {
   });
   var matches = (workbook.sheets || []).filter(function(sheet) { return String(sheet.properties.sheetId) === config.sheetGid; });
   if (matches.length !== 1) throw new Error('The configured copy tab is unavailable.');
-  var sheet = matches[0].properties, grid = sheet.gridProperties || {};
+  var sheet = matches[0].properties, grid = sheet.gridProperties || {}, alfort = readerIsAlfort_(config);
+  if (alfort && sheet.title !== 'Оклейка') throw new Error('ALFORT_SHEET_FORMAT_CHANGED');
   // Bound the complete allocated grid before reading it. Rejecting oversized
   // grids prevents silently ignoring content outside the supported rectangle.
   if (!Number.isInteger(grid.rowCount) || grid.rowCount < 1 || grid.rowCount > 5000
@@ -107,7 +141,7 @@ function readerSnapshotData_(config) {
   if (blocks.length > 1 || (blocks[0] && (blocks[0].startRow || blocks[0].startColumn))) {
     throw new Error('The configured copy tab could not be read.');
   }
-  var data = blocks.length ? blocks[0].rowData || [] : [], rows = 0, columns = 10;
+  var data = blocks.length ? blocks[0].rowData || [] : [], rows = 0, columns = alfort ? 12 : 10;
   if (data.length > grid.rowCount) throw new Error('The operational copy has an unsupported size.');
   data.forEach(function(row, rowIndex) {
     var cells = row.values || [];
@@ -127,14 +161,21 @@ function readerSnapshotData_(config) {
     var cells = data[rowIndex] && data[rowIndex].values || [], valuesRow = [];
     for (var columnIndex = 0; columnIndex < columns; columnIndex++) {
       var cell = cells[columnIndex] || {}, value = cell.formattedValue || '';
-      // Native checkbox booleans are locale-independent; weekday formulas stay
-      // cached display text and are intentionally ignored by the server parser.
-      if (rowIndex > 0 && columnIndex === 8 && typeof (cell.effectiveValue || {}).boolValue === 'boolean') {
+      // Native checkbox booleans are locale-independent. Other columns retain
+      // their displayed values, including text dates and weekday errors.
+      if (rowIndex >= (alfort ? 2 : 1) && columnIndex === 8 && typeof (cell.effectiveValue || {}).boolValue === 'boolean') {
         value = cell.effectiveValue.boolValue ? 'TRUE' : 'FALSE';
       }
       valuesRow.push(value);
     }
     values.push(valuesRow);
+  }
+  if (alfort) {
+    var labels = legacyHeader_().slice(0, 9).concat(['Место', 'Дата выдачи авто', 'Примечание']);
+    var columnsRow = labels.map(function(_, index) { return 'Столбец ' + (index + 1); });
+    if (columns !== 12 || !readerHeaders_(values[0], columnsRow) || !readerHeaders_(values[1], labels)) {
+      throw new Error('ALFORT_SHEET_FORMAT_CHANGED');
+    }
   }
   var csv = values.map(function(row) {
     return row.map(function(value) {
@@ -142,7 +183,7 @@ function readerSnapshotData_(config) {
       return /[,"\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
     }).join(',');
   }).join('\r\n');
-  return { csv: csv, values: values, sheet: sheet };
+  return { csv: csv, values: values, sheet: sheet, columns: columns };
 }
 
 function readerGoogleRead_(config, parameters) {

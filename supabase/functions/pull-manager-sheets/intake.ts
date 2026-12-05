@@ -1,16 +1,25 @@
 import type { ParsedSheet } from './parser.ts';
 
+export const ALFORT_PROFILE = 'alfort_v1';
+export type SheetProfile = 'legacy' | typeof ALFORT_PROFILE;
+
+export function sheetProfile(gid: unknown): SheetProfile {
+  return typeof gid === 'string' && /^0*1349432906$/.test(gid) ? ALFORT_PROFILE : 'legacy';
+}
+
 export type RawSource = {
   date: string; manager_label: string; vehicle: string; vin: string; colour: string;
   wrapping: string; tint: string; completion: string; notes: string;
+  profile?: typeof ALFORT_PROFILE; day?: string; location?: string; handover?: string;
 };
 
 // Keep displayed Manager text separate from normalized operational selections.
-// The weekday cache and row position never become observation identities.
-export function rawSource(row: unknown[]): RawSource {
+export function rawSource(row: unknown[], profile: SheetProfile): RawSource {
   const cell = (column: number) => String(row[column] ?? '');
   return { date: cell(0), manager_label: cell(2), vehicle: cell(3), vin: cell(4),
-    colour: cell(5), wrapping: cell(6), tint: cell(7), completion: cell(8), notes: cell(9) };
+    colour: cell(5), wrapping: cell(6), tint: cell(7), completion: cell(8),
+    notes: cell(profile === ALFORT_PROFILE ? 11 : 9),
+    ...(profile === ALFORT_PROFILE ? { profile, day: cell(1), location: cell(9), handover: cell(10) } : {}) };
 }
 
 export function intakeRows(parsed: ParsedSheet) {
@@ -21,12 +30,14 @@ export function intakeRows(parsed: ParsedSheet) {
 
 export function ownerBindings(value: any, expectedVersion: number, parsed: ParsedSheet) {
   const currentRows = new Set(parsed.rows.map(row => row.row_number));
-  if (!value || value.version !== expectedVersion || !Array.isArray(value.owner_managed_keys)
-      || !Array.isArray(value.owner_managed_rows)
-      || value.owner_managed_keys.some((key: unknown) => typeof key !== 'string'
-        || !/^\d{4}-\d{2}-\d{2}\|[A-HJ-NPR-Z0-9]{17}$/.test(key))
-      || value.owner_managed_rows.some((row: unknown) => !Number.isInteger(row)
-        || !currentRows.has(row as number))) throw new Error('INVALID_INTAKE_BINDINGS');
+  const validKeys = (keys: unknown) => Array.isArray(keys) && keys.every(key => typeof key === 'string'
+    && /^\d{4}-\d{2}-\d{2}\|[A-HJ-NPR-Z0-9]{17}$/.test(key));
+  const validRows = (rows: unknown) => Array.isArray(rows) && rows.every(row => Number.isInteger(row) && currentRows.has(row));
+  if (!value || value.version !== expectedVersion || !validKeys(value.owner_managed_keys) || !validRows(value.owner_managed_rows)
+      || (value.alfort_historical_keys !== undefined && !validKeys(value.alfort_historical_keys))
+      || (value.alfort_historical_rows !== undefined && !validRows(value.alfort_historical_rows))) throw new Error('INVALID_INTAKE_BINDINGS');
   return { ownerManagedKeys: [...new Set<string>(value.owner_managed_keys)],
-    ownerManagedRows: [...new Set<number>(value.owner_managed_rows)] };
+    ownerManagedRows: [...new Set<number>(value.owner_managed_rows)],
+    ...(value.alfort_historical_keys !== undefined ? { alfortHistoricalKeys: [...new Set<string>(value.alfort_historical_keys)] } : {}),
+    ...(value.alfort_historical_rows !== undefined ? { alfortHistoricalRows: [...new Set<number>(value.alfort_historical_rows)] } : {}) };
 }

@@ -1,5 +1,6 @@
 import type { PrivatePricing, Payout } from './pay-model';
 import type { GarageClient, Order, Task } from './shift-model';
+import { isAlfortSource } from './alfort-source';
 import { participants } from './shift-model';
 import { WORKS, AVAILABLE_WORKS } from './catalogue.js';
 import { compareOrderDays, orderDay } from './order-calendar';
@@ -13,7 +14,6 @@ export interface OwnerOrder extends Order {
   source_row_number?: number;
   manager_label?: string;
   owner_managed?: boolean;
-  source_missing?: boolean;
   source_changed?: boolean;
 }
 export interface Staff {
@@ -22,6 +22,7 @@ export interface Staff {
 }
 export type Raw = Record<string, string | boolean | null>;
 export interface OwnerIntake {
+  source_key?: string | null;
   id: string;
   version: number;
   status: string;
@@ -29,6 +30,7 @@ export interface OwnerIntake {
   source_id?: string;
   source_name?: string;
   row_numbers?: number[];
+  source_missing?: boolean;
   original?: Raw;
   latest?: Raw;
   source_changed?: boolean;
@@ -38,6 +40,10 @@ export interface OwnerIntake {
   suggested_order?: Partial<OrderFields>;
   suggested_tasks?: Task[];
   issues?: string[];
+}
+export function intakeAlfortSource(intake?: OwnerIntake) {
+  return [intake?.latest, intake?.original, intake?.observations?.[0]?.raw,
+    intake?.original_observations?.[0]?.raw].find(isAlfortSource);
 }
 export interface OrderFields {
   vehicle: string;

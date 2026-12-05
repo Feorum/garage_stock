@@ -17,6 +17,12 @@ function canonical(value: any): string {
   if (object(value)) return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
   return JSON.stringify(value);
 }
+function feedbackGrid(csv: string): string[][] {
+  const grid = parseCsv(csv);
+  if (grid.some(row => row.slice(10).some(Boolean))) throw new Error('HEADER_MISMATCH');
+  return grid;
+}
+
 export function feedbackRows(value: any, version: number): FeedbackRow[] {
   if (!object(value) || value.version !== version || !Array.isArray(value.rows) || value.rows.length > 5000) throw new Error('INVALID_FEEDBACK');
   const ids = new Set<string>();
@@ -48,7 +54,7 @@ function uniqueBindings(parsed: ParsedSheet, rows: FeedbackRow[]) {
 // Only exact issued suffixes bound to this source/order are application output.
 // Manager-authored markers and outputs copied from another vehicle stay input.
 export function normalizeFeedbackCsv(csv: string, rows: FeedbackRow[]): ParsedSheet {
-  const grid = parseCsv(csv), original = parseExistingSheetRows(grid), bindings = uniqueBindings(original, rows);
+  const grid = feedbackGrid(csv), original = parseExistingSheetRows(grid), bindings = uniqueBindings(original, rows);
   for (const row of original.rows) {
     const feedback = row.source_key ? bindings.get(row.source_key) : null;
     if (!feedback) continue;
@@ -89,7 +95,7 @@ export function managerComments(parsed: ParsedSheet, feedback?: FeedbackRow[]) {
 }
 
 export async function publicFeedback(csv: string, rows: FeedbackRow[]) {
-  const grid = parseCsv(csv), parsed = parseExistingSheetRows(grid), bindings = uniqueBindings(parsed, rows);
+  const grid = feedbackGrid(csv), parsed = parseExistingSheetRows(grid), bindings = uniqueBindings(parsed, rows);
   const writable = parsed.rows.filter(row => {
     const value = row.source_key ? bindings.get(row.source_key) : null;
     if (!value) return false;

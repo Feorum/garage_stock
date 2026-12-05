@@ -1,4 +1,79 @@
-# Existing Manager spreadsheet and working copy
+# Manager spreadsheet profiles
+
+## GPT ALFORT
+
+The authenticated reader must match the registered workbook ID and tab gid.
+The reserved gid `1349432906` selects the read-only profile. The Google
+reader also checks the title «Оклейка». Row 1 must contain «Столбец 1»
+through «Столбец 12». Row 2 must match the labels below. Data starts at row 3.
+A changed layout stops the import. The shared database adapter name alone
+cannot distinguish the two formats.
+
+| Column | Row 2 | Meaning in the application |
+| --- | --- | --- |
+| A | Столбец 1 | Planned visit date |
+| B | День | Displayed weekday, including blanks and formula errors |
+| C | Менеджер | Attribution text only |
+| D | Автомобиль | Vehicle |
+| E | VIN | Part of the visit identity |
+| F | Цвет | Colour |
+| G | Оклейка | Original wrapping request |
+| H | Тонировка | Original tint request |
+| I | Готовность | Source checkbox, independent of application progress |
+| J | Место | Альфорт, Виталик or blank |
+| K | Дата выдачи авто | Displayed date or arrival text, without date coercion |
+| L | Примечание | Operational text. Initials and fractions never assign work or set pay. |
+
+The Owner can compare the first and latest observations, including duplicate
+rows. The app keeps displayed cell values and native checkbox booleans as
+text. Formula expressions and formatting are outside the contract. Mechanics
+receive a server-filtered projection on orders already visible to them.
+Financial clauses and suspicious amounts are marked «Скрыто». Free-text
+filtering can suppress genuine operational details and cannot recognize every
+disguised amount. Keep private prices and payroll in the Owner's financial
+fields, which have separate server permissions.
+
+A unique planned date and VIN within the feed identify a visit across sorting.
+Automatic publication requires an unchecked row with valid catalogue scope
+stable across two reads at least a minute apart. Unclear requests stay with
+the Owner. Once accepted, changes to scope require Owner review. B and I:L
+do not revise work or pricing. A duplicate cannot replace the last unambiguous
+order snapshot. Unlinked checked rows appear in Owner Reports as source history
+and remain reserved if unchecked. If an archived visit disappears and
+the same VIN appears on a different date, publication is held for review.
+Both dates must be present to distinguish a new visit. Linked orders retain their application
+lifecycle and normal history access. When identifiers are missing or both
+change, the sheet provides no immutable row ID to prove continuity.
+
+### Feedback and rollout boundary
+
+Use the separate [read-only Google manifest](../integrations/existing-google-sheet/appsscript.alfort.json).
+The reader, Edge handler and database disable feedback for this gid, including
+legacy requests. J:L always belong to the source. No column, protection or
+dropdown is installed. Successful reads report `ALFORT_READ_ONLY`.
+An old header note cannot authorize writes. A future I-only mode would require
+explicit opt-in, a confirmed unique order binding and a way to prevent a row
+move between verification and writing. This version keeps I read-only.
+
+The migration `20261205102000_alfort_source_profile.sql`, Edge handler,
+standalone script and app are a coordinated change. A local build does not
+change an installed script, its permissions, protections or triggers.
+Before a separately authorized rollout, verify the deployed reader and its
+manifest. Never run legacy setup on this tab.
+
+### Local verification
+
+Run `node --test tests/*.test.mjs` with Node 24 and `npm run typecheck`.
+Build with a synthetic HTTPS origin and publishable key. With the repository's
+PostgreSQL 17 Docker fixture and Python Playwright installed, run
+`python3 tests/test-alfort.py --directory dist --chromium /path/to/chromium`.
+Omitting `--directory` runs the database and handler checks alone. Google
+and HTTP transports are simulated. SQL permissions are exercised as real
+database roles.
+
+## Legacy A:J working copy
+
+The remaining sections describe only the legacy profile.
 
 The Manager order table already exists. The app uses a **full operational copy
 in the same layout**, not a new Orders/Tasks template. The original spreadsheet

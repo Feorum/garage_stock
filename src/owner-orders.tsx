@@ -3,6 +3,7 @@ import type { Client, Profile } from './workspace-types';
 import { useOwnerData, useResource } from './owner-data';
 import {
   read,
+  intakeAlfortSource,
   type EditorSeed,
   type OwnerOrder,
 } from './owner-model';
@@ -12,7 +13,8 @@ import { OrderEditor } from './owner-editor';
 import { OwnerOrderEdit } from './owner-order-edit';
 import { Omission } from './owner-omission';
 import { OrderType } from './owner-custom-orders';
-import { IntakeIssues, isPendingManagerIntake } from './owner-intakes';
+import { IntakeIssues, isHistoricalAlfortIntake, isPendingManagerIntake } from './owner-intakes';
+import { sourceText } from './alfort-source';
 
 interface Props {
   client: Client;
@@ -54,6 +56,7 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
   );
   const pendingIntake = activeIntake && isPendingManagerIntake(activeIntake) ? activeIntake : undefined;
   const linkedOrderId = directReview ? activeIntake?.order_id : undefined;
+  const alfort = intakeAlfortSource(activeIntake);
   async function refresh() {
     await Promise.allSettled([store.refreshBoard(), store.staff.read(true), store.gift.read(true)]);
     const nextOrders = store.orders.get();
@@ -224,7 +227,7 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                 omit={() => setOmission(activeOrder)}
                 back={back}
               />
-            ) : pendingIntake && !directReview ? (
+            ) : pendingIntake && (!directReview || !data.staffReady) ? (
               <article class="owner-intake-detail">
                 <button type="button" class="button" onClick={back}>
                   К списку заказов
@@ -234,13 +237,25 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                     pendingIntake.latest?.vehicle || pendingIntake.original?.vehicle || 'Заявка менеджера',
                   )}
                 </h2>
-                <p>Заявка менеджера · ожидает выбора работ</p>
+                <p>{alfort ? 'Строка GPT ALFORT · ожидает проверки' : 'Заявка менеджера · ожидает выбора работ'}</p>
                 <IntakeIssues intake={pendingIntake} />
                 <SourceReference intake={pendingIntake} />
                 <button class="button button-primary" disabled={!data.intakeReady || !data.staffReady} type="button"
                   onClick={() => setEditor({ mode: 'intake', intake: pendingIntake })}>
                   Изменить заказ
                 </button>
+              </article>
+            ) : activeIntake && alfort && !pendingIntake ? (
+              <article class="owner-intake-detail alfort-intake-detail">
+                <button type="button" class="button" onClick={back}>К списку заказов</button>
+                <h2>{sourceText(alfort.vehicle) || 'Строка GPT ALFORT'}</h2>
+                <p>{isHistoricalAlfortIntake(activeIntake) ? 'История GPT ALFORT · только просмотр' :
+                  activeIntake.source_missing ? 'Строка отсутствует в таблице' : 'Строка GPT ALFORT · только просмотр'}</p>
+                <IntakeIssues intake={activeIntake} />
+                <SourceReference intake={activeIntake} />
+                {linkedOrderId && <button type="button" class="button" onClick={() => open(linkedOrderId)}>
+                  Открыть заказ
+                </button>}
               </article>
             ) : loaded ? (
               <div class="notice">
