@@ -114,8 +114,20 @@ test('bound ALFORT returns only the read-only acknowledgement and saves the sepa
   assert.equal(committed.p_summary.alfort_read_only, 1);
 });
 
+test('installed feedback_v1 reader delivers A:L with zero write commands or dropdown updates', async () => {
+  const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+  const csv = ALFORT_HEADER + '\r\n21.02.2040,,Synthetic,S50,TEST0000000000001,,W01,,TRUE,Альфорт,Позже,Сверить';
+  const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'feedback_v1' }, '/source', `${SOURCE}.${READER}`));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await safe(response), { status: 'checked', checked: 1, failed: 0, protocol: 'feedback_v1',
+    feedback: [], mode: 'read_only', diagnostic: 'ALFORT_READ_ONLY' });
+  assert.ok(calls.every(call => !/garage_(?:sheet_feedback|sync_manager_comments|ingest_sheet)$/.test(call.url)));
+  const raw = JSON.parse(calls.find(call => call.url.endsWith('garage_capture_manager_rows')).init.body).p_rows[0].raw;
+  assert.deepEqual([raw.location, raw.handover, raw.notes], ['Альфорт', 'Позже', 'Сверить']);
+});
+
 test('ALFORT rejects legacy feedback even if its CSV is downgraded to legacy headers', async () => {
-  for (const csv of [HEADER, ALFORT_HEADER]) {
+  for (const csv of [HEADER, ALFORT_HEADER + ',Extra']) {
     const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID, summary: { feedback_pending: 9 } }) });
     const response = await handler(request({ spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv, protocol: 'feedback_v1' }, '/source', `${SOURCE}.${READER}`));
     assert.equal(response.status, 409);

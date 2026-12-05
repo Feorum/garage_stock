@@ -37,8 +37,10 @@ The reader requests `alfort_v1` and requires an `ALFORT_READ_ONLY` acknowledgeme
 This profile makes zero spreadsheet changes, including during setup. In
 particular, I remains the source checkbox and J:L remain Manager inputs. The
 legacy feedback response and vehicle dropdown updates apply only to the
-verified A:J profile. A stale `feedback_v1` request for the ALFORT tab is
-rejected with `ALFORT_FEEDBACK_DISABLED`.
+verified A:J profile. Already scheduled `feedback_v1` readers can deliver
+a verified A:L snapshot. The server responds with an empty command list,
+no vehicle choices and `ALFORT_READ_ONLY`. A layout mismatch is rejected
+with `ALFORT_FEEDBACK_DISABLED`. Never run the old installer on ALFORT.
 
 The Owner can reconcile unrecognized work and historical rows. Automatic
 publication requires a unique source visit and exact, compatible catalogue

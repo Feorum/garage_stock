@@ -49,7 +49,8 @@ change, the sheet provides no immutable row ID to prove continuity.
 
 Use the separate [read-only Google manifest](../integrations/existing-google-sheet/appsscript.alfort.json).
 The reader, Edge handler and database disable feedback for this gid, including
-legacy requests. J:L always belong to the source. No column, protection or
+legacy requests. Existing scheduled readers sending `feedback_v1` receive
+an empty command list and no vehicle choices after A:L validation. J:L always belong to the source. No column, protection or
 dropdown is installed. Successful reads report `ALFORT_READ_ONLY`.
 An old header note cannot authorize writes. A future I-only mode would require
 explicit opt-in, a confirmed unique order binding and a way to prevent a row

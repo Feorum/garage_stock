@@ -176,8 +176,13 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       const profile = sheetProfile(feed.sheet_gid);
       const alfort = profile === ALFORT_PROFILE;
       const feedbackEnabled = !alfort && feedbackRequested;
-      const profileError = alfort && feedbackRequested ? 'ALFORT_FEEDBACK_DISABLED'
-        : !alfort && input.protocol === ALFORT_PROFILE ? 'SHEET_PROFILE_MISMATCH' : null;
+      let profileError = !alfort && input.protocol === ALFORT_PROFILE ? 'SHEET_PROFILE_MISMATCH' : null;
+      // Installed feedback_v1 readers already send the full grid. Admit only
+      // the exact ALFORT layout and never enable either feedback RPC for it.
+      if (alfort && feedbackRequested) {
+        try { parsed = parseExistingSheetCsv(input.csv, ALFORT_PROFILE); }
+        catch { profileError = 'ALFORT_FEEDBACK_DISABLED'; }
+      }
       const modeSummary = alfort ? { alfort_read_only: 1 } : {};
       const previousSummary = { ...(feed.summary || {}), ...modeSummary };
       if (alfort) {
@@ -201,7 +206,7 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         const issued = feedbackEnabled ? feedbackRows(await rpc('garage_sheet_feedback', {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version
         }), version) : [];
-        if (csv !== null) {
+        if (!parsed && csv !== null) {
           try { parsed = feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv, profile); }
           catch { errorCode = 'SHEET_FORMAT_CHANGED'; }
         }
@@ -263,7 +268,11 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       }
     }
     return reply({ status: failed ? 'attention' : 'checked', checked, failed,
-      ...(readerAlfort ? { protocol: ALFORT_PROFILE, mode: 'read_only', diagnostic: readerProfileError || readerDiagnostic || 'ALFORT_READ_ONLY' }
+      ...(readerAlfort ? {
+        // An empty array short-circuits the installed writer. Never attach
+        // vehicle choices or derive this literal from database feedback.
+        ...(feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback: [] } : { protocol: ALFORT_PROFILE }),
+        mode: 'read_only', diagnostic: readerProfileError || readerDiagnostic || 'ALFORT_READ_ONLY' }
         : readerProfileError ? { diagnostic: readerProfileError }
         : feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback,
           vehicle_choices: managerVehicleChoices.map(model => model.label) } : {}) },
