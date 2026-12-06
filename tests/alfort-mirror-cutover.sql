@@ -40,7 +40,7 @@ declare source constant uuid:='af000000-0000-4000-8000-000000000001';
   vin_a constant text:='TEST0000000000001';
   vin_b constant text:='TEST0000000000002';
   vin_c constant text:='TEST0000000000003';
-  order_a uuid; old_order uuid; custom_old uuid; custom_new uuid; active_task uuid;
+  prebaseline uuid; order_a uuid; old_order uuid; custom_old uuid; custom_new uuid; active_task uuid;
   a jsonb; b jsonb; c jsonb; d jsonb; snapshot jsonb; audit jsonb; patient uuid; versions jsonb;
 begin
   insert into public.garage_orders(vehicle,vin,planned_date,vehicle_group_code,source,created_by)
@@ -54,6 +54,13 @@ begin
   insert into garage_custom.orders(owner_id,vehicle,visit_date,status,payments,allocations)
     values(admin,'Legacy custom',current_date,'closed','[{"name":"Private pay","kopeks":100}]','[]') returning id into custom_old;
 
+  -- A prior app deletion stays retired, but the manager checkbox in the
+  -- initial sheet represents a historical visit with no invented work.
+  insert into public.garage_orders(vehicle,vin,planned_date,vehicle_group_code,source,created_by,deleted_at)
+    values('Old app record',vin_b,'2026-11-25','VG01','manager',admin,now()-interval '1 day')
+    returning id into prebaseline;
+  insert into public.garage_sheet_orders(source_id,external_order_id,order_id,last_revision,last_order_version)
+    values(source,gen_random_uuid(),prebaseline,1,1);
   a:=pg_temp.observation(3,vin_a,false,'ALFORT source row');
   b:=pg_temp.observation(4,vin_b,true,'Historical vehicle');
   c:=pg_temp.observation(5,'INVALID',false,'Invalid VIN');
