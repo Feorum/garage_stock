@@ -1,4 +1,4 @@
-import { managerVehicleChoices, parseExistingSheetCsv } from './parser.ts';
+import { managerVehicleChoices, parseCsv, parseExistingSheetCsv, parseExistingSheetRows, type ParsedSheet } from './parser.ts';
 import { runFeed } from './engine.ts';
 import { ALFORT_PROFILE, intakeRows, ownerBindings, sheetProfile } from './intake.ts';
 import { feedbackRows, feedbackSummary, managerComments, normalizeFeedbackCsv, publicFeedback, unchangedScopeKeys } from './feedback.ts';
@@ -13,6 +13,9 @@ type Dependencies = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CSV_BYTES = 2 * 1024 * 1024;
 const MAX_SAVED_REVIEWS = 2000;
+const MAX_CELL_NOTES_BYTES = 512 * 1024;
+const MAX_CELL_NOTES_ROWS = 4998; // The 5000-row grid includes two header rows.
+const READER_KEYS = ['spreadsheet_id', 'sheet_gid', 'csv', 'protocol', 'cell_notes', 'notes_read_at'];
 
 function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -27,6 +30,27 @@ function authorized(header: string, secret: string) {
   let difference = supplied.length ^ secret.length;
   for (let index = 0; index < secret.length; index++) difference |= secret.charCodeAt(index) ^ (supplied.charCodeAt(index) || 0);
   return difference === 0;
+}
+
+function readAlfortCellNotes(input: { csv: string; cell_notes?: unknown; notes_read_at?: unknown }) {
+  const { cell_notes: notes, notes_read_at: readAt } = input;
+  if (!Array.isArray(notes) || notes.length > MAX_CELL_NOTES_ROWS
+      || typeof readAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(readAt)
+      || new Date(readAt).toISOString() !== readAt
+      || new TextEncoder().encode(JSON.stringify(notes)).length > MAX_CELL_NOTES_BYTES) {
+    throw new Error('INVALID_CELL_NOTES');
+  }
+  const grid = parseCsv(input.csv);
+  const byRow = new Map<number, [string, string]>();
+  const isNote = (value: unknown) => typeof value === 'string' && !/[\u0000\uD800-\uDFFF]/u.test(value);
+  for (const note of notes) {
+    if (!Array.isArray(note) || note.length !== 3 || !Number.isInteger(note[0])
+        || note[0] < 3 || note[0] > grid.length || byRow.has(note[0]) || !isNote(note[1]) || !isNote(note[2])) {
+      throw new Error('INVALID_CELL_NOTES');
+    }
+    byRow.set(note[0], [note[1], note[2]]);
+  }
+  return { grid, byRow, readAt };
 }
 
 function mergedReviews(previous: any[], current: any[]) {
@@ -114,10 +138,11 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
     const credential = readerRoute ? (request.headers.get('Authorization') || '').match(/^Bearer ([0-9a-f-]{36})\.([A-Za-z0-9_-]{32,256})$/i) : null;
     if (readerRoute ? !credential || !UUID.test(credential[1]) : !authorized(request.headers.get('Authorization') || '', schedulerSecret)) return reply({ status: 'unauthorized' }, 401);
     // The schedule accepts no controls. An authenticated reader supplies only
-    // its bound spreadsheet ID and a complete CSV snapshot, never an endpoint.
+    // its bound workbook and snapshot, never an endpoint.
     let body = '';
     let input: any = {};
-    const bodyLimit = readerRoute ? MAX_CSV_BYTES + 512 * 1024 : 1024;
+    let cellNotes: ReturnType<typeof readAlfortCellNotes> | undefined;
+    const bodyLimit = readerRoute ? MAX_CSV_BYTES + MAX_CELL_NOTES_BYTES : 1024;
     try {
       if (Number(request.headers.get('Content-Length') || 0) > bodyLimit) return reply({ status: 'invalid_request' }, 400);
       const reader = request.body?.getReader();
@@ -137,12 +162,19 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       }
       input = body.trim() ? JSON.parse(body) : {};
       if (typeof input !== 'object' || input === null || Array.isArray(input)
-          || (readerRoute ? ![3, 4].includes(Object.keys(input).length) || Object.keys(input).some(key => !['spreadsheet_id', 'sheet_gid', 'csv', 'protocol'].includes(key))
+          || (readerRoute ? Object.keys(input).some(key => !READER_KEYS.includes(key))
             || ('protocol' in input && !['feedback_v1', ALFORT_PROFILE].includes(input.protocol))
-            || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id) || typeof input.csv !== 'string'
+            || typeof input.spreadsheet_id !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id)
+            || typeof input.csv !== 'string'
             || typeof input.sheet_gid !== 'string' || !/^\d{1,20}$/.test(input.sheet_gid)
             || new TextEncoder().encode(input.csv).length > MAX_CSV_BYTES : Object.keys(input).length !== 0)) {
         return reply({ status: 'invalid_request' }, 400);
+      }
+      if ('cell_notes' in input || 'notes_read_at' in input) {
+        if (input.protocol !== ALFORT_PROFILE || sheetProfile(input.sheet_gid) !== ALFORT_PROFILE) {
+          return reply({ status: 'invalid_request' }, 400);
+        }
+        cellNotes = readAlfortCellNotes(input);
       }
     } catch { return reply({ status: 'invalid_request' }, 400); }
 
@@ -169,7 +201,7 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
           || (readerRoute && (feed.source_id.toLowerCase() !== credential![1].toLowerCase()
             || feed.spreadsheet_id !== input.spreadsheet_id || feed.sheet_gid !== input.sheet_gid))
           || !/^[A-Za-z0-9_-]{32,256}$/.test(feed.credential)) { failed++; continue; }
-      let parsed: any = null;
+      let parsed: ParsedSheet | null = null;
       let errorCode: string | null = null;
       let durableState = feed.state;
       let version = feed.version;
@@ -207,14 +239,18 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version
         }), version) : [];
         if (!parsed && csv !== null) {
-          try { parsed = feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv, profile); }
-          catch { errorCode = 'SHEET_FORMAT_CHANGED'; }
+          try {
+            parsed = cellNotes ? parseExistingSheetRows(cellNotes.grid, profile)
+              : feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv, profile);
+          } catch { errorCode = 'SHEET_FORMAT_CHANGED'; }
         }
         // Capture free writing privately before any new or replayed delivery.
         // These row bindings apply only to this exact parsed observation.
-        const bindings = parsed ? ownerBindings(await rpc('garage_capture_manager_rows', {
+        const capture = cellNotes ? 'garage_capture_alfort_notes' : 'garage_capture_manager_rows';
+        const bindings = parsed ? ownerBindings(await rpc(capture, {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token,
-          p_expected_version: version, p_rows: intakeRows(parsed)
+          p_expected_version: version, p_rows: intakeRows(parsed, cellNotes?.byRow),
+          ...(cellNotes && { p_notes_read_at: cellNotes.readAt }),
         }), version, parsed) : {};
         const result = await runFeed(feed, parsed, {
           ...bindings,

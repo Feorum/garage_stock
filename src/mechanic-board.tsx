@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { AlfortDetails, AlfortPreview } from './alfort-source-view';
+import { AlfortConditions, AlfortDetails, AlfortPreview } from './alfort-source-view';
 import { isAlfortSource } from './alfort-source';
 import { OrderPhotos } from './order-photos';
 import { OrderTimeline } from './order-timeline';
@@ -317,6 +317,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                     </section>}
                     {!draft && (
                       <>
+                        {alfort && <AlfortConditions source={alfort} />}
                         <ul class="mb-work-list">
                           {tasks.map((task) => {
                             const change = actions.changes[task.id];

@@ -19,13 +19,18 @@ function syncManagerOrders() {
   if (!lock.tryLock(5000)) return;
   try {
     var config = readerConfig_();
-    var alfort = readerIsAlfort_(config), csv = readerSnapshotData_(config).csv;
+    var alfort = readerIsAlfort_(config), snapshot = readerSnapshotData_(config);
+    var payload = { spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
+      csv: snapshot.csv, protocol: alfort ? 'alfort_v1' : 'feedback_v1' };
+    if (alfort) {
+      payload.cell_notes = snapshot.cellNotes;
+      payload.notes_read_at = snapshot.notesReadAt;
+    }
     var response = UrlFetchApp.fetch(config.apiUrl, {
       method: 'post', contentType: 'application/json', followRedirects: false,
       muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + config.sourceId + '.' + config.secret },
-      payload: JSON.stringify({ spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
-        csv: csv, protocol: alfort ? 'alfort_v1' : 'feedback_v1' })
+      payload: JSON.stringify(payload)
     });
     if (response.getResponseCode() !== 200) throw new Error('READ_NOT_CONFIRMED');
     var result = JSON.parse(response.getContentText());
@@ -131,9 +136,12 @@ function readerSnapshotData_(config) {
   }
   var range = "'" + sheet.title.replace(/'/g, "''") + "'!A1:"
     + String.fromCharCode(64 + grid.columnCount) + grid.rowCount;
+  // One grid read keeps notes aligned with the CSV even when rows are sorted.
+  var notesReadAt = alfort ? new Date().toISOString() : null;
   var snapshot = readerGoogleRead_(config, {
     ranges: range,
-    fields: 'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue))))'
+    fields: 'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue'
+      + (alfort ? ',note' : '') + '))))'
   });
   var selected = (snapshot.sheets || []).filter(function(item) { return String(item.properties.sheetId) === config.sheetGid; });
   if (selected.length !== 1) throw new Error('The configured copy tab is unavailable.');
@@ -142,10 +150,18 @@ function readerSnapshotData_(config) {
     throw new Error('The configured copy tab could not be read.');
   }
   var data = blocks.length ? blocks[0].rowData || [] : [], rows = 0, columns = alfort ? 12 : 10;
+  var cellNotes = [];
   if (data.length > grid.rowCount) throw new Error('The operational copy has an unsupported size.');
   data.forEach(function(row, rowIndex) {
     var cells = row.values || [];
     if (cells.length > grid.columnCount) throw new Error('The operational copy has an unsupported size.');
+    if (alfort && rowIndex >= 2) {
+      var wrappingNote = readerCellNote_(cells[6]), tintNote = readerCellNote_(cells[7]);
+      if (wrappingNote || tintNote) {
+        cellNotes.push([rowIndex + 1, wrappingNote, tintNote]);
+        rows = Math.max(rows, rowIndex + 1);
+      }
+    }
     cells.forEach(function(cell, columnIndex) {
       // A literal space beyond L is padding. Hidden values and formulas
       // must still count toward the occupied extent.
@@ -190,7 +206,14 @@ function readerSnapshotData_(config) {
       return /[,"\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
     }).join(',');
   }).join('\r\n');
-  return { csv: csv, values: values, sheet: sheet, columns: columns };
+  return { csv: csv, values: values, sheet: sheet, columns: columns,
+    cellNotes: cellNotes, notesReadAt: notesReadAt };
+}
+
+function readerCellNote_(cell) {
+  if (!cell || typeof cell.note === 'undefined') return '';
+  if (typeof cell.note !== 'string') throw new Error('ALFORT_SHEET_FORMAT_CHANGED');
+  return cell.note;
 }
 
 function readerGoogleRead_(config, parameters) {

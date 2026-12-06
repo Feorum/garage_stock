@@ -12,6 +12,7 @@ import { useOrderFinancials } from './owner-order-financials';
 import { OwnerCommercial } from './owner-commercial';
 import { Price, SourceReference } from './owner-summary';
 import { isAlfortSource } from './alfort-source';
+import { AlfortConditions } from './alfort-source-view';
 import { OrderPayroll } from './order-payroll';
 import { OwnerHandoff } from './owner-handoff';
 import { canVerify, ReviewActions } from './owner-review';
@@ -222,6 +223,7 @@ export function OwnerDetail({
           Для заказа найдено несколько строк GPT ALFORT. Механики видят последнюю подтверждённую строку.
         </p>}
         {(alfort || alfortIntake) && <SourceReference intake={alfortIntake} alfortSource={alfort} />}
+        {alfort && <AlfortConditions source={alfort} />}
         {verifying && <OwnerReviewPanel client={client} order={order} active={section === 'overview'} notify={notify} />}
         <section class="order-scope" aria-label="Состав заказа">
           {!verifying && <h3>Состав работ</h3>}
