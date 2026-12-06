@@ -186,8 +186,10 @@ function parseSnapshot(sheet: Json, grid: Dimensions, job: Job): Snapshot {
 }
 
 function blockValid(block: unknown, orderNumber: string): block is string {
-  if (typeof block !== 'string' || block.length > 20000 ||
-    !block.startsWith('[Garage ALFORT ' + orderNumber + ']\n') || !block.endsWith('\n[/Garage ALFORT]')) return false;
+  if (typeof block !== 'string' || block.length > 20000) return false;
+  if (!block.startsWith('[Garage ALFORT ' + orderNumber + ']\n') || !block.endsWith('\n[/Garage ALFORT]')) {
+    return block.includes(' - ') && block.trim() === block && !/[\[\]\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(block);
+  }
   return !/\[\/?Garage ALFORT/.test(block.split('\n').slice(1, -1).join('\n'));
 }
 
@@ -220,17 +222,22 @@ function parseCommands(result: unknown): Command[] {
 function nextNote(note: string, command: Command): string | null {
   const marker = /\[\/?Garage ALFORT/;
   const previous = command.previous_block;
+  const plain = command.block !== '' && !command.block.startsWith('[Garage ALFORT ');
   if (previous === null) {
-    const next = (note ? note + '\n\n' : '') + command.block;
-    return !marker.test(note) && next.length <= 50000 ? next : null;
+    const next = (note ? note + (plain ? ', ' : '\n\n') : '') + command.block;
+    return !marker.test(note) && !(plain && note.includes(command.block)) && next.length <= 50000 ? next : null;
   }
   const start = note.indexOf(previous), end = start + previous.length;
-  if (start < 0 || (start > 0 && note[start - 1] !== '\n') || (end < note.length && note[end] !== '\n')) return null;
+  if (start < 0 || note.indexOf(previous, start + 1) !== -1) return null;
   let prefix = note.slice(0, start);
   const suffix = note.slice(end);
-  if (marker.test(prefix + suffix)) return null;
+  const priorPlain = !previous.startsWith('[Garage ALFORT ');
+  if ((prefix && !prefix.endsWith('\n') && !(priorPlain && prefix.endsWith(', '))) ||
+      (suffix && !suffix.startsWith('\n') && !(priorPlain && suffix.startsWith(', '))) ||
+      marker.test(prefix + suffix) ||
+      (plain && (prefix.includes(command.block) || suffix.includes(command.block)))) return null;
   if (command.remove_separator) {
-    if (!prefix.endsWith('\n\n')) return null;
+    if (!prefix.endsWith('\n\n') && !(priorPlain && prefix.endsWith(', '))) return null;
     prefix = prefix.slice(0, -2);
   }
   const next = prefix + command.block + suffix;

@@ -124,9 +124,16 @@ select public.alfort_direct_test(public.garage_alfort_direct_owner_guard(:'ticke
   and public.garage_alfort_direct_owner_guard(:'worker')->>'key'=:'expected_guard_key'
   and not has_function_privilege('authenticated','public.garage_alfort_direct_owner_guard(uuid)','execute'),
   'Only the claimed sync worker receives a domain-separated guard credential');
+select public.alfort_direct_test(public.garage_alfort_direct('prepare',:'worker',jsonb_build_object(
+  'rows',jsonb_set(:'observations'::jsonb,'{0,notes}','"Менеджер, Мирон Direct - Зона маникюра"')
+))->'commands'='[]'::jsonb,'Manager text containing the desired plain report is never claimed or duplicated');
+reset role;
+select public.alfort_direct_test((select review->0->'reason_codes'='["ALFORT_REPORT_BLOCK_REVIEW"]'::jsonb
+  from garage_board.alfort_direct_config),'An unowned report lookalike is marked for review');
+set local role service_role;
 select public.garage_alfort_direct('prepare',:'worker',jsonb_build_object('rows',:'observations'::jsonb))->'commands' as commands \gset
 select public.alfort_direct_test(jsonb_array_length(:'commands'::jsonb)=1 and
-  :'commands'::jsonb->0->>'complete'='false' and :'commands'::jsonb->0->>'block' like '%Мирон Direct - Зона маникюра%'
+  :'commands'::jsonb->0->>'complete'='false' and :'commands'::jsonb->0->>'block'='Мирон Direct - Зона маникюра'
   and :'commands' not like '%Private%','Actual confirmed work emits a public progress block without changing I');
 select jsonb_build_object('phase','adding','nonce',:'nonce','id',1200) as adding,
   jsonb_build_object('phase','protected','nonce',:'nonce','id',1200) as protected \gset
@@ -154,7 +161,14 @@ update garage_board.alfort_direct_config set worker_expires_at=clock_timestamp()
 select garage_board.alfort_direct_kick();
 select body->>'ticket' as retry_ticket from net.requests \gset
 truncate net.requests;
-select jsonb_set(:'observations'::jsonb,'{0,notes}',to_jsonb('Оставить ключи'||E'\n\n'||(:'commands'::jsonb->0->>'block'))) as progress_observations \gset
+select jsonb_set(:'observations'::jsonb,'{0,notes}',to_jsonb('Оставить ключи, '||(:'commands'::jsonb->0->>'block'))) as progress_observations \gset
+select jsonb_build_object('profile','alfort_v1','date','2026-12-06','vin','TEST0000000000011','completion','false',
+  'notes',:'progress_observations'::jsonb->0->>'notes') as progress_raw \gset
+select public.alfort_direct_test((select confirmed_note_hash is null from garage_board.alfort_report_state where source_id=:'source_id')
+  and garage_board.alfort_strip_report(:'source_id',:'progress_raw'::jsonb)->>'notes'='Оставить ключи'
+  and garage_board.alfort_strip_report(:'source_id',jsonb_set(:'progress_raw'::jsonb,'{completion}','"true"'))->>'notes'
+    =:'progress_raw'::jsonb->>'notes',
+  'Before ACK only the exact dispatched I and L postimage can be stripped during import');
 set local role service_role;
 select public.garage_alfort_direct('claim',:'retry_ticket','{}') as retry \gset
 select :'retry'::jsonb->>'worker' as retry_worker \gset
@@ -167,6 +181,14 @@ select public.garage_alfort_direct('journal',:'retry_worker','{"journal":null}')
 select public.alfort_direct_test(public.garage_alfort_direct('finish',:'retry_worker','{"ok":true,"updated":1,"code":"direct_ok"}')='true',
   'Recovery completes after protection release');
 reset role;
+select public.alfort_direct_test((select confirmed_note_hash=public.garage_sheet_hash(:'progress_raw'::jsonb->>'notes')
+  from garage_board.alfort_report_state where source_id=:'source_id')
+  and garage_board.alfort_strip_report(:'source_id',:'progress_raw'::jsonb)->>'notes'='Оставить ключи',
+  'ACK saves the hash of the full exact note and strips only its owned comma separator');
+select public.alfort_direct_test(
+  garage_board.alfort_strip_report(:'source_id',jsonb_set(:'progress_raw'::jsonb,'{notes}',to_jsonb('  '||(:'progress_raw'::jsonb->>'notes'))))->>'notes'
+    ='  '||(:'progress_raw'::jsonb->>'notes'),
+  'A manager edit to any byte of the confirmed plain note disables stripping');
 select public.alfort_direct_test((select count(*)=1 from net.requests),'The newer owner closure receives exactly one subsequent kick');
 select body->>'ticket' as close_ticket from net.requests \gset
 truncate net.requests;
@@ -218,6 +240,61 @@ reset role;
 select public.alfort_direct_test((select count(*)=0 from net.requests) and
   (select confirmed_check and direct_confirmed from garage_board.alfort_report_state where source_id=:'source_id'),
   'Exact finalization settles the queue and confirms the existing report once');
+
+-- Exercise the upgrade on the already-checked row with a previously
+-- confirmed marked report, manager text on both sides, and no note hash.
+select garage_board.alfort_report_block(id,order_number) as legacy_block from public.garage_orders where id=:'order_id' \gset
+select E'  Оставить ключи \n\n' as manager_prefix, E'\nПозвонить вечером  ' as manager_suffix \gset
+select jsonb_set(jsonb_set(:'final_observations'::jsonb,'{0,row_number}','230'),'{0,notes}',
+  to_jsonb(:'manager_prefix'||:'legacy_block'||:'manager_suffix')) as legacy_observations,
+  jsonb_set(jsonb_set(:'final_observations'::jsonb,'{0,row_number}','230'),'{0,notes}',
+  to_jsonb(:'manager_prefix'||(:'commands'::jsonb->0->>'block')||:'manager_suffix')) as converted_observations \gset
+update garage_board.alfort_report_state set confirmed_block=:'legacy_block',confirmed_check=false,confirmed_note_hash=null,
+  append_prefix_hash=public.garage_sheet_hash(:'manager_prefix') where source_id=:'source_id';
+update garage_board.alfort_direct_config set more_work=true;
+select garage_board.alfort_direct_kick();
+select body->>'ticket' as format_ticket from net.requests \gset
+truncate net.requests;
+select gen_random_uuid() as nonce \gset
+set local role service_role;
+select public.garage_alfort_direct('claim',:'format_ticket','{}')->>'worker' as format_worker \gset
+select public.garage_alfort_direct('prepare',:'format_worker',jsonb_build_object('rows',:'legacy_observations'::jsonb))->'commands' as format_commands \gset
+select public.alfort_direct_test(jsonb_array_length(:'format_commands'::jsonb)=1
+  and :'format_commands'::jsonb->0->>'row_number'='230'
+  and :'format_commands'::jsonb->0->>'previous_block'=:'legacy_block'
+  and :'format_commands'::jsonb->0->>'block'='Мирон Direct - Зона маникюра',
+  'A closed and already checked row can convert its exact marked report in place');
+select jsonb_build_object('phase','adding','nonce',:'nonce','id',1202) as adding,
+  jsonb_build_object('phase','protected','nonce',:'nonce','id',1202) as protected \gset
+select public.garage_alfort_direct('journal',:'format_worker',jsonb_build_object('journal',:'adding'::jsonb));
+select public.garage_alfort_direct('journal',:'format_worker',jsonb_build_object('journal',:'protected'::jsonb));
+select (:'protected'::jsonb||jsonb_build_object('phase','dispatched','identity_hash',repeat('a',64),'rows',jsonb_build_array(
+  jsonb_build_object('row_number',230,'generation',:'format_commands'::jsonb->0->>'generation','before_hash',repeat('b',64),'after_hash',repeat('c',64))
+))) as dispatched \gset
+select public.alfort_direct_test(public.garage_alfort_direct('dispatch',:'format_worker',jsonb_build_object(
+  'commands',:'format_commands'::jsonb,'journal',:'dispatched'::jsonb))='true','The formatter and dispatch agree on the plain report');
+select (:'dispatched'::jsonb||'{"phase":"settled"}'::jsonb) as settled \gset
+select public.alfort_direct_test(public.garage_alfort_direct('ack',:'format_worker',jsonb_build_object(
+  'rows',jsonb_set(:'converted_observations'::jsonb,'{0,checked}','false'),'journal',:'settled'::jsonb))='false'
+  and public.garage_alfort_direct('ack',:'format_worker',jsonb_build_object(
+  'rows',:'converted_observations'::jsonb,'journal',:'settled'::jsonb))='true',
+  'The conversion requires the existing true I and the exact untouched manager prefix and suffix');
+select public.garage_alfort_direct('journal',:'format_worker',jsonb_build_object('journal',:'settled'::jsonb||'{"phase":"releasing"}'::jsonb));
+select public.garage_alfort_direct('journal',:'format_worker','{"journal":null}');
+select public.alfort_direct_test(public.garage_alfort_direct('prepare',:'format_worker',jsonb_build_object(
+  'rows',:'converted_observations'::jsonb))->'commands'='[]'::jsonb,'Retry of the exact converted checked row is a no-op');
+select public.alfort_direct_test(public.garage_alfort_direct('prepare',:'format_worker',jsonb_build_object(
+  'rows',jsonb_set(:'converted_observations'::jsonb,'{0,notes}',to_jsonb(
+    (:'converted_observations'::jsonb->0->>'notes')||', Мирон Direct - Зона маникюра'))
+))->'commands'='[]'::jsonb,'An edited or duplicated confirmed report cannot be rewritten');
+select public.garage_alfort_direct('finish',:'format_worker','{"ok":true,"updated":1,"code":"direct_ok"}');
+reset role;
+select public.alfort_direct_test((select not confirmed_check and
+    confirmed_note_hash=public.garage_sheet_hash(:'converted_observations'::jsonb->0->>'notes')
+    from garage_board.alfort_report_state where source_id=:'source_id')
+  and (select review->0->'reason_codes'='["ALFORT_REPORT_BLOCK_REVIEW"]'::jsonb from garage_board.alfort_direct_config),
+  'The conversion does not claim the human checkbox and a changed report enters review');
+
 select public.garage_alfort_direct_status() is null;
 set local role authenticated;
 select set_config('request.jwt.claim.sub',:'mechanic_id',true);

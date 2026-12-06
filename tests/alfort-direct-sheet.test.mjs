@@ -200,6 +200,37 @@ function harness(options = {}) {
   return fixture;
 }
 
+test('converting a closed order to one line writes only L and repeating it writes nothing', async () => {
+  const legacy = block('Фёдор - Подготовка\nМиша - Загрев\nАндрей - Капот полностью, Лобач, Стойки, Зона маникюра');
+  const inline = 'Фёдор - Подготовка, Миша - Загрев, Андрей - Капот полностью, Лобач, Стойки, Зона маникюра';
+  const fixture = harness({ ownerGuard: true,
+    rows: [fixtureRow({ checked: true, notes: legacy })],
+    commands: [command({ previous_block: legacy, block: inline, complete: true })],
+  });
+  assert.equal(await fixture.run(), 1);
+  assert.equal(fixture.rows[2][11].formattedValue, inline);
+  assert.equal(fixture.rows[2][8].effectiveValue.boolValue, true);
+  assert.deepEqual(fixture.writes().map(write => write.updateCells.start.columnIndex), [11]);
+  fixture.commands = [command({ previous_block: inline, block: inline, complete: true })];
+  assert.equal(await fixture.run(), 0);
+  assert.equal(fixture.writes().length, 1);
+});
+
+test('inline reports append after manager text and undo removes only the owned delimiter', async () => {
+  const inline = 'Фёдор - Подготовка, Миша - Загрев';
+  const fixture = harness({ commands: [command({ block: inline })] });
+  assert.equal(await fixture.run(), 1);
+  assert.equal(fixture.rows[2][11].formattedValue, note + ', ' + inline);
+  fixture.commands = [command({ previous_block: inline, block: '', remove_separator: true })];
+  assert.equal(await fixture.run(), 1);
+  assert.equal(fixture.rows[2][11].formattedValue, note);
+
+  const ambiguous = harness({ rows: [fixtureRow({ notes: inline + ', ' + inline })],
+    commands: [command({ previous_block: inline, block: 'Миша - Загрев' })] });
+  assert.equal(await ambiguous.run(), 0);
+  assert.equal(ambiguous.writes().length, 0);
+});
+
 test('the owner changes only protection, while the service account updates L directly', async () => {
   const fixture = harness({ ownerGuard: true });
   assert.equal(await fixture.run(), 1);

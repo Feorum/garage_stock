@@ -82,6 +82,11 @@ cannot be confirmed, the worker preserves the temporary sheet protection and
 its pending record until it observes the exact expected values. Check that
 record before clearing protection or switching writers.
 
+Direct reports in L appear as a single comma-separated line. Garage stores
+a hash of the exact last confirmed cell value in Supabase to identify the
+report. A later manual change to a cell containing a plain report is sent for
+review. Text already present when Garage first appends a report is retained.
+
 ### Report and checkbox rules
 
 Only the existing, uniquely matched visit can receive feedback. In progress
