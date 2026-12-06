@@ -9,6 +9,7 @@ const source = ['Code.gs', 'Feedback.gs'].map(file => fs.readFileSync(new URL(`.
 const GID = 1349432906;
 const SHEET = 'SyntheticRoundtripWorkbook00000001';
 const WINDOW_MODE = { ALFORT_WRITE_MODE: 'I_AND_L_WINDOW_V1', ALFORT_WINDOW_BOOK_ID: SHEET };
+const PROGRESS_MODE = { ...WINDOW_MODE, ALFORT_WRITE_MODE: 'PROGRESS_WINDOW_V1' };
 const OWNER = 'synthetic-owner@example.invalid';
 const VIN = 'TEST0000000000001';
 const VISIT = `2040-02-21|${VIN}`;
@@ -21,6 +22,8 @@ const protection = { protectedRangeId: 55, range: { sheetId: GID }, requestingUs
 const prior = '[Garage ALFORT G-000001]\nМиша - Загрев\n[/Garage ALFORT]';
 const block = '[Garage ALFORT G-000001]\nФёдор - Подготовка\nМиша - Загрев, Зона маникюра 50%\nАндрей - Лобач, Стойки, Зона маникюра 50%\n[/Garage ALFORT]';
 const command = { order_number: 'G-000001', row_number: 3, source_key: VISIT, previous_block: null, block };
+const progressCommand = (overrides = {}) => ({ ...command, complete: false,
+  generation: '88888888-8888-4888-8888-888888888888', ...overrides });
 const literal = value => ({ formattedValue: value, userEnteredValue: { stringValue: value }, effectiveValue: { stringValue: value } });
 const flag = value => ({ formattedValue: value ? 'ИСТИНА' : 'ЛОЖЬ', userEnteredValue: { boolValue: value },
   effectiveValue: { boolValue: value }, dataValidation: { condition: { type: 'BOOLEAN' } } });
@@ -39,14 +42,27 @@ function syntheticCopy(options = {}) {
   const properties = { SPREADSHEET_ID: SHEET, SHEET_GID: String(GID), INTEGRATION_ID, INTEGRATION_SECRET,
     API_URL: 'https://test.supabase.co/functions/v1/pull-manager-sheets/source',
     ALFORT_WRITE_MODE: 'I_AND_L_V1', ALFORT_OWNER_EMAIL: OWNER, ...options.properties };
-  const uploads = [], writes = [], protectionChanges = [];
+  const automatic = ['I_AND_L_WINDOW_V1', 'PROGRESS_WINDOW_V1'].includes(properties.ALFORT_WRITE_MODE);
+  const uploads = [], dispatches = [], writes = [], protectionChanges = [];
   const temporary = [];
-  let counts = 0, milliseconds = Date.now(), nonce = 0;
+  let counts = 0, uploadReadCount = 0, milliseconds = Date.now(), nonce = 0;
   class CopyClock extends Date {
     constructor(...args) { super(...(args.length ? args : [milliseconds])); }
     static now() { return milliseconds; }
   }
   const answer = (value, status = 200) => ({ getResponseCode: () => status, getContentText: () => JSON.stringify(value) });
+  function applyWrites(requests = writes.at(-1)) {
+    assert.ok(requests.every(entry => Object.keys(entry).join() === 'updateCells'));
+    for (const { updateCells: change } of requests) {
+      const { sheetId, rowIndex, columnIndex } = change.start;
+      const value = change.rows[0].values[0].userEnteredValue;
+      assert.equal(sheetId, GID);
+      assert.equal(change.fields, 'userEnteredValue');
+      assert.ok([8, 11].includes(columnIndex));
+      const cell = rows[rowIndex].values[columnIndex];
+      Object.assign(cell, columnIndex === 8 ? flag(value.boolValue) : literal(value.stringValue));
+    }
+  }
   const context = vm.createContext({ Date: CopyClock,
     PropertiesService: { getScriptProperties: () => ({
       getProperty: name => properties[name], setProperty: (name, value) => { properties[name] = value; },
@@ -69,18 +85,28 @@ function syntheticCopy(options = {}) {
         assert.equal(request.followRedirects, false);
         const body = JSON.parse(request.payload);
         assert.equal(body.spreadsheet_id, SHEET);
+        assert.equal(body.sheet_gid, String(GID));
+        if (body.protocol === 'alfort_progress_dispatch_v1') {
+          assert.deepEqual(Object.keys(body), ['spreadsheet_id', 'sheet_gid', 'protocol', 'commands']);
+          assert.equal(counts, uploadReadCount + 2);
+          assert.equal(temporary.length, 1);
+          dispatches.push(body.commands);
+          return answer({ valid: options.dispatch?.(body.commands, dispatches.length) ?? true });
+        }
         uploads.push(body);
+        uploadReadCount = counts;
         options.afterUpload?.(rows, uploads.length);
-        return answer(body.protocol === 'alfort_roundtrip_v1' || options.badReply
-          ? { status: 'checked', protocol: 'alfort_roundtrip_v1', mode: 'read_write', diagnostic: 'ALFORT_WRITE_WINDOW',
-            alfort_commands: options.commands?.(body, uploads.length) ?? [command] }
+        return answer(['alfort_roundtrip_v1', 'alfort_progress_v1'].includes(body.protocol) || options.badReply
+          ? { status: 'checked', protocol: options.badReply ? 'alfort_roundtrip_v1' : body.protocol, mode: 'read_write',
+            diagnostic: 'ALFORT_WRITE_WINDOW', alfort_commands: options.commands?.(body, uploads.length)
+              ?? [body.protocol === 'alfort_progress_v1' ? progressCommand() : command] }
           : { status: 'checked', protocol: body.protocol, mode: 'read_only', diagnostic: 'ALFORT_READ_ONLY' });
       }
       assert.equal(request.headers.Authorization, 'Bearer synthetic-google-token');
       assert.equal(request.followRedirects, false);
       assert.ok(target.pathname.includes(SHEET));
       if (target.hostname === 'www.googleapis.com') {
-        assert.notEqual(properties.ALFORT_WRITE_MODE, 'I_AND_L_WINDOW_V1');
+        assert.equal(automatic, false);
         assert.equal(request.method, 'get');
         assert.ok(target.pathname.startsWith('/drive/v3/files/'));
         return answer(options.drive ?? { id: SHEET, ownedByMe: true, owners: [{ emailAddress: OWNER }] });
@@ -92,7 +118,7 @@ function syntheticCopy(options = {}) {
         options.beforeRead?.(rows, temporary, counts);
         assert.equal(target.searchParams.get('ranges'), "'Оклейка'!A1:Z1000");
         return answer({ sheets: [{ properties: bookProperties, data: [{ rowData: rows }], merges: options.merges ?? [],
-          protectedRanges: options.protections?.(counts, temporary) ?? (properties.ALFORT_WRITE_MODE === 'I_AND_L_WINDOW_V1' ? temporary : [protection]) }] });
+          protectedRanges: options.protections?.(counts, temporary) ?? (automatic ? temporary : [protection]) }] });
       }
       assert.ok(target.pathname.endsWith(':batchUpdate'));
       const { requests } = JSON.parse(request.payload);
@@ -120,7 +146,7 @@ function syntheticCopy(options = {}) {
         return answer({ replies: [{}] }, options.loseDeleteResponse ? 502 : 200);
       }
       writes.push(requests);
-      if (properties.ALFORT_WRITE_MODE === 'I_AND_L_WINDOW_V1') {
+      if (automatic) {
         const journal = JSON.parse(properties.ALFORT_WINDOW_JOURNAL_V1);
         assert.equal(temporary[0]?.protectedRangeId, journal.active.id);
         assert.ok(journal.active.writeAt);
@@ -128,22 +154,15 @@ function syntheticCopy(options = {}) {
         assert.equal(JSON.stringify(journal).includes('Оставить ключи'), false);
         assert.equal(JSON.stringify(journal).includes(VIN), false);
       }
+      const reject = options.rejectWrite?.(writes.length);
+      if (reject) return answer({ error: { code: reject, message: 'Synthetic rejection' } }, reject);
       if (options.noWriteResponse?.(writes.length)) return answer({}, 502);
-      assert.ok(requests.every(entry => Object.keys(entry).join() === 'updateCells'));
-      for (const { updateCells: change } of requests) {
-        const { sheetId, rowIndex, columnIndex } = change.start;
-        const value = change.rows[0].values[0].userEnteredValue;
-        assert.equal(sheetId, GID);
-        assert.equal(change.fields, 'userEnteredValue');
-        assert.ok([8, 11].includes(columnIndex));
-        const cell = rows[rowIndex].values[columnIndex];
-        Object.assign(cell, columnIndex === 8 ? flag(value.boolValue) : literal(value.stringValue));
-      }
+      applyWrites(requests);
       return answer({ replies: requests.map(() => ({})) }, options.loseResponse && writes.length === 1 ? 502 : 200);
     } }
   });
   vm.runInContext(source, context);
-  return { rows, writes, uploads, properties, protectionChanges, temporary,
+  return { rows, writes, uploads, dispatches, properties, protectionChanges, temporary, applyWrites,
     advance: delta => { milliseconds += delta; }, sync: () => JSON.parse(JSON.stringify(context.syncManagerOrders())) };
 }
 
@@ -353,7 +372,112 @@ test('unknown write is reconciled from Google and only the exact pending baselin
   }
 });
 
-function edge(payload) {
+test('progress writes and undo touch only L; owner close writes I when L is already current', () => {
+  const first = progressCommand({ block: prior });
+  const expanded = progressCommand({ previous_block: prior });
+  const undo = progressCommand({ previous_block: block, block: '', remove_separator: true });
+  const close = progressCommand({ previous_block: block, complete: true });
+  const noOp = progressCommand({ previous_block: block });
+  const copy = syntheticCopy({ properties: PROGRESS_MODE, commands: (_, count) => [[first], [expanded], [undo],
+    [progressCommand()], [noOp], [close], [close]][count - 1] });
+  const original = ' Оставить ключи\n';
+  for (const [updated, checked, note] of [[1, false, original + '\n\n' + prior],
+    [1, false, original + '\n\n' + block], [1, false, original], [1, false, original + '\n\n' + block],
+    [0, false, original + '\n\n' + block], [1, true, original + '\n\n' + block], [0, true, original + '\n\n' + block]]) {
+    assert.deepEqual(copy.sync(), { status: 'checked', mode: 'read_write', updated, deferred: 0 });
+    assert.equal(copy.rows[2].values[8].effectiveValue.boolValue, checked);
+    assert.equal(copy.rows[2].values[11].userEnteredValue.stringValue, note);
+  }
+  assert.deepEqual(copy.dispatches, [[first], [expanded], [undo], [progressCommand()], [close]]);
+  assert.deepEqual(copy.writes.map(batch => batch.map(item => item.updateCells.start.columnIndex)), [[11], [11], [11], [11], [8]]);
+  assert.equal(copy.protectionChanges.length, 10);
+  assert.ok(copy.uploads.every(upload => upload.protocol === 'alfort_progress_v1'));
+});
+
+test('undo preserves manager text and human checks, removing a separator only when attributed', () => {
+  for (const removeSeparator of [true, false]) {
+    const target = row();
+    target.values[8] = flag(true);
+    target.values[11] = { ...literal('До\n\n' + prior + '\nПосле'), note: 'Существующая заметка' };
+    const undo = progressCommand({ previous_block: prior, block: '', remove_separator: removeSeparator });
+    const copy = syntheticCopy({ properties: PROGRESS_MODE, rows: [target], commands: () => [undo] });
+    assert.equal(copy.sync().updated, 1);
+    assert.equal(target.values[11].userEnteredValue.stringValue, 'До' + (removeSeparator ? '' : '\n\n') + '\nПосле');
+    assert.equal(target.values[11].note, 'Существующая заметка');
+    assert.equal(target.values[8].effectiveValue.boolValue, true);
+    assert.deepEqual(copy.writes[0].map(item => item.updateCells.start.columnIndex), [11]);
+    assert.deepEqual(copy.sync(), { status: 'checked', mode: 'read_write', updated: 0, deferred: 1 });
+    assert.equal(copy.dispatches.length, 1);
+  }
+  const human = row();
+  human.values[8] = flag(true);
+  const copy = syntheticCopy({ properties: PROGRESS_MODE, rows: [human] });
+  assert.equal(copy.sync().updated, 0);
+  assert.deepEqual(copy.dispatches, []);
+});
+
+test('only the authorized progress protocol can stage changed protected rows for dispatch', () => {
+  const misbound = syntheticCopy({ properties: { ...PROGRESS_MODE, ALFORT_WINDOW_BOOK_ID: 'OtherWorkbook0000001' } });
+  assert.equal(misbound.sync().mode, 'read_only');
+  assert.deepEqual(misbound.dispatches, []);
+  const legacy = syntheticCopy({ properties: WINDOW_MODE, commands: () => [progressCommand()] });
+  assert.throws(() => legacy.sync(), /could not be confirmed/);
+  const legacyCommand = syntheticCopy({ properties: PROGRESS_MODE, commands: () => [command] });
+  assert.throws(() => legacyCommand.sync(), /could not be confirmed/);
+  for (const rejected of [legacy, legacyCommand]) assert.deepEqual(rejected.protectionChanges, []);
+  const stale = syntheticCopy({ properties: PROGRESS_MODE, dispatch: (_, attempt) => attempt > 1,
+    commands: (_, attempt) => [progressCommand({ generation: `88888888-8888-4888-8888-88888888888${attempt}` })] });
+  assert.deepEqual(stale.sync(), { status: 'checked', mode: 'read_write', updated: 0, deferred: 1 });
+  assert.equal(stale.writes.length, 0);
+  assert.equal(stale.temporary.length, 0);
+  assert.equal(stale.sync().updated, 1);
+  assert.equal(stale.writes.length, 1);
+  assert.notEqual(stale.dispatches[0][0].generation, stale.dispatches[1][0].generation);
+});
+
+test('an unknown progress batch stays protected beyond 210 seconds until all applied values are observed under the exact protection', () => {
+  const secondVin = 'TEST0000000000002';
+  const first = progressCommand();
+  const second = progressCommand({ row_number: 4, source_key: `2040-02-21|${secondVin}`, complete: true });
+  let weak = false;
+  const copy = syntheticCopy({ properties: PROGRESS_MODE, rows: [row(), row(secondVin)],
+    commands: (_, count) => count === 1 ? [first, second] : [],
+    protections: (_, temporary) => weak ? temporary.map(item => ({ ...item, warningOnly: true })) : temporary,
+    noWriteResponse: () => true });
+  assert.throws(() => copy.sync(), /protection recovery is pending/);
+  assert.deepEqual(copy.dispatches, [[first, second]]);
+  assert.deepEqual(copy.writes[0].map(item => item.updateCells.start.columnIndex), [11, 8, 11]);
+  copy.advance(211000);
+  assert.throws(() => copy.sync(), /protection recovery is pending/);
+  copy.applyWrites(copy.writes[0].slice(0, 1));
+  assert.throws(() => copy.sync(), /protection recovery is pending/);
+  copy.applyWrites(copy.writes[0].slice(1));
+  weak = true;
+  assert.throws(() => copy.sync(), /protection recovery is pending/);
+  assert.deepEqual(copy.protectionChanges, ['add']);
+  weak = false;
+  assert.equal(copy.sync().updated, 0);
+  assert.deepEqual(copy.protectionChanges, ['add', 'delete']);
+  assert.equal(copy.properties.ALFORT_WINDOW_JOURNAL_V1, undefined);
+  assert.equal(copy.dispatches.length, 1);
+  assert.equal(copy.writes.length, 1);
+  assert.equal(copy.rows[2].values[8].effectiveValue.boolValue, false);
+  assert.equal(copy.rows[3].values[8].effectiveValue.boolValue, true);
+});
+
+test('definitive Google rejections release the progress window and allow a fresh dispatch', () => {
+  for (const status of [400, 401, 403, 404, 429]) {
+    const copy = syntheticCopy({ properties: PROGRESS_MODE, rejectWrite: count => count === 1 ? status : null });
+    assert.deepEqual(copy.sync(), { status: 'checked', mode: 'read_write', updated: 0, deferred: 1 });
+    assert.equal(copy.temporary.length, 0);
+    assert.equal(copy.properties.ALFORT_WINDOW_JOURNAL_V1, undefined);
+    assert.equal(copy.sync().updated, 1);
+    assert.equal(copy.dispatches.length, 2);
+    assert.equal(copy.writes.length, 2);
+  }
+});
+
+function edge(payload, options = {}) {
   const calls = [];
   const handler = createPullHandler({ supabaseUrl: 'https://database.example.invalid', serviceRoleKey: 'synthetic-db-key',
     schedulerSecret: 'synthetic_scheduler_01234567890123456789', fetchImpl: async (url, init) => {
@@ -365,6 +489,9 @@ function edge(payload) {
       if (rpc === 'garage_capture_alfort_complete') return Response.json({ version: args.p_expected_version, owner_managed_rows: [], owner_managed_keys: [] });
       if (rpc === 'garage_alfort_completion_commands') return Response.json({ version: args.p_expected_version,
         commands: [command], review: [], confirmed: 0, confirmed_rows: [], waiting: 1 });
+      if (rpc === 'garage_alfort_progress_commands') return Response.json({ version: args.p_expected_version,
+        commands: [], review: [], confirmed: 0, confirmed_rows: [], waiting: 0, ...options.progress });
+      if (rpc === 'garage_alfort_progress_dispatch') return Response.json(options.valid ?? true);
       assert.ok(['garage_checkpoint_sheet_pull','garage_commit_sheet_pull'].includes(rpc), rpc);
       return Response.json({ version: args.p_expected_version + 1 });
     } });
@@ -395,4 +522,50 @@ test('Edge requires a complete extent and opt-in, passes native date evidence an
   assert.equal(result.status, 200);
   assert.equal((await result.json()).alfort_commands, undefined);
   assert.ok(!readOnly.calls.some(call => call.rpc === 'garage_alfort_completion_commands'));
+});
+
+test('Edge progress polls run only the progress RPC and count an observed report while I is unchecked', async () => {
+  const copy = syntheticCopy({ properties: PROGRESS_MODE, commands: () => [] });
+  copy.sync();
+  const payload = copy.uploads[0];
+  const observation = edge(payload, { progress: { confirmed: 1, confirmed_rows: [3] } });
+  const response = await observation.response;
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'checked', checked: 1, failed: 0,
+    protocol: 'alfort_progress_v1', mode: 'read_write', diagnostic: 'ALFORT_WRITE_WINDOW', alfort_commands: [] });
+  assert.ok(!observation.calls.some(call => call.rpc === 'garage_alfort_completion_commands'));
+  const progress = observation.calls.find(call => call.rpc === 'garage_alfort_progress_commands');
+  assert.equal(progress.args.p_rows[0].checked, false);
+  const summary = observation.calls.find(call => call.rpc === 'garage_commit_sheet_pull').args.p_summary;
+  assert.equal(summary.alfort_progress, 1);
+  assert.equal(summary.alfort_reports_confirmed, 1);
+  assert.equal(summary.alfort_reports_waiting, 0);
+  const old = edge({ ...payload, protocol: 'alfort_roundtrip_v1' });
+  assert.equal((await old.response).status, 200);
+  assert.ok(!old.calls.some(call => call.rpc === 'garage_alfort_progress_commands'));
+  const oldCommand = edge(payload, { progress: { commands: [command] } });
+  assert.equal((await oldCommand.response).status, 503);
+});
+
+test('Edge dispatch validates only authenticated, bound ALFORT progress requests against the service', async () => {
+  const pending = progressCommand({ previous_block: prior, block: '', remove_separator: true });
+  const body = { spreadsheet_id: SHEET, sheet_gid: String(GID), protocol: 'alfort_progress_dispatch_v1', commands: [pending] };
+  for (const valid of [true, false]) {
+    const dispatched = edge(body, { valid });
+    const response = await dispatched.response;
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { valid });
+    assert.deepEqual(dispatched.calls, [{ rpc: 'garage_alfort_progress_dispatch', args: {
+      p_source_id: INTEGRATION_ID, p_secret: INTEGRATION_SECRET, p_spreadsheet_id: SHEET, p_sheet_gid: String(GID), p_commands: [pending] } }]);
+  }
+  for (const invalid of [{ ...body, csv: 'unrelated' }, { ...body, sheet_gid: '156498' },
+    { ...body, commands: [] }, { ...body, commands: [command] }, { ...body, commands: [pending, pending] },
+    { ...body, commands: [{ ...pending, generation: 'not-a-generation' }] },
+    { ...body, commands: [{ ...pending, complete: true }] },
+    { ...body, commands: [{ ...pending, previous_block: null }] },
+    { ...body, commands: [{ ...pending, remove_separator: undefined }] }]) {
+    const dispatched = edge(invalid);
+    assert.equal((await dispatched.response).status, 400);
+    assert.deepEqual(dispatched.calls, []);
+  }
 });

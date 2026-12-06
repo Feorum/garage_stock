@@ -53,7 +53,7 @@ The complete reader submits the bounded grid extent, G/H notes and typed DATE
 values with the original display text. Errors in visit identity prevent removal
 decisions. A text date with no year remains unresolved.
 
-Apply migrations 20261206110001 through 20261206110004 in order on a checked
+Apply migrations 20261206110001 through 20261206110007 in order on a checked
 backup before updating the Edge handler and app. Keep the installed reader in
 read-only mode until those versions are compatible. Test the complete reader in
 isolation. After two successful reads, open **Все заказы → Переход на GPT
@@ -70,6 +70,8 @@ lists. A historical source checkbox has no inferred completion time or payroll.
 
 The optional [I/L writer](../integrations/existing-google-sheet/README.md#optional-alfort-completion-feedback)
 requires a sole writer and strict protection during the entire operation.
+In progress mode, confirmed work updates L on the next successful poll.
+Only terminal Owner closure can check I. Undo changes L without clearing I.
 Regular manager editing continues outside those windows. A local build does
 not change the installed project, its permissions, protections or triggers.
 Before a separately authorized rollout, verify the deployed reader and its

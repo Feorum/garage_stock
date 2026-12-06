@@ -1,5 +1,5 @@
 /* Private standalone Owner project for the configured operational workbook.
- * ALFORT completion writes require a separate Owner opt-in and exclusive window. */
+ * ALFORT writes require a separate Owner opt-in and exclusive window. */
 function install() {
   var config = readerConfig_();
   var snapshot = readerSnapshotData_(config);
@@ -30,7 +30,7 @@ function syncManagerOrders() {
     var complete = alfort && snapshot.complete;
     var writeWindow = Boolean(complete && config.alfortWrite && (config.alfortAutomatic || alfortWindow_(config, snapshot)) && alfortOwner_(config));
     var pending = writeWindow && journal ? alfortPendingRows_(config, journal, snapshot) : null;
-    var protocol = alfort ? (writeWindow ? 'alfort_roundtrip_v1' : complete ? 'alfort_complete_v1' : 'alfort_v1') : 'feedback_v1';
+    var protocol = alfort ? (writeWindow ? alfortWriteProtocol_(config) : complete ? 'alfort_complete_v1' : 'alfort_v1') : 'feedback_v1';
     var payload = { spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
       csv: snapshot.csv, protocol: protocol };
     if (alfort) {
@@ -44,12 +44,7 @@ function syncManagerOrders() {
       if (writeWindow) payload.blocked_rows = Array.from(new Set(alfortBlockedRows_(snapshot)
         .concat(pending ? pending.blocked : []))).sort(function(left, right) { return left - right; });
     }
-    var response = UrlFetchApp.fetch(config.apiUrl, {
-      method: 'post', contentType: 'application/json', followRedirects: false,
-      muteHttpExceptions: true,
-      headers: { Authorization: 'Bearer ' + config.sourceId + '.' + config.secret },
-      payload: JSON.stringify(payload)
-    });
+    var response = readerPost_(config, payload);
     if (response.getResponseCode() !== 200) throw new Error('READ_NOT_CONFIRMED');
     var result = JSON.parse(response.getContentText());
     if (['checked', 'busy'].indexOf(result.status) < 0) throw new Error('READ_NOT_CONFIRMED');
@@ -83,6 +78,15 @@ function syncManagerOrders() {
   } finally { lock.releaseLock(); }
 }
 
+function readerPost_(config, payload) {
+  return UrlFetchApp.fetch(config.apiUrl, {
+    method: 'post', contentType: 'application/json', followRedirects: false,
+    muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + config.sourceId + '.' + config.secret },
+    payload: JSON.stringify(payload)
+  });
+}
+
 function updateVehicleDropdown_(config, choices) {
   if (readerIsAlfort_(config)) throw new Error('ALFORT_READ_ONLY');
   if (!Array.isArray(choices) || !choices.length || choices.length > 200
@@ -113,7 +117,8 @@ function readerConfig_() {
     apiUrl: String(properties.getProperty('API_URL') || '').trim(),
     alfortOwner: String(properties.getProperty('ALFORT_OWNER_EMAIL') || '').trim().toLowerCase(),
     alfortWrite: false,
-    alfortAutomatic: false
+    alfortAutomatic: false,
+    alfortProgress: false
   };
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(config.spreadsheetId) || !/^\d{1,20}$/.test(config.sheetGid)
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(config.sourceId)
@@ -122,8 +127,9 @@ function readerConfig_() {
     throw new Error('Complete the private reader settings from the Owner application.');
   }
   var mode = properties.getProperty('ALFORT_WRITE_MODE');
-  config.alfortAutomatic = readerIsAlfort_(config) && mode === 'I_AND_L_WINDOW_V1'
-    && properties.getProperty('ALFORT_WINDOW_BOOK_ID') === config.spreadsheetId;
+  var windowBook = readerIsAlfort_(config) && properties.getProperty('ALFORT_WINDOW_BOOK_ID') === config.spreadsheetId;
+  config.alfortProgress = windowBook && mode === 'PROGRESS_WINDOW_V1';
+  config.alfortAutomatic = config.alfortProgress || (windowBook && mode === 'I_AND_L_WINDOW_V1');
   config.alfortWrite = config.alfortAutomatic || (readerIsAlfort_(config) && mode === 'I_AND_L_V1');
   return config;
 }

@@ -39,11 +39,11 @@ def exercise_roundtrip(db, directory=None, chromium=None):
     rows[1][6] = 'W09, W10, W11'
     rows[3][11] = 'Текст из формулы'
     rows[4][11] = 'Выплата 887766 BYN'
-    def read(minute, write=True):
+    def read(minute, write=True, protocol='alfort_roundtrip_v1'):
         stream = io.StringIO()
         csv.writer(stream).writerows(alfort.HEADERS + rows)
         body = dict(spreadsheet_id=BOOK, sheet_gid=alfort.GID, csv=stream.getvalue(),
-                    grid_rows=1000,csv_rows=len(rows)+2,protocol='alfort_roundtrip_v1' if write else 'alfort_complete_v1',
+                    grid_rows=1000,csv_rows=len(rows)+2,protocol=protocol if write else 'alfort_complete_v1',
                     date_displays=[[n+3,'06.12'] for n in range(len(rows))],
                     cell_notes=[[n+3,'Заметка G','Заметка H'] for n in range(len(rows))],
                     notes_read_at=datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'))
@@ -196,7 +196,88 @@ def exercise_roundtrip(db, directory=None, chromium=None):
     db.rpc(owner,'garage_rollback_alfort_cutover',p_source_id=source)
     assert pre <= {o['id'] for o in db.rpc(owner,'garage_list_orders')}
     print('PASS ALFORT full scan, cutover, participants 1/2/3, review, retry, sort, disappearance, return and rollback')
+    rows.append(row(10))
+    exercise_progress(db, source, rows[-1], read, mirror, order)
     return result
+
+
+def exercise_progress(db, source, row, read, mirror, order):
+    # The same source transitions from the old, completion-only protocol.
+    owner, a, b, c = team.OWNER, team.A, team.B, team.C
+    original = row[11]
+    minute = 22
+
+    def poll():
+        nonlocal minute
+        minute += 2
+        result = read(minute, protocol='alfort_progress_v1')
+        return [cmd for cmd in result['alfort_commands'] if cmd['source_key'].endswith(row[4])]
+
+    def dispatch(command):
+        response = alfort.edge(db, source, dict(spreadsheet_id=BOOK, sheet_gid=alfort.GID,
+                              protocol='alfort_progress_dispatch_v1', commands=[command]))
+        return response['status'] == 200 and response['result'].get('valid') is True
+
+    def apply(command, final=False):
+        assert command['complete'] is final and dispatch(command), command
+        prior = command['previous_block']
+        assert row[11] == original + ('\n\n' + prior if prior else '')
+        row[11] = original + ('\n\n' + command['block'] if command['block'] else '')
+        if final:
+            row[8] = 'TRUE'
+
+    assert not poll() and not poll()
+    oid = next(x['order_id'] for x in mirror() if x['raw']['vin'] == row[4])
+    tasks = {t['work_code']:t['id'] for t in order(a,oid)['tasks']}
+
+    def check(actor, code):
+        db.rpc(actor,'garage_check_work',p_task_id=tasks[code],p_request_id=str(uuid4()))
+
+    check(a,'W11')
+    single, = poll()
+    assert 'Андрей - Зона маникюра' in single['block'] and '%' not in single['block']
+    apply(single)
+    # No acknowledgement before the last confirmation is withdrawn.
+    task = next(t for t in order(a,oid)['tasks'] if t['id']==tasks['W11'])
+    db.rpc(a,'garage_uncheck_work',p_task_id=task['id'],p_expected_version=task['version'],p_request_id=str(uuid4()))
+    undo, = poll()
+    assert undo['block']=='' and undo['previous_block']==single['block']
+    apply(undo)
+    assert not poll() and row[11]==original and row[8]=='FALSE'
+
+    check(a,'W11')
+    stale, = poll()
+    check(b,'W11')
+    assert not dispatch(stale)
+    pair, = poll()
+    assert pair['block'].count('50%')==2
+    apply(pair)
+    check(c,'W11')
+    check(c,'OPS_PREP')
+    check(b,'OPS_HEAT')
+    all_done, = poll()
+    assert all_done['block'].count('33%')==3 and 'Загрев' in all_done['block']
+    apply(all_done)
+    assert order(a,oid)['alfort_source']['notes'] == original
+    assert row[8]=='FALSE' and row[11].count('[Garage ALFORT ')==1
+
+    # Owner closure overtakes the ACK of an otherwise identical progress report.
+    db.rpc(a,'garage_submit_work',p_order_id=oid,p_expected_version=order(a,oid)['version'],p_request_id=str(uuid4()))
+    review = db.rpc(owner,'garage_review_snapshot',p_order_id=oid)
+    db.rpc(owner,'garage_close_review',p_order_id=oid,p_expected_version=review['order_version'],
+           p_expected_token=review['token'],p_request_id=str(uuid4()),p_acknowledge_missing=True)
+    final, = poll()
+    assert final['previous_block']==final['block']==all_done['block']
+    apply(final, True)
+    during_delivery = db.transport(owner,'garage_delete_order',dict(p_order_id=oid,p_custom=False,
+        p_expected_version=order(owner,oid)['version'],p_request_id=str(uuid4())))
+    assert during_delivery['error']['code']=='40001'
+    assert row[8]=='TRUE' and not poll()
+    assert order(a,oid)['alfort_source']['notes'] == original
+    assert db.sql("select count(*) from garage_task_completions where order_id=:'oid'",{'oid':oid})=='3'
+    assert db.sql("select has_function_privilege('authenticated','public.garage_alfort_progress_dispatch(uuid,text,text,text,jsonb)','execute')")=='f'
+    assert not read(minute+2)['alfort_commands'], 'Legacy reader must never receive progress'
+    print('PASS incremental L, last undo, stale dispatch, team shares, lost ACK, final checkbox and v1 isolation')
 
 
 def browser_step(db, directory, chromium, step, oid=None):

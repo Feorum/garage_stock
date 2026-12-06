@@ -17,8 +17,37 @@ const MAX_CELL_NOTES_BYTES = 512 * 1024;
 const MAX_CELL_NOTES_ROWS = 4998; // The 5000-row grid includes two header rows.
 const ALFORT_COMPLETE = 'alfort_complete_v1';
 const ALFORT_ROUNDTRIP = 'alfort_roundtrip_v1';
-const READER_PROTOCOLS = ['feedback_v1', ALFORT_PROFILE, ALFORT_COMPLETE, ALFORT_ROUNDTRIP];
+const ALFORT_PROGRESS = 'alfort_progress_v1';
+const ALFORT_PROGRESS_DISPATCH = 'alfort_progress_dispatch_v1';
+const ALFORT_WRITE_PROTOCOLS = [ALFORT_ROUNDTRIP, ALFORT_PROGRESS];
+const READER_PROTOCOLS = ['feedback_v1', ALFORT_PROFILE, ALFORT_COMPLETE, ...ALFORT_WRITE_PROTOCOLS];
 const READER_KEYS = ['spreadsheet_id', 'sheet_gid', 'csv', 'protocol', 'cell_notes', 'notes_read_at', 'date_displays', 'blocked_rows', 'grid_rows', 'csv_rows'];
+const ALFORT_DISPATCH_KEYS = ['spreadsheet_id', 'sheet_gid', 'protocol', 'commands'];
+const ALFORT_PROGRESS_COMMAND_KEYS = ['row_number', 'source_key', 'order_number', 'block', 'previous_block', 'complete', 'generation', 'remove_separator'];
+
+function validAlfortProgressCommands(commands: unknown) {
+  if (!Array.isArray(commands) || commands.length > 20) return false;
+  const rows = new Set<number>();
+  const keys = new Set<string>();
+  return commands.every(command => {
+    if (!command || typeof command !== 'object' || Array.isArray(command)
+        || Object.keys(command).some(key => !ALFORT_PROGRESS_COMMAND_KEYS.includes(key))
+        || !Number.isInteger(command.row_number) || command.row_number < 3 || command.row_number > 5000
+        || typeof command.source_key !== 'string' || !/^\d{4}-\d{2}-\d{2}\|[A-HJ-NPR-Z0-9]{17}$/.test(command.source_key)
+        || typeof command.order_number !== 'string' || !/^G-\d{6,}$/.test(command.order_number)
+        || typeof command.complete !== 'boolean' || typeof command.generation !== 'string' || !UUID.test(command.generation)
+        || rows.has(command.row_number) || keys.has(command.source_key)) return false;
+    const validBlock = (block: unknown) => typeof block === 'string' && block.length <= 20000
+      && block.startsWith('[Garage ALFORT ' + command.order_number + ']\n') && block.endsWith('\n[/Garage ALFORT]');
+    if (command.previous_block !== null && !validBlock(command.previous_block)) return false;
+    if (command.block === '' && !command.complete && command.previous_block !== null) {
+      if (typeof command.remove_separator !== 'boolean') return false;
+    } else if (!validBlock(command.block) || ('remove_separator' in command && command.remove_separator !== false)) return false;
+    rows.add(command.row_number);
+    keys.add(command.source_key);
+    return true;
+  });
+}
 
 function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -74,7 +103,7 @@ function readAlfortComplete(input: any, grid: string[][]) {
     dateDisplays.set(date[0], date[1]);
   }
   const blockedRows = new Set<number>();
-  if (input.protocol === ALFORT_ROUNDTRIP) {
+  if (ALFORT_WRITE_PROTOCOLS.includes(input.protocol)) {
     if (!Array.isArray(input.blocked_rows) || input.blocked_rows.length > MAX_CELL_NOTES_ROWS) throw new Error('INVALID_WRITE_ROWS');
     for (const row of input.blocked_rows) {
       if (!Number.isInteger(row) || row < 3 || row > grid.length || blockedRows.has(row)) throw new Error('INVALID_WRITE_ROWS');
@@ -193,16 +222,33 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         } finally { reader.releaseLock(); }
       }
       input = body.trim() ? JSON.parse(body) : {};
-      if (typeof input !== 'object' || input === null || Array.isArray(input)
-          || (readerRoute ? Object.keys(input).some(key => !READER_KEYS.includes(key))
+      if (typeof input !== 'object' || input === null || Array.isArray(input)) return reply({ status: 'invalid_request' }, 400);
+      if (readerRoute && input.protocol === ALFORT_PROGRESS_DISPATCH) {
+        if (Object.keys(input).some(key => !ALFORT_DISPATCH_KEYS.includes(key))
+            || typeof input.spreadsheet_id !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id)
+            || typeof input.sheet_gid !== 'string' || !/^\d{1,20}$/.test(input.sheet_gid)
+            || sheetProfile(input.sheet_gid) !== ALFORT_PROFILE
+            || !validAlfortProgressCommands(input.commands) || !input.commands.length) {
+          return reply({ status: 'invalid_request' }, 400);
+        }
+        try {
+          const valid = await rpc('garage_alfort_progress_dispatch', {
+            p_source_id: credential![1], p_secret: credential![2], p_spreadsheet_id: input.spreadsheet_id,
+            p_sheet_gid: input.sheet_gid, p_commands: input.commands
+          });
+          if (typeof valid !== 'boolean') throw new Error('Unconfirmed ALFORT dispatch');
+          return reply({ valid });
+        } catch { return reply({ status: 'source_unavailable' }, 401); }
+      }
+      if (readerRoute ? Object.keys(input).some(key => !READER_KEYS.includes(key))
             || ('protocol' in input && !READER_PROTOCOLS.includes(input.protocol))
             || typeof input.spreadsheet_id !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id)
             || typeof input.csv !== 'string'
             || typeof input.sheet_gid !== 'string' || !/^\d{1,20}$/.test(input.sheet_gid)
-            || new TextEncoder().encode(input.csv).length > MAX_CSV_BYTES : Object.keys(input).length !== 0)) {
+            || new TextEncoder().encode(input.csv).length > MAX_CSV_BYTES : Object.keys(input).length !== 0) {
         return reply({ status: 'invalid_request' }, 400);
       }
-      const complete = input.protocol === ALFORT_COMPLETE || input.protocol === ALFORT_ROUNDTRIP;
+      const complete = input.protocol === ALFORT_COMPLETE || ALFORT_WRITE_PROTOCOLS.includes(input.protocol);
       if (complete || 'cell_notes' in input || 'notes_read_at' in input) {
         if ((!complete && input.protocol !== ALFORT_PROFILE) || sheetProfile(input.sheet_gid) !== ALFORT_PROFILE) {
           return reply({ status: 'invalid_request' }, 400);
@@ -227,7 +273,8 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
     let checked = 0, failed = 0;
     let feedback: Awaited<ReturnType<typeof publicFeedback>> = [];
     let alfortCommands: unknown[] = [];
-    const alfortWriteRequested = readerRoute && input.protocol === ALFORT_ROUNDTRIP;
+    const alfortWriteRequested = readerRoute && ALFORT_WRITE_PROTOCOLS.includes(input.protocol);
+    const alfortProgress = readerRoute && input.protocol === ALFORT_PROGRESS;
     const feedbackRequested = readerRoute && input.protocol === 'feedback_v1';
     let readerDiagnostic: string | null = null;
     let readerProfileError: string | null = null;
@@ -253,7 +300,8 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         catch { profileError = 'ALFORT_FEEDBACK_DISABLED'; }
       }
       const alfortWrite = alfort && alfortWriteRequested && completeSnapshot;
-      const modeSummary = alfort ? { alfort_read_only: alfortWrite ? 0 : 1, ...(completeSnapshot ? { alfort_roundtrip: alfortWrite ? 1 : 0 } : {}) } : {};
+      const modeSummary = alfort ? { alfort_read_only: alfortWrite ? 0 : 1,
+        ...(completeSnapshot ? { alfort_roundtrip: alfortWrite ? 1 : 0, alfort_progress: alfortProgress ? 1 : 0 } : {}) } : {};
       const previousSummary = { ...(feed.summary || {}), ...modeSummary };
       if (alfort) {
         delete previousSummary.feedback_confirmed;
@@ -326,7 +374,7 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         let review = parsed ? result.review : mergedReviews(feed.review || [], result.review);
         const reportRows = new Set<number>();
         if (parsed && alfortWrite) {
-          const issued = await rpc('garage_alfort_completion_commands', {
+          const issued = await rpc(alfortProgress ? 'garage_alfort_progress_commands' : 'garage_alfort_completion_commands', {
             p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
             p_rows: parsed.rows.map(row => ({ row_number: row.row_number, source_key: row.source_key,
               vin: row.source_key ? row.source.vin : row.source.vin.normalize('NFKC').replace(/[\s\-‐‑‒–—−]/g, ''),
@@ -334,9 +382,13 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
               blocked: alfortWrite.blockedRows.has(row.row_number) })),
           });
           if (issued?.version !== version || !Array.isArray(issued.commands) || issued.commands.length > 20
+              || (alfortProgress ? !validAlfortProgressCommands(issued.commands) : issued.commands.some((command: any) =>
+                !command || typeof command !== 'object' || ['complete', 'generation', 'remove_separator'].some(field => field in command)))
               || !Array.isArray(issued.review) || !Array.isArray(issued.confirmed_rows)
-              || issued.confirmed_rows.length !== issued.confirmed || !Number.isSafeInteger(issued.waiting)
-              || issued.confirmed_rows.some((row: number) => !parsed!.rows.some(item => item.row_number === row && item.source.completed === true))) {
+              || issued.confirmed_rows.length !== issued.confirmed || !Number.isSafeInteger(issued.waiting) || issued.waiting < 0
+              || new Set(issued.confirmed_rows).size !== issued.confirmed
+              || issued.confirmed_rows.some((row: number) => !parsed!.rows.some(item => item.row_number === row
+                && (item.source.completed === true || (alfortProgress && item.source.completed === false))))) {
             throw new Error('Unconfirmed ALFORT feedback');
           }
           alfortCommands = issued.commands;
@@ -382,7 +434,7 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       ...(readerAlfort ? {
         // An empty array short-circuits the installed writer. Never attach
         // vehicle choices or derive this literal from database feedback.
-        ...(alfortWriteRequested && !failed ? { protocol: ALFORT_ROUNDTRIP, mode: 'read_write',
+        ...(alfortWriteRequested && !failed ? { protocol: input.protocol, mode: 'read_write',
           diagnostic: 'ALFORT_WRITE_WINDOW', alfort_commands: alfortCommands } : {
           ...(feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback: [] }
             : { protocol: completeSnapshot ? input.protocol : ALFORT_PROFILE }),

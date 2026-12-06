@@ -32,6 +32,7 @@ export interface Source {
     feedback_pending?: number;
     alfort_read_only?: number;
     alfort_roundtrip?: number;
+    alfort_progress?: number;
     alfort_reports_confirmed?: number;
     alfort_reports_waiting?: number;
   };
@@ -303,7 +304,9 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
             <article key={keyOf(source)} class="sheet-source-card" data-source-id={keyOf(source)}>
               <h3>{source.name}</h3>
               <span class="tag">{state}</span>
-              {alfort && (summary?.alfort_roundtrip === 1
+              {alfort && (summary?.alfort_progress === 1
+                ? <p>При каждом обмене в L обновляются выполненные работы. Галочка в I появляется после закрытия заказа.</p>
+                : summary?.alfort_roundtrip === 1
                 ? <p>Последний обмен разрешал запись готовности в I и отчёта в L.</p>
                 : <p data-alfort-read-only>GPT ALFORT · только чтение A:L. При последнем обмене запись была отключена.</p>)}
               {alfort && Number.isInteger(summary?.alfort_reports_confirmed) && <p>

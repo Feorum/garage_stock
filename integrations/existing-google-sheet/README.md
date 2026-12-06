@@ -55,11 +55,14 @@ handover and note values refresh the recorded source independently of work.
 
 ## Optional ALFORT completion feedback
 
-Only the existing, uniquely matched visit can receive feedback. The command
-applies to a closed app order with confirmed completed work. A checked imported
-row cannot start a report. A Google batch sets I to native `true` and appends
-or replaces the application's exact marked block in L. Manager text stays as
-entered. Commands are withheld for formula or non-plain L values, invalid
+Only the existing, uniquely matched visit can receive feedback. In progress
+mode each poll updates L from confirmed participants on completed tasks.
+Changes between polls may be combined. Withdrawing a confirmation recalculates
+shares and removes work no longer confirmed. When the last confirmation is
+withdrawn, only the previously issued block is removed. Manager text stays as
+entered. I is written only as native `true` after the Owner accepts and closes
+the full order. Finishing a task, handing the vehicle over for review, and
+undoing work never clear or set I. A checked imported row cannot start a report. Commands are withheld for formula or non-plain L values, invalid
 checkbox validation, ambiguous visit identity, unfamiliar work attribution,
 and modified or duplicate report markers. Feedback review appears in the
 Owner's sheet connection. The next complete observation confirms the exact
@@ -71,6 +74,30 @@ use a strict, owner-only protection on the entire tab. Verify that the private
 standalone project can act as the sole writer under the Google owner's identity.
 The workbook owner can bypass protection. End other owner sessions and suspend
 other automations or credentials acting as that account before opting in.
+
+### Incremental reports
+
+Apply migration `20261206110007` and update the Edge handler before upgrading
+the existing private script. Start with no unresolved write or protection.
+Use the automatic window settings below with `ALFORT_WRITE_MODE=PROGRESS_WINDOW_V1`.
+No new OAuth scope is needed when upgrading the automatic window. Change the
+mode under the same script lock used by the single installed trigger.
+
+The first `alfort_progress_v1` exchange reserves this source for the progress
+protocol. Older readers can keep importing but cannot issue completion
+commands for it. A separate authenticated request immediately before each
+batch verifies the generation and current evidence in the database. An
+unchanged cell is omitted. When a Google write is ambiguous, the script keeps
+the temporary protection until it can verify the exact expected result.
+A timeout or an unchanged old cell cannot prove that the write was cancelled.
+Check failed executions promptly. Do not remove a protection or reset the
+journal while an ambiguous request may still complete.
+
+To suspend progress delivery, first reconcile pending requests, then clear the
+write-mode property and leave the read-only trigger running. Do not reactivate
+an older writer against outstanding progress. Test a last-task undo, changes
+of participants, an owner close with an unchanged L, and retries across each
+transition.
 
 ### Automatic temporary window
 
@@ -84,17 +111,18 @@ other automations or credentials acting as that account before opting in.
 2. Use `appsscript.alfort-window.json` as `appsscript.json`. Enable the Google
    Sheets API if using a standard Google Cloud project. The manifest authorizes
    Sheets, the effective user's email, external HTTP requests and installable
-   triggers. Set `ALFORT_WRITE_MODE=I_AND_L_WINDOW_V1`, `ALFORT_WINDOW_BOOK_ID`
+   triggers. Use the progress mode above for incremental updates. The previous
+   completion-only mode is `I_AND_L_WINDOW_V1`. Set `ALFORT_WINDOW_BOOK_ID`
    to the exact configured `SPREADSHEET_ID`, and `ALFORT_OWNER_EMAIL` to the
    dedicated workbook owner's email. Run `install()` as that owner, authorize
    the new scopes, and verify one `syncManagerOrders` minute trigger under
    the owner account.
-3. Polls start with the sheet open to managers. An eligible pending completion
+3. Polls start with the sheet open to managers. An eligible pending update
    creates a temporary whole-tab protection with a random ID and a unique
    description. The script checks two protected observations against the
    original rows and full date/VIN positions before sending the atomic I/L
    batch. Formula-driven dates or VINs can prevent the script from establishing
-   a stable observation. When there is no eligible completion, managers keep
+   a stable observation. When there is no eligible update, managers keep
    access throughout the poll. Keep the tab free of a manually managed
    whole-tab protection in this mode.
 4. Check copy behavior with one, two and three confirmed participants, a
@@ -102,7 +130,8 @@ other automations or credentials acting as that account before opting in.
    competing edits, duplicate visits, a moved row and a repeated poll. Confirm
    G/H notes and other columns retain their original content.
 5. The script records temporary protection ownership and compact pending-write
-   hashes in `ALFORT_WINDOW_JOURNAL_V1`. After an uncertain Google response,
+   hashes in `ALFORT_WINDOW_JOURNAL_V1`. The following timeout procedure
+   applies only to the legacy completion-only mode. After an uncertain Google response,
    the trigger rereads the sheet. It keeps an ambiguous write protected through
    the Sheets request-timeout interval and only repeats an exact pending
    command against its original observed checkbox and note. If cleanup keeps
