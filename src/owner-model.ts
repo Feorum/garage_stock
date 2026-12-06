@@ -37,6 +37,7 @@ export interface OwnerIntake {
   owner_managed?: boolean;
   observations?: { raw: Raw; row_number?: number }[];
   original_observations?: { raw: Raw; row_number?: number }[];
+  last_noted_observations?: { raw: Raw; row_number?: number }[] | null;
   suggested_order?: Partial<OrderFields>;
   suggested_tasks?: Task[];
   issues?: string[];

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createPullHandler } from '../supabase/functions/pull-manager-sheets/handler.ts';
 
-const script = ['Code.gs', 'Feedback.gs'].map(name => fs.readFileSync(new URL(`../integrations/existing-google-sheet/${name}`, import.meta.url), 'utf8')).join('\n');
+const scripts = ['Code.gs', 'Feedback.gs'].map(name => fs.readFileSync(new URL(`../integrations/existing-google-sheet/${name}`, import.meta.url), 'utf8'));
+const script = scripts.join('\n');
 const manifest = JSON.parse(fs.readFileSync(new URL('../integrations/existing-google-sheet/appsscript.json', import.meta.url), 'utf8'));
 const alfortManifest = JSON.parse(fs.readFileSync(new URL('../integrations/existing-google-sheet/appsscript.alfort.json', import.meta.url), 'utf8'));
 const ALFORT_GID = 1349432906;
@@ -26,6 +28,7 @@ function setup(overrides = {}) {
   ] };
   const snapshot = overrides.snapshot ?? { sheets: [{ properties: { sheetId: 12345 }, data: [{ rowData: overrides.rows ?? rows }] }] };
   const context = vm.createContext({
+    Date: overrides.Date ?? Date,
     PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name],
       setProperty: (name, value) => { properties[name] = value; } }) },
     // No SpreadsheetApp mock: a regression to openById must fail.
@@ -44,13 +47,13 @@ function setup(overrides = {}) {
       return { getResponseCode: () => overrides.http ?? 200,
         getContentText: () => overrides.body ?? '{"status":"checked","checked":1,"failed":0,"protocol":"feedback_v1","feedback":[]}' }; } }
   });
-  vm.runInContext(script, context);
+  vm.runInContext(overrides.script ?? script, context);
   return { context, calls, triggers, properties };
 }
 const requests = calls => calls.filter(call => call.name === 'fetch');
 const upload = calls => requests(calls).find(call => call.url.startsWith('https://example.supabase.co/'));
 
-function alfortSetup({ first, second, extra, title = 'Оклейка', body } = {}) {
+function alfortSetup({ first, second, extra, title = 'Оклейка', body, modifyRows, Date: clock } = {}) {
   const displayed = [
     first || ALFORT_HEADERS.map((_, index) => `Столбец ${index + 1}`),
     second || ALFORT_HEADERS,
@@ -60,7 +63,9 @@ function alfortSetup({ first, second, extra, title = 'Оклейка', body } = 
   const rows = displayed.map(row => ({ values: row.map(value => ({ formattedValue: value })) }));
   rows[2].values[8] = { formattedValue: 'ИСТИНА', effectiveValue: { boolValue: true }, userEnteredValue: { boolValue: true } };
   if (extra) rows[2].values.push(extra);
+  modifyRows?.(rows);
   return setup({
+    script: scripts[0], Date: clock,
     properties: { SHEET_GID: String(ALFORT_GID) },
     metadata: { sheets: [{ properties: { sheetId: ALFORT_GID, title, gridProperties: { rowCount: 978, columnCount: 26 } } }] },
     snapshot: { sheets: [{ properties: { sheetId: ALFORT_GID }, data: [{ rowData: rows }] }] },
@@ -78,9 +83,100 @@ test('ALFORT installs and reads without spreadsheet mutations, using a read-only
   assert.ok(google.length > 0 && google.every(call => call.options.method === 'get'));
   const payload = JSON.parse(upload(calls).options.payload);
   assert.equal(payload.protocol, 'alfort_v1');
+  assert.deepEqual(payload.cell_notes, []);
+  assert.equal(new Date(payload.notes_read_at).toISOString(), payload.notes_read_at);
   assert.deepEqual(payload.csv.split('\r\n').map(line => line.split(',').length), [12, 12, 12]);
   assert.ok(payload.csv.includes(',TRUE,Альфорт,Ожидается после обеда,Синтетическое примечание'));
   assert.ok(payload.csv.includes('#REF!'));
+});
+
+test('ALFORT uploads G/H cell notes and displayed CSV from one bounded grid read', () => {
+  const startsAt = '2026-12-06T10:00:00.123Z';
+  const gift = 'в подарок\n"Не добавлять работу"';
+  const tint = ' Синтетическая заметка 🎁 ';
+  const { context, calls } = alfortSetup({
+    Date: class extends Date {
+      constructor() {
+        super(startsAt);
+        const currentReads = requests(calls).filter(call => new URL(call.url).searchParams.has('ranges'));
+        assert.equal(currentReads.length, 0);
+      }
+    },
+    modifyRows: rows => {
+      rows[1].values[6].note = 'Header note';
+      rows[2].values[5].note = 'Unrelated colour note';
+      rows[2].values[6].note = gift;
+      rows[2].values[7] = { note: tint };
+      rows[2].values[8].note = 'Unrelated checkbox note';
+      rows[2].values[9].note = 'Unrelated place note';
+      rows[2].values[10].note = 'Unrelated handover note';
+      rows[2].values[11].note = 'Unrelated L note';
+      rows[2].values.push({ note: 'Unrelated extra column note' });
+      rows.push({}, { values: [...Array.from({ length: 7 }, () => ({})), { note: 'Sparse row' }] });
+    }
+  });
+  assert.equal(context.syncManagerOrders().status, 'checked');
+  const google = requests(calls).filter(call => new URL(call.url).hostname === 'sheets.googleapis.com');
+  assert.equal(google.length, 2);
+  assert.ok(google.every(call => call.options.method === 'get'));
+  const gridRequest = new URL(google[1].url);
+  assert.equal(gridRequest.searchParams.get('ranges'), "'Оклейка'!A1:Z978");
+  assert.match(gridRequest.searchParams.get('fields'), /values\(formattedValue,effectiveValue,userEnteredValue,note\)/);
+  const payload = JSON.parse(upload(calls).options.payload);
+  assert.deepEqual(payload.cell_notes, [[3, gift, tint], [5, '', 'Sparse row']]);
+  assert.equal(payload.notes_read_at, startsAt);
+  assert.ok(payload.csv.includes(',W01,,TRUE,Альфорт,'));
+  assert.equal(payload.csv.split('\r\n').length, 5);
+  assert.ok(!JSON.stringify(payload).includes('Unrelated'));
+  assert.ok(!JSON.stringify(payload).includes('Header note'));
+});
+
+test('ALFORT trigger upload reaches the bound notes capture through the Edge source route', async () => {
+  const gift = 'в подарок';
+  const { context, calls, properties } = alfortSetup({
+    modifyRows: rows => { rows[2].values[7] = { note: gift }; },
+  });
+  context.syncManagerOrders();
+  const request = upload(calls);
+  const rpcNames = [];
+  let captured;
+  const handler = createPullHandler({
+    supabaseUrl: 'https://db.example.invalid', serviceRoleKey: 'synthetic_database_key',
+    schedulerSecret: 'synthetic_scheduler_01234567890123456789',
+    fetchImpl: async (url, init) => {
+      const rpc = new URL(url).pathname.split('/').pop();
+      const args = JSON.parse(init.body);
+      rpcNames.push(rpc);
+      if (rpc === 'garage_acquire_sheet_reader') {
+        assert.equal(args.p_secret, properties.INTEGRATION_SECRET);
+        return Response.json({ source_id: args.p_source_id, spreadsheet_id: args.p_spreadsheet_id,
+          sheet_gid: args.p_sheet_gid, lease_token: '22222222-2222-4222-8222-222222222222',
+          credential: args.p_secret, adapter: 'alfort_v1', version: 1, state: {} });
+      }
+      if (rpc === 'garage_capture_alfort_notes') {
+        captured = args;
+        return Response.json({ version: args.p_expected_version, owner_managed_rows: [], owner_managed_keys: [] });
+      }
+      assert.ok(['garage_checkpoint_sheet_pull', 'garage_commit_sheet_pull'].includes(rpc));
+      return Response.json({ version: args.p_expected_version + 1 });
+    },
+  });
+  const result = await handler(new Request(request.url, {
+    method: request.options.method, headers: request.options.headers, body: request.options.payload,
+  }));
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).diagnostic, 'ALFORT_READ_ONLY');
+  assert.equal(rpcNames[1], 'garage_capture_alfort_notes');
+  assert.equal(captured.p_notes_read_at, JSON.parse(request.options.payload).notes_read_at);
+  assert.deepEqual(captured.p_rows.map(row => [row.row_number, row.raw.tint, row.raw.tint_note, row.raw.completion]),
+    [[3, '', gift, 'TRUE']]);
+});
+
+test('ALFORT rejects malformed Google cell note data before uploading a partial observation', () => {
+  const { context, calls } = alfortSetup({ modifyRows: rows => { rows[2].values[7].note = { private: 'Synthetic note' }; } });
+  assert.throws(() => context.syncManagerOrders(), /two-row A:L layout/);
+  assert.equal(upload(calls), undefined);
+  assert.ok(requests(calls).every(call => call.options.method === 'get'));
 });
 
 test('ALFORT layout drift and stale feedback never write I/J or change validation or protection', () => {
@@ -139,7 +235,7 @@ test('installation checks the configured tab, protects Notes and replaces only i
   }
   assert.equal(new URL(reads[0].url).searchParams.has('ranges'), false);
   assert.equal(new URL(reads[1].url).searchParams.get('ranges'), "'Оклейка O''Brien'!A1:Z978");
-  assert.match(new URL(reads[1].url).searchParams.get('fields'), /formattedValue,effectiveValue,userEnteredValue/);
+  assert.match(new URL(reads[1].url).searchParams.get('fields'), /values\(formattedValue,effectiveValue,userEnteredValue\)/);
   const protectedRequest = google.find(request => request.url.endsWith(':batchUpdate'));
   const protection = JSON.parse(protectedRequest.options.payload).requests[0].addProtectedRange.protectedRange;
   assert.deepEqual(protection.range, { sheetId: 12345, startRowIndex: 1, startColumnIndex: 9, endColumnIndex: 10 });

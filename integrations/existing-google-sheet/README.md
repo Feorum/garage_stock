@@ -26,8 +26,8 @@ accepts A:L and rejects a different header or any populated cell beyond L.
 | K | Handover date or displayed text |
 | L | Source note |
 
-Use the common `Code.gs` and `Feedback.gs` in a private standalone project,
-with `appsscript.alfort.json` as its `appsscript.json` manifest. The ALFORT
+Use `Code.gs` in a private standalone project with `appsscript.alfort.json`
+as its `appsscript.json` manifest. The ALFORT
 manifest authorizes spreadsheet reads and enables the Sheets API service for a
 default Apps Script Cloud project. If you use a standard Cloud project, enable
 the Google Sheets API there too. Complete the settings shown in the Owner app
@@ -41,6 +41,16 @@ verified A:J profile. Already scheduled `feedback_v1` readers can deliver
 a verified A:L snapshot. The server responds with an empty command list,
 no vehicle choices and `ALFORT_READ_ONLY`. A layout mismatch is rejected
 with `ALFORT_FEEDBACK_DISABLED`. Never run the old installer on ALFORT.
+
+The ALFORT reader captures G/H cell notes and displayed A:L values in the same
+Google Sheets grid response. Its `alfort_v1` upload includes a UTC
+`notes_read_at` timestamp taken before that request and `cell_notes` entries
+of the form `[physical row number, wrapping note, tint note]`. An empty list
+records that the snapshot contains no G/H notes. Older uploads that omit both
+fields retain the previous notes. G/H notes are recorded as source details
+alongside the displayed cell values.
+Deploy the matching database migration and Edge Function before updating
+`Code.gs` in an existing reader project.
 
 The Owner can reconcile unrecognized work and historical rows. Automatic
 publication requires a unique source visit and exact, compatible catalogue

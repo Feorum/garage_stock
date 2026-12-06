@@ -161,6 +161,11 @@ export function SourceReference({ intake, alfortSource }: { intake?: OwnerIntake
           <h3>{missing ? 'Последняя сохранённая строка' : 'Актуальная строка'}{row_number ? ' · Строка ' + row_number : ''}</h3>
           <AlfortFields source={raw} />
         </section>)}
+      {intake?.last_noted_observations?.map(({ raw }, i) => isAlfortSource(raw) &&
+        <section class="alfort-snapshot" key={i}>
+          <h3>Прежняя строка с заметками · привязка требует сверки</h3>
+          <AlfortFields source={raw} />
+        </section>)}
       {showOriginal && original.map(({ raw, row_number }, i) => {
         if (!raw) return null;
         const rowLabel = row_number ? ' · Строка ' + row_number : '';

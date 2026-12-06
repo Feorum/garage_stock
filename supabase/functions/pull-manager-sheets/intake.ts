@@ -22,10 +22,13 @@ export function rawSource(row: unknown[], profile: SheetProfile): RawSource {
     ...(profile === ALFORT_PROFILE ? { profile, day: cell(1), location: cell(9), handover: cell(10) } : {}) };
 }
 
-export function intakeRows(parsed: ParsedSheet) {
-  return parsed.rows.map(row => ({ row_number: row.row_number, source_key: row.source_key,
-    raw: row.raw, suggested_order: row.suggested_order,
-    suggested_tasks: row.tasks, issues: row.issues }));
+export function intakeRows(parsed: ParsedSheet, cellNotes?: ReadonlyMap<number, readonly [string, string]>) {
+  return parsed.rows.map(row => {
+    const [wrapping_note, tint_note] = cellNotes?.get(row.row_number) ?? ['', ''];
+    return { row_number: row.row_number, source_key: row.source_key,
+      raw: cellNotes ? { ...row.raw, wrapping_note, tint_note } : row.raw,
+      suggested_order: row.suggested_order, suggested_tasks: row.tasks, issues: row.issues };
+  });
 }
 
 export function ownerBindings(value: any, expectedVersion: number, parsed: ParsedSheet) {
