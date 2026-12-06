@@ -55,6 +55,25 @@ handover and note values refresh the recorded source independently of work.
 
 ## Optional ALFORT completion feedback
 
+### Direct delivery from Supabase
+
+The test connection can send work changes to Google Sheets as soon as the
+database transaction commits. The worker combines changes that arrive during
+an active send. The minute trigger imports manager changes and retries pending
+delivery. For the direct connection its Apps Script write mode is disabled.
+
+The Edge Function uses a Google service account with file-level editor access.
+The identity has no project roles. Upload the public X.509 certificate in the
+service account's **Keys** tab. Supabase Vault holds the corresponding private
+key. Rotate it before the certificate expires.
+
+Use the direct status in **Таблицы** to check delivery. If a Google write
+cannot be confirmed, the worker preserves the temporary sheet protection and
+its pending record until it observes the exact expected values. Check that
+record before clearing protection or switching writers.
+
+### Report and checkbox rules
+
 Only the existing, uniquely matched visit can receive feedback. In progress
 mode each poll updates L from confirmed participants on completed tasks.
 Changes between polls may be combined. Withdrawing a confirmation recalculates

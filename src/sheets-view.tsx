@@ -14,6 +14,13 @@ import { useOwnerData, useResource } from './owner-data';
 import { readRpc } from './workspace-rpc';
 import type { Client, Navigate } from './workspace-types';
 
+interface DirectAlfortStatus {
+  enabled: boolean;
+  last_code: string | null;
+  review_count: number;
+}
+const alfortTestBook = '1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U';
+
 export interface Source {
   id: string;
   source_id?: string;
@@ -156,6 +163,15 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
   const scope = useRef(new AbortController());
   const locked = useRef(false);
   const attempt = useRef<{ source: string; version: number; secret: string } | null>(null);
+  const [direct, setDirect] = useState<DirectAlfortStatus | null>(null);
+  const sourceObservedAt = sources.find(source => source.spreadsheet_id === alfortTestBook)?.last_success_at;
+  useEffect(() => {
+    if (!sourceObservedAt) return;
+    const request = new AbortController();
+    void readRpc<DirectAlfortStatus | null>(client, 'garage_alfort_direct_status', {}, request.signal)
+      .then(setDirect, () => {});
+    return () => request.abort();
+  }, [client, sourceObservedAt]);
   const tell = (title: string, message = '') => setFeedback({ title, message });
   async function refresh() {
     await store.sources.read(true).then(() => tell(''), error => tell('Подключения недоступны', feedbackMessage(error)));
@@ -291,6 +307,7 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
           const url = connectionUrl(source, 0),
             summary = source.summary;
           const alfort = isAlfortConnection(source);
+          const directWriter = source.spreadsheet_id === alfortTestBook && Number(source.sheet_gid) === 1349432906 && direct?.enabled;
           const state = !source.active
             ? 'Импорт приостановлен'
             : source.last_error_code
@@ -304,12 +321,18 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
             <article key={keyOf(source)} class="sheet-source-card" data-source-id={keyOf(source)}>
               <h3>{source.name}</h3>
               <span class="tag">{state}</span>
-              {alfort && (summary?.alfort_progress === 1
+              {alfort && (directWriter
+                ? <p>Supabase отправляет выполненные работы в L сразу после сохранения. Галочка в I появляется после закрытия заказа.</p>
+                : summary?.alfort_progress === 1
                 ? <p>При каждом обмене в L обновляются выполненные работы. Галочка в I появляется после закрытия заказа.</p>
                 : summary?.alfort_roundtrip === 1
                 ? <p>Последний обмен разрешал запись готовности в I и отчёта в L.</p>
                 : <p data-alfort-read-only>GPT ALFORT · только чтение A:L. При последнем обмене запись была отключена.</p>)}
-              {alfort && Number.isInteger(summary?.alfort_reports_confirmed) && <p>
+              {directWriter && direct?.last_code && direct.last_code !== 'direct_ok' && <p role="status">
+                Последняя отправка требует проверки. Технический код {direct.last_code}.
+              </p>}
+              {directWriter && !!direct?.review_count && <p>Отчётов для проверки {direct.review_count}.</p>}
+              {alfort && !directWriter && Number.isInteger(summary?.alfort_reports_confirmed) && <p>
                 Подтверждено отчётов в таблице {summary?.alfort_reports_confirmed}. Ожидают сверки {summary?.alfort_reports_waiting ?? 0}.
               </p>}
               {alfort && source.last_error_code === 'ALFORT_FEEDBACK_DISABLED' && <p role="status">
