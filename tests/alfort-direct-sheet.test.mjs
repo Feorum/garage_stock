@@ -53,6 +53,10 @@ function command(overrides = {}) {
 }
 
 function harness(options = {}) {
+  const ownerGuard = options.ownerGuard && {
+    url: 'https://script.google.com/macros/s/AKfycbx_fixture_deployment_00000/exec', key: '72'.repeat(32),
+  };
+  const target = ownerGuard ? { ...job, book: primary, kind: 'sync', ownerGuard } : job;
   const fixture = {
     journal: options.journal ?? null,
     rows: [
@@ -60,7 +64,7 @@ function harness(options = {}) {
       header.map(literal), ...(options.rows ?? [fixtureRow()]),
     ],
     protections: options.protections ?? [],
-    direct: [], google: [], mutations: [], gridReads: 0,
+    direct: [], google: [], mutations: [], guardOperations: [], gridReads: 0,
     commands: options.commands ?? [command()],
     merges: options.merges ?? [],
   };
@@ -71,13 +75,39 @@ function harness(options = {}) {
   const fetchImpl = async (target, request) => {
     const url = new URL(target);
     fixture.google.push(url.pathname);
+    if (ownerGuard && url.href === ownerGuard.url) {
+      assert.equal(request.headers.Authorization, undefined);
+      assert.equal(request.method, 'POST');
+      const { action, book, id, nonce, signature } = JSON.parse(request.body);
+      fixture.guardOperations.push({ action, id, nonce });
+      assert.equal(book, primary);
+      assert.equal(id, fixture.journal.id);
+      assert.equal(nonce, fixture.journal.nonce);
+      assert.match(signature, /^[a-f0-9]{64}$/);
+      if (action === 'protect') {
+        assert.equal(fixture.journal.phase, 'adding');
+        if (options.dropFirstProtect && fixture.guardOperations.length === 1) throw new Error('test delivery failed');
+        fixture.protections = [{
+          protectedRangeId: id, range: { sheetId: gid }, description: 'Garage ALFORT direct temporary write ' + nonce,
+          requestingUserCanEdit: true, warningOnly: false, editors: { users: [job.owner_email, job.service_email] },
+        }];
+      } else {
+        assert.equal(action, 'release');
+        assert.equal(fixture.journal.phase, 'releasing');
+        fixture.protections = [];
+        if (options.dropFirstRelease && fixture.guardOperations.filter(o => o.action === 'release').length === 1) {
+          throw new Error('test reply failed after release');
+        }
+      }
+      return result({ status: 'ok', action, id, nonce });
+    }
     assert.equal(request.headers.Authorization, 'Bearer synthetic-token');
     assert.equal(request.redirect, 'error');
     if (url.pathname === '/drive/v3/about') {
       return result({ user: { emailAddress: options.principal ?? job.service_email } });
     }
     if (url.pathname.startsWith('/drive/v3/files/')) {
-      return result({ id: job.book, mimeType: 'application/vnd.google-apps.spreadsheet', trashed: false, ownedByMe: false,
+      return result({ id: ownerGuard ? primary : job.book, mimeType: 'application/vnd.google-apps.spreadsheet', trashed: false, ownedByMe: false,
         owners: [{ emailAddress: options.owner ?? job.owner_email }], capabilities: { canEdit: !options.readOnly } });
     }
     const sheet = { properties, protectedRanges: fixture.protections, merges: fixture.merges };
@@ -89,7 +119,7 @@ function harness(options = {}) {
         sheet.protectedRanges = fixture.protections;
         sheet.data = [{ rowData: fixture.rows.map(values => ({ values })) }];
       }
-      return result({ spreadsheetId: job.book, sheets: [sheet] });
+      return result({ spreadsheetId: ownerGuard ? primary : job.book, sheets: [sheet] });
     }
     assert.ok(url.pathname.endsWith(':batchUpdate'));
     const requests = JSON.parse(request.body).requests;
@@ -139,7 +169,7 @@ function harness(options = {}) {
     if (options.writeOutcome === 'committed' && requests.some(change => change.updateCells)) {
       throw new Error('test transport threw private fixture');
     }
-    return result({ spreadsheetId: job.book, replies });
+    return result({ spreadsheetId: ownerGuard ? primary : job.book, replies });
   };
   const rpc = async (action, data) => {
     fixture.direct.push([action, structuredClone(data)]);
@@ -164,11 +194,38 @@ function harness(options = {}) {
     fixture.journal = structuredClone(data.journal);
     return true;
   };
-  fixture.run = () => syncSheet({ ...job, journal: fixture.journal }, 'synthetic-token', rpc, fetchImpl);
+  fixture.run = () => syncSheet({ ...target, journal: fixture.journal }, 'synthetic-token', rpc, fetchImpl);
   fixture.actions = () => fixture.direct.map(([action, data]) => action === 'journal' ? data.journal?.phase ?? 'cleared' : action);
   fixture.writes = () => fixture.mutations.flat().filter(change => change.updateCells);
   return fixture;
 }
+
+test('the owner changes only protection, while the service account updates L directly', async () => {
+  const fixture = harness({ ownerGuard: true });
+  assert.equal(await fixture.run(), 1);
+  assert.deepEqual(fixture.guardOperations.map(item => item.action), ['protect', 'release']);
+  assert.equal(fixture.mutations.flat().length, 1);
+  assert.equal(fixture.writes()[0].updateCells.start.columnIndex, 11);
+  assert.equal(fixture.rows[2][8].effectiveValue.boolValue, false);
+  assert.equal(fixture.journal, null);
+});
+
+test('loss of the owner guard call or reply is reconciled for the same protection', async () => {
+  const before = harness({ ownerGuard: true, dropFirstProtect: true });
+  await assert.rejects(before.run(), { message: 'alfort_add_uncertain' });
+  assert.equal(before.journal.phase, 'adding');
+  assert.equal(await before.run(), 0);
+  assert.equal(before.guardOperations[0].nonce, before.guardOperations[1].nonce);
+  assert.equal(before.journal, null);
+  assert.equal(before.writes().length, 0);
+  const after = harness({ ownerGuard: true, dropFirstRelease: true });
+  await assert.rejects(after.run(), { message: 'alfort_owner_guard_uncertain' });
+  assert.equal(after.journal.phase, 'releasing');
+  assert.equal(await after.run(), 0);
+  assert.equal(after.guardOperations[1].nonce, after.guardOperations[2].nonce);
+  assert.equal(after.writes().length, 1);
+  assert.equal(after.journal, null);
+});
 
 test('progress, participant shares, terminal checkbox, and idempotent retry touch only I/L', async () => {
   const fixture = harness();

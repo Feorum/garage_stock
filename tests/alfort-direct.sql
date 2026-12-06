@@ -1,6 +1,8 @@
 \set ON_ERROR_STOP on
 -- Run only on a disposable migrated database. HTTP and Vault are local mocks.
 begin;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 create schema net;
 create table net.requests(url text,body jsonb,timeout_milliseconds integer);
 create function net.http_post(url text,body jsonb,timeout_milliseconds integer) returns bigint language sql as $$
@@ -67,6 +69,11 @@ insert into public.garage_sheet_sources(id,spreadsheet_id,name,owner_id,secret_h
   values(:'source_id','1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U','Synthetic direct',:'owner_id',public.garage_sheet_hash(repeat('t',40)));
 insert into public.garage_sheet_pull_feeds(source_id,sheet_gid,credential_secret_id)
   values(:'source_id','1349432906',gen_random_uuid());
+insert into vault.decrypted_secrets(id,decrypted_secret)
+  select credential_secret_id,repeat('t',40) from public.garage_sheet_pull_feeds where source_id=:'source_id';
+update garage_board.alfort_direct_config
+  set owner_guard_url='https://script.google.com/macros/s/AKfycbx_fixture_deployment_00000/exec'
+  where singleton;
 insert into public.garage_orders(vehicle,vehicle_group_code,source,created_by,vin,planned_date)
   values('Synthetic direct vehicle','VG02','manager',:'owner_id','TEST0000000000011','2026-12-06')
   returning id as order_id \gset
@@ -109,8 +116,14 @@ select body->>'ticket' as ticket from net.requests \gset
 truncate net.requests;
 select '[{"row_number":11,"vin":"TEST0000000000011","source_key":"2026-12-06|TEST0000000000011",
   "notes":"Оставить ключи","checked":false,"blocked":false}]'::jsonb as observations \gset
+select encode(extensions.hmac(convert_to('garage-alfort-owner-guard/key/v1','UTF8'),
+  convert_to(repeat('t',40),'UTF8'),'sha256'),'hex') as expected_guard_key \gset
 set local role service_role;
 select public.garage_alfort_direct('claim',:'ticket','{}')->>'worker' as worker \gset
+select public.alfort_direct_test(public.garage_alfort_direct_owner_guard(:'ticket') is null
+  and public.garage_alfort_direct_owner_guard(:'worker')->>'key'=:'expected_guard_key'
+  and not has_function_privilege('authenticated','public.garage_alfort_direct_owner_guard(uuid)','execute'),
+  'Only the claimed sync worker receives a domain-separated guard credential');
 select public.garage_alfort_direct('prepare',:'worker',jsonb_build_object('rows',:'observations'::jsonb))->'commands' as commands \gset
 select public.alfort_direct_test(jsonb_array_length(:'commands'::jsonb)=1 and
   :'commands'::jsonb->0->>'complete'='false' and :'commands'::jsonb->0->>'block' like '%Мирон Direct - Зона маникюра%'

@@ -1,3 +1,5 @@
+import { invokeOwnerGuard, type OwnerGuard } from './owner-guard.ts';
+
 const PRIMARY = '1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U';
 const GID = '1349432906';
 const TITLE = 'Оклейка';
@@ -16,7 +18,7 @@ const GRID = 'data(startRow,startColumn,rowData(values(formattedValue,effectiveV
 
 // Google API records are validated at the points where their shapes matter.
 type Json = Record<string, any>;
-type Job = { book: string; gid: string; owner_email: string; service_email: string; kind: string; journal: unknown };
+type Job = { book: string; gid: string; owner_email: string; service_email: string; kind: string; journal: unknown; ownerGuard?: OwnerGuard };
 type Rpc = (action: string, data: Record<string, unknown>) => Promise<any>;
 type Observation = { row_number: number; vin: string; source_key: string | null; notes: string; checked: boolean | null; blocked: boolean };
 type Command = {
@@ -377,7 +379,8 @@ function ownProtection(protections: Json[], job: Job, journal: Journal): Json | 
     item.namedRangeId || item.tableId || list(item.unprotectedRanges).length ||
     !object(editors) || (editors.domainUsersCanEdit !== false && editors.domainUsersCanEdit !== undefined) ||
     list(editors.groups).length || users.some(user => typeof user !== 'string' ||
-      ![job.owner_email, job.service_email].includes(user.toLowerCase()))) throw new Error('alfort_protection_uncertain');
+      ![job.owner_email, job.service_email].includes(user.toLowerCase())) ||
+    (job.ownerGuard && !users.some(user => user.toLowerCase() === job.service_email))) throw new Error('alfort_protection_uncertain');
   return item;
 }
 
@@ -407,6 +410,12 @@ function updateCell(job: Job, row: number, columnIndex: number, value?: Json) {
 
 async function run(job: Job, accessToken: string, rpc: Rpc, fetchImpl: typeof fetch): Promise<number> {
   const api = google(job, accessToken, fetchImpl);
+  const protectAsOwner = async (action: 'protect' | 'release', journal: Journal) => {
+    if (!job.ownerGuard) throw new Error('alfort_guard_config_invalid');
+    if (!await invokeOwnerGuard(job.ownerGuard, {
+      action, book: job.book, gid: job.gid, nonce: journal.nonce, id: journal.id,
+    }, fetchImpl)) throw new DefinitiveGoogleRejection();
+  };
   const call = async (action: string, data: Record<string, unknown>) => {
     try { return await rpc(action, data); }
     catch { throw new Error('alfort_database_uncertain'); }
@@ -423,6 +432,15 @@ async function run(job: Job, accessToken: string, rpc: Rpc, fetchImpl: typeof fe
   const release = async (journal: Journal) => {
     const own = await currentMarker(journal);
     const releasing: Journal = { ...journal, phase: 'releasing' };
+    if (job.ownerGuard) {
+      if (journal.phase !== 'releasing') await save(releasing);
+      // Reconcile both the Google protection and the owner's durable journal.
+      // A repeated signed release can adopt an already absent protection.
+      await protectAsOwner('release', releasing);
+      if (await currentMarker(releasing)) throw new Error('alfort_release_uncertain');
+      await save(null);
+      return;
+    }
     if (!own) {
       if (journal.phase !== 'releasing') await save(releasing);
       await save(null);
@@ -464,6 +482,14 @@ async function run(job: Job, accessToken: string, rpc: Rpc, fetchImpl: typeof fe
       return await settleWrite(await api.snapshot(grid), previous);
     }
     if (previous.phase === 'adding') {
+      if (job.ownerGuard && !await currentMarker(previous)) {
+        try { await protectAsOwner('protect', previous); }
+        catch (error) {
+          if (!(error instanceof DefinitiveGoogleRejection) || await currentMarker(previous)) throw error;
+          await save(null);
+          return 0;
+        }
+      }
       if (!await currentMarker(previous)) throw new Error('alfort_add_uncertain');
       const held: Journal = { ...previous, phase: 'protected' };
       await save(held);
@@ -490,13 +516,17 @@ async function run(job: Job, accessToken: string, rpc: Rpc, fetchImpl: typeof fe
   }
   await save(adding);
   try {
-    const replies = await api.batch([{ addProtectedRange: { protectedRange: {
-      protectedRangeId: adding.id, range: { sheetId: Number(job.gid) }, description: description(adding),
-      warningOnly: false, editors: { users: [job.service_email, job.owner_email], domainUsersCanEdit: false },
-    } } }]);
-    if (replies[0]?.addProtectedRange?.protectedRange?.protectedRangeId !== adding.id) throw new Error('alfort_add_uncertain');
+    if (job.ownerGuard) await protectAsOwner('protect', adding);
+    else {
+      const replies = await api.batch([{ addProtectedRange: { protectedRange: {
+        protectedRangeId: adding.id, range: { sheetId: Number(job.gid) }, description: description(adding),
+        warningOnly: false, editors: { users: [job.service_email, job.owner_email], domainUsersCanEdit: false },
+      } } }]);
+      if (replies[0]?.addProtectedRange?.protectedRange?.protectedRangeId !== adding.id) throw new Error('alfort_add_uncertain');
+    }
   } catch (error) {
     if (error instanceof DefinitiveGoogleRejection) {
+      if (job.ownerGuard && await currentMarker(adding)) throw new Error('alfort_add_uncertain');
       await save(null);
       throw error;
     }

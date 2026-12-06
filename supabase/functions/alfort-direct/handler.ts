@@ -1,5 +1,6 @@
 import { generateCredential, googleAccessToken, isGoogleServiceAccountEmail } from './auth.ts';
 import { syncSheet } from './sheet.ts';
+import { ownerGuardConfig } from './owner-guard.ts';
 
 const primary = '1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U';
 const service = 'garage-sheets-writer@garage-alfort-test.iam.gserviceaccount.com';
@@ -49,8 +50,8 @@ export function createDirectHandler({ supabaseUrl, serviceRoleKey, fetchImpl = f
   const response = (status: number) => new Response(null, {
     status, headers: { 'Cache-Control': 'no-store' },
   });
-  async function rpc(action: string, token: string, data: Record<string, unknown> = {}) {
-    const result = await fetchImpl(base.origin + '/rest/v1/rpc/garage_alfort_direct', {
+  async function requestRpc(endpoint: 'garage_alfort_direct' | 'garage_alfort_direct_owner_guard', payload: Record<string, unknown>) {
+    const result = await fetchImpl(base.origin + '/rest/v1/rpc/' + endpoint, {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + serviceRoleKey,
@@ -59,7 +60,7 @@ export function createDirectHandler({ supabaseUrl, serviceRoleKey, fetchImpl = f
       },
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ p_action: action, p_token: token, p_data: data }),
+      body: JSON.stringify(payload),
     });
     if (!result.ok) {
       await result.body?.cancel();
@@ -67,6 +68,8 @@ export function createDirectHandler({ supabaseUrl, serviceRoleKey, fetchImpl = f
     }
     return await result.json();
   }
+  const rpc = (action: string, token: string, data: Record<string, unknown> = {}) =>
+    requestRpc('garage_alfort_direct', { p_action: action, p_token: token, p_data: data });
   return async (request: Request): Promise<Response> => {
     if (request.method !== 'POST' || !request.body) return response(405);
     let ticket: string;
@@ -111,9 +114,12 @@ export function createDirectHandler({ supabaseUrl, serviceRoleKey, fetchImpl = f
         const credential = await call('credential');
         if (!isRecord(credential) || typeof credential.private_key !== 'string') throw new Error('direct_missing_credential');
         const token = await googleAccessToken(job.service_email, credential.private_key, fetchImpl);
+        const ownerGuard = job.kind === 'sync' ? ownerGuardConfig(await requestRpc('garage_alfort_direct_owner_guard', {
+          p_worker: worker,
+        })) : undefined;
         updated = await syncSheet({
           kind: job.kind as 'probe' | 'sync', book: job.book, gid: job.gid,
-          owner_email: job.owner_email, service_email: job.service_email, journal: job.journal,
+          owner_email: job.owner_email, service_email: job.service_email, journal: job.journal, ownerGuard,
         }, token, job.kind === 'probe' ? (action, data) => {
           if (action === 'prepare') return Promise.resolve(probeCommand(data.rows));
           // Server-side journaling remains active on the isolated copy. The

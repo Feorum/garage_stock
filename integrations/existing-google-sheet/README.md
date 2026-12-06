@@ -60,12 +60,22 @@ handover and note values refresh the recorded source independently of work.
 The test connection can send work changes to Google Sheets as soon as the
 database transaction commits. The worker combines changes that arrive during
 an active send. The minute trigger imports manager changes and retries pending
-delivery. For the direct connection its Apps Script write mode is disabled.
+delivery. For the direct connection its Apps Script cell-write mode is disabled.
 
 The Edge Function uses a Google service account with file-level editor access.
 The identity has no project roles. Upload the public X.509 certificate in the
 service account's **Keys** tab. Supabase Vault holds the corresponding private
 key. Rotate it before the certificate expires.
+
+On the link-editable test workbook, Google reserves protection changes for the
+workbook owner. The owner's standalone project can deploy `AlfortGuard.gs` as a
+web app that executes as the owner. Its only operations are adding and removing
+the exact temporary protection requested by the direct worker. Requests are
+authenticated with a domain-specific HMAC. The deployment uses the existing
+owner authorization and importer binding. Record its exact deployment URL in
+`garage_board.alfort_direct_config.owner_guard_url` while the worker is idle
+and its protection journal is empty. The service account keeps reading and
+writing cells through the Sheets API.
 
 Use the direct status in **Таблицы** to check delivery. If a Google write
 cannot be confirmed, the worker preserves the temporary sheet protection and
