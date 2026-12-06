@@ -1,15 +1,16 @@
 import { useRef, useState } from 'preact/hooks';
-import { isVisibleOrderView, orderColumnIds, orderColumns, orderViewHref, type OrderColumn, type OrderLayout,
+import { isVisibleOrderView, orderViewHref, type TableLayout,
   type OrderTableSettings, type OrderView } from './dashboard-order-table';
 
 type EditMode = 'rename' | 'delete';
 
-export function OrderViewControls({ settings, view, layout, ready, changeColumns, saveSettings }: {
+export function OrderViewControls<Column extends string>({ settings, view, layout, columns: choices, ready, changeColumns, saveSettings }: {
   settings: OrderTableSettings;
   view: OrderView | undefined;
-  layout: OrderLayout;
+  layout: TableLayout<Column>;
+  columns: Record<Column, { label: string }>;
   ready: boolean;
-  changeColumns: (columns: OrderColumn[]) => void;
+  changeColumns: (columns: Column[]) => void;
   saveSettings: (settings: OrderTableSettings) => void;
 }) {
   const [showColumns, setShowColumns] = useState(false);
@@ -88,9 +89,9 @@ export function OrderViewControls({ settings, view, layout, ready, changeColumns
         <button type="button" ref={deleteButton} onClick={() => startEdit('delete')}>Удалить вкладку</button>
       </div>}
       <ul aria-label="Столбцы таблицы">
-        {[...layout.columns, ...orderColumnIds.filter(column => !layout.columns.includes(column))].map((column, index) => {
+        {[...layout.columns, ...(Object.keys(choices) as Column[]).filter(column => !layout.columns.includes(column))].map((column, index) => {
           const shown = index < layout.columns.length;
-          const label = orderColumns[column].label;
+          const label = choices[column].label;
           return <li key={column}>
             <label>
               <input type="checkbox" checked={shown} disabled={shown && layout.columns.length === 1}

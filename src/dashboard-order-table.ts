@@ -1,4 +1,5 @@
 import type { DashboardOrder, dashboardWorkRows } from './dashboard-model';
+import { alfortColumnIds, type AlfortColumn } from './alfort-order-journal';
 import { taskLabel } from './shift-model';
 
 const priorities = new Map([
@@ -49,10 +50,13 @@ export type WorkColumn = keyof typeof workColumns;
 export const workColumnIds = Object.keys(workColumns) as WorkColumn[];
 
 export interface TableSort<T extends string> { column: T; direction: 'asc' | 'desc' }
+export interface TableLayout<T extends string> { columns: T[]; sort: TableSort<T> | null }
 export interface OrderLayout { columns: OrderColumn[]; sort: TableSort<OrderColumn> }
+export type AlfortOrderLayout = TableLayout<AlfortColumn>;
 export interface OrderView extends OrderLayout { id: string; name: string }
 export interface OrderTableSettings {
   main: OrderLayout;
+  alfortMain: AlfortOrderLayout;
   views: OrderView[];
   workSort: TableSort<WorkColumn>;
 }
@@ -60,6 +64,7 @@ export interface OrderTableSettings {
 export const orderTableDefaults: OrderTableSettings = {
   main: { columns: ['vin', 'vehicle', 'date', 'people', 'phase', 'amount', 'colour', 'source'],
     sort: { column: 'date', direction: 'asc' } },
+  alfortMain: { columns: ['vin', 'vehicle', 'date', 'people', 'completion', 'colour'], sort: null },
   views: [],
   workSort: { column: 'date', direction: 'asc' },
 };
@@ -100,7 +105,14 @@ export function readOrderTableSettings(value: unknown): OrderTableSettings {
     views.push({ id: item.id, name: item.name.trim(), ...readLayout(item) });
     ids.add(item.id);
   }
-  return { main: readLayout(value.main), views, workSort: readSort(value.workSort, workColumnIds, 'date') };
+  const alfort = isRecord(value.alfortMain) ? value.alfortMain : {};
+  const alfortColumns = Array.isArray(alfort.columns)
+    ? [...new Set(alfort.columns.filter((column): column is AlfortColumn => alfortColumnIds.includes(column)))] : [];
+  const selected = alfortColumns.length ? alfortColumns : orderTableDefaults.alfortMain.columns;
+  const sort = isRecord(alfort.sort) && selected.includes(alfort.sort.column as AlfortColumn)
+    ? readSort(alfort.sort, selected, selected[0]) : null;
+  return { main: readLayout(value.main), alfortMain: { columns: selected, sort }, views,
+    workSort: readSort(value.workSort, workColumnIds, 'date') };
 }
 
 export function isVisibleOrderView(view: OrderView) {
@@ -115,8 +127,8 @@ export function orderViewHref(id = '') {
   return id ? '#orders?' + new URLSearchParams({ view: id }) : '#orders';
 }
 
-export function nextTableSort<T extends string>(sort: TableSort<T>, column: T): TableSort<T> {
-  return { column, direction: sort.column === column && sort.direction === 'asc' ? 'desc' : 'asc' };
+export function nextTableSort<T extends string>(sort: TableSort<T> | null, column: T): TableSort<T> {
+  return { column, direction: sort?.column === column && sort.direction === 'asc' ? 'desc' : 'asc' };
 }
 
 type CellValue = string | number | null;

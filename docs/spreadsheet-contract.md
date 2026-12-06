@@ -56,14 +56,15 @@ decisions. A text date with no year remains unresolved.
 Apply migrations 20261206110001 through 20261206110007 in order on a checked
 backup before updating the Edge handler and app. Keep the installed reader in
 read-only mode until those versions are compatible. Test the complete reader in
-isolation. After two successful reads, open **Все заказы → Переход на GPT
-ALFORT → Проверить переход**. Compare the original source against checked,
+isolation. After two successful reads, run the Owner's
+`garage_alfort_cutover_audit` RPC. Compare the original source against checked,
 pending, ambiguous and unmatched visits. Review numbered orders with work,
 settlements, documents or ledger links before explicitly confirming the switch.
 
 The manifest hides only the unmatched existing set. A unique returning linked
-visit can resume work. New manual orders remain possible. **Вернуть предыдущий
-список** disables the filter without removing work saved since activation.
+visit can resume work. New manual orders remain possible. The Owner's
+`garage_rollback_alfort_cutover` RPC disables the filter while retaining work
+saved since activation.
 Rollback does not undo new work or restore deleted Google rows. Preserve a
 database and storage backup before rollout. Never use bulk deletion to switch
 lists. A historical source checkbox has no inferred completion time or payroll.

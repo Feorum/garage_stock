@@ -73,11 +73,18 @@ def exercise_roundtrip(db, directory=None, chromium=None):
     audit = db.rpc(owner, 'garage_alfort_cutover_audit', p_source_id=source)
     assert baseline[2]['order_id'] in {o['id'] for o in audit['archive_standard']}
     assert audit['source_rows'] == 4 and audit['checked_rows'] == 1
+    db.rpc(owner, 'garage_apply_alfort_cutover',p_source_id=source,p_fingerprint=audit['fingerprint'])
     if directory:
-        browser_step(db,directory,chromium,'activate')
+        legacy_layout={'columns':['vehicle','amount'],'sort':{'column':'amount','direction':'desc'}}
+        legacy_views=[{'id':'hidden','name':'п','columns':['vehicle']},
+                      {'id':'kept','name':'Проверка','columns':['date','vehicle']}]
+        db.rpc(owner,'garage_save_owner_preference',p_owner_id=owner,p_key='orderTable',
+               p_value={'main':legacy_layout,'views':legacy_views})
+        browser_step(db,directory,chromium,'activate',baseline[0]['order_id'])
+        journal_settings=db.rpc(owner,'garage_owner_preferences')['orderTable']
+        assert journal_settings['main']==legacy_layout and journal_settings['views']==legacy_views
+        assert journal_settings['alfortMain']['sort'] is None and len(journal_settings['alfortMain']['columns'])==13
         browser_step(db,directory,chromium,'mechanic',baseline[0]['order_id'])
-    else:
-        db.rpc(owner, 'garage_apply_alfort_cutover',p_source_id=source,p_fingerprint=audit['fingerprint'])
     assert db.transport(people[0],'garage_alfort_mirror',{})['error']
     for actor in (owner, people[0]):
         visible = db.rpc(actor, 'garage_list_orders')
@@ -127,6 +134,14 @@ def exercise_roundtrip(db, directory=None, chromium=None):
         rows[n][11] += '\n\n' + block
     assert read(10)['alfort_commands'] == []
     assert '[Garage ALFORT' not in str(order(people[0],baseline[0]['order_id']).get('alfort_source'))
+    if directory:
+        custom = db.rpc(owner,'garage_save_custom_order',p_order_id=None,p_expected_version=0,p_request_id=str(uuid4()),
+                        p_order=dict(vehicle='Кастомный заказ после перехода',services='',visit_date='2026-12-08',
+                            status='open',customer_kopeks=334455,payments=[],allocations=[],works=[
+                                dict(id=str(uuid4()),name='Полировка',kind='work',wrapping=False,payments=[
+                                    dict(mechanic_id=people[0],kopeks=44444)])
+                            ]))
+        browser_step(db,directory,chromium,'performers',custom['id'])
     rows.reverse()
     read(12)
     assert [x['raw']['vin'] for x in mirror()] == [r[4] for r in rows]
@@ -297,14 +312,74 @@ def browser_step(db, directory, chromium, step, oid=None):
             path = 'history' if step=='mechanic' else 'orders/'+oid if step in ('close','delete','download') else 'orders'
             page.goto(base + '/index.html#' + path)
             if step=='activate':
-                page.get_by_text('Переход на GPT ALFORT',exact=True).click()
-                page.get_by_role('button',name='Проверить переход').click()
-                page.get_by_role('button',name='Подтвердить переход').click()
-                expect(page.locator('[data-alfort-state="completed"]')).to_have_count(1)
-                expect(page.locator('[data-alfort-row="3"] td')).to_have_count(12)
-                page.locator('[data-alfort-row="3"] button').click()
-                expect(page.get_by_role('dialog')).to_contain_text('Заметка G')
+                journal=page.get_by_role('region',name='Список заказов',exact=True)
+                expect(journal).to_have_count(1)
+                expect(page.get_by_text('Переход на GPT ALFORT',exact=True)).to_have_count(0)
+                expect(page.locator('.owner-alfort-preview')).to_have_count(0)
+                completed=journal.locator('[data-alfort-state="completed"]')
+                expect(completed).to_have_count(1)
+                expect(completed.get_by_role('img',name='Готово в таблице',exact=True)).to_be_visible()
+                live_row=journal.locator(f'[data-alfort-row="3"][data-order-id="{oid}"]')
+                expect(live_row.get_by_role('img',name='Не готово в таблице',exact=True)).to_be_visible()
+                expect(live_row.locator('time')).to_have_text('06.12')
+                expect(live_row.locator('time')).to_have_attribute('datetime','2026-12-06')
+                expect(live_row.locator('.od-cell-people .od-cell-value')).to_have_text('—')
+                expect(live_row.locator('.od-cell-vin .od-cell-value')).to_have_text('TEST0000000000001')
+                assert journal.locator('[data-alfort-row]').first.get_attribute('data-alfort-row') == '3'
+
+                journal.get_by_role('button',name='Столбцы',exact=True).click()
+                panel=journal.get_by_role('list',name='Столбцы таблицы')
+                expect(panel.get_by_role('checkbox')).to_have_count(13)
+                for label in ('Дата','День','Менеджер','Автомобиль','VIN','Цвет','Оклейка','Тонировка','Готовность',
+                              'Место','Дата выдачи авто','Примечание','Исполнители'):
+                    panel.get_by_role('checkbox',name=f'Показывать столбец «{label}»',exact=True).check()
+                expect(live_row.locator('.od-cell')).to_have_count(13)
+                expect(live_row.locator('.od-cell-wrapping .od-cell-value span')).to_have_attribute('title','W11\nЗаметка G')
+                expect(live_row.locator('.od-cell-handover .od-cell-value')).to_have_text('07.12.2026')
+                journal.get_by_role('button',name='Столбцы',exact=True).click()
+
+                journal.get_by_role('combobox',name='Столбец сортировки').select_option('vin')
+                journal.get_by_role('button',name='Сортировать по убыванию').click()
+                expect(journal.locator('[data-alfort-row]').first).not_to_have_attribute('data-order-id',oid)
+                journal.get_by_role('combobox',name='Столбец сортировки').select_option('')
+                expect(journal.locator('[data-alfort-row]').first).to_have_attribute('data-order-id',oid)
+                journal.get_by_role('combobox',name='День заказа').select_option('2026-12-06')
+                journal.get_by_role('searchbox',name='Поиск заказов').fill('TEST0000000000001')
+                expect(journal.locator('[data-alfort-row]')).to_have_count(1)
+                with page.expect_download() as downloaded:
+                    journal.get_by_role('button',name='Экспорт',exact=True).click()
+                with downloaded.value.path().open(encoding='utf-8-sig',newline='') as contents:
+                    exported=list(csv.reader(contents,delimiter=';'))
+                assert len(exported)==2 and len(exported[0])==13
+                assert exported[1][exported[0].index('Дата')]=='06.12'
+                assert exported[1][exported[0].index('Готовность')]=='FALSE'
+
+                live_row.get_by_role('link').click()
+                expect(page.get_by_role('dialog',name='Карточка заказа')).to_be_visible()
                 page.keyboard.press('Escape')
+                journal.get_by_role('button',name='Сбросить фильтры').click()
+                completed.get_by_role('button').click()
+                dialog=page.get_by_role('dialog')
+                expect(dialog).to_contain_text('Заметка G')
+                expect(dialog).to_contain_text('Завершён по таблице')
+                page.keyboard.press('Escape')
+                page.set_viewport_size({'width':1440,'height':1000})
+                head=journal.get_by_role('group',name='Сортировка по столбцам')
+                expect(head.get_by_role('button',name='Дата выдачи авто',exact=True)).to_be_visible()
+                expect(journal.get_by_role('button',name='Порядок таблицы')).to_have_attribute('aria-pressed','true')
+            elif step=='performers':
+                journal=page.get_by_role('region',name='Список заказов',exact=True)
+                closed=journal.locator('[data-alfort-row="3"]')
+                names=closed.locator('.od-cell-people .od-cell-value')
+                expect(names).to_contain_text('Фёдор')
+                assert set(names.inner_text().split(', ')) == {'Фёдор','Миша','Андрей'}
+                expect(closed.get_by_role('link')).to_be_visible()
+                custom=journal.locator(f'[data-order-id="{oid}"]')
+                expect(custom.locator('.od-cell-people .od-cell-value')).to_have_text('Андрей')
+                expect(custom.locator('.od-cell-date .od-cell-value')).to_have_text('08.12.2026')
+                expect(custom.get_by_role('img',name='Не готово в приложении')).to_be_visible()
+                expect(custom).not_to_contain_text('44444')
+                expect(custom).not_to_contain_text('334455')
             elif step=='mechanic':
                 page.get_by_text('Завершён по таблице',exact=True).first.click()
                 expect(page.get_by_text('Готовность отмечена в GPT ALFORT.')).to_be_visible()

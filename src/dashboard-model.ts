@@ -7,6 +7,7 @@ export interface CustomOrderSummary {
   vehicle: string;
   visit_date: string;
   status: 'open' | 'closed';
+  confirmed_performers?: { id: string; name: string }[];
 }
 
 export type DashboardMetric = 'orders' | 'active' | 'closed' | 'works' | 'completedWorks' | 'amount';
@@ -164,7 +165,7 @@ export function lastDayOfWeek(weekStart: string) {
   return shiftDate(weekStart, 6) || '9999-12-31';
 }
 
-export function ordersInWeek(orders: DashboardOrder[], weekStart: string | null) {
+export function ordersInWeek<Row extends DashboardOrder>(orders: Row[], weekStart: string | null) {
   if (!weekStart) return orders;
   const end = lastDayOfWeek(weekStart);
   return orders.filter(order => order.date >= weekStart && order.date <= end);
@@ -192,7 +193,7 @@ function contributesCatalogue(order: DashboardOrder) {
   return !order.isCustom && order.status !== 'cancelled';
 }
 
-export function dashboardMetricOrders(orders: DashboardOrder[], metric: DashboardMetric) {
+export function dashboardMetricOrders<Row extends DashboardOrder>(orders: Row[], metric: DashboardMetric) {
   switch (metric) {
     case 'active': return orders.filter(order => order.tone === 'active' && !order.inReview);
     case 'closed': return orders.filter(order => order.status === 'closed');

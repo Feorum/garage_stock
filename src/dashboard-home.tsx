@@ -40,8 +40,8 @@ function Schedule({ orders, start, today }: { orders: DashboardOrder[]; start: s
       shortDateLabel: date.format(calendarDay).replace(/\.$/u, ''), visits: byDay.get(day) ?? [],
     };
   });
-  return <>
-    <div class="home-schedule-dates" role="group" aria-label="Заказы по дням недели">
+  return <section class="home-schedule-week">
+    <div class="home-schedule-dates">
       {days.map(({ day, weekdayLabel, dateLabel, shortDateLabel, visits }) =>
         <a class="home-day-link" key={day} href={dashboardScopeHref(start, 'orders', day)}
           aria-label={'Заказы на ' + dateLabel} aria-description={visits.length ? 'Заказов ' + visits.length : 'Нет заказов'}
@@ -61,14 +61,15 @@ function Schedule({ orders, start, today }: { orders: DashboardOrder[]; start: s
         {visits.length ? <ul>{visits.map(visit => <Visit key={visit.key} order={visit} />)}</ul>
           : <span class="home-day-empty" aria-hidden="true">—</span>}
       </section>)}</div>}
-    {!byDay.size && <p class="home-schedule-empty">Заказов на эту неделю пока нет.</p>}
-  </>;
+  </section>;
 }
 
 export function DashboardHome({ orders, query = '' }: { orders: DashboardOrder[]; query?: string }) {
   const today = workshopDay();
   const currentWeek = mondayOf(today);
   const start = parseDashboardScope(query).week || currentWeek;
+  const next = shiftDate(start, 7);
+  const hasVisits = ordersInWeek(orders, start).length > 0 || (next && ordersInWeek(orders, next).length > 0);
   const select = (week: string | null) => {
     location.hash = week && week !== currentWeek ? '#home?week=' + encodeURIComponent(week) : '#home';
   };
@@ -79,7 +80,11 @@ export function DashboardHome({ orders, query = '' }: { orders: DashboardOrder[]
         <a href={dashboardScopeHref(start, 'orders')} aria-label="К журналу заказов">К журналу</a>
       </div>
       <DashboardWeekNavigation week={start} currentWeek={currentWeek} onChange={select} />
-      <Schedule orders={orders} start={start} today={today} />
+      <div class="home-schedule-calendar" role="group" aria-label="Заказы по дням недели">
+        <Schedule orders={orders} start={start} today={today} />
+        {next && <Schedule orders={orders} start={next} today={today} />}
+      </div>
+      {!hasVisits && <p class="home-schedule-empty">Заказов на эти две недели пока нет.</p>}
     </section>
     <details class="home-weekly">
       <summary>Сводка за неделю</summary>

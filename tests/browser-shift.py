@@ -264,7 +264,7 @@ def check_handoff(browser, base, output=None):
         page.evaluate("__garageTest.rpcDelays = {garage_uncheck_work: 250}")
         box.focus()
         page.keyboard.press('Space')
-        expect(box).to_be_checked()
+        expect(box).not_to_be_checked()
         expect(box).to_be_disabled()
         expect(box).to_have_attribute('aria-busy', 'true')
         retry.click()
@@ -503,6 +503,39 @@ def check_owner_photos(browser, base):
         context.close()
 
 
+def check_immediate_handoff(browser, base):
+    for rejected in (False, True):
+        data = fixture()
+        data['rpcDelays'] = {'garage_check_work': 2400}
+        if rejected:
+            data['rpcErrors'] = {'garage_check_work': {'code': '40001', 'message': 'Task changed.'}}
+        context, page, errors, live = smoke.new_page(browser, data, {'width': 390, 'height': 820})
+        try:
+            page.goto(base + '/index.html#my-work/014')
+            card = page.locator('[data-vehicle-id="014"]')
+            checkbox = card.get_by_role('checkbox', name='Осмотр кромки', exact=True)
+            expect(checkbox).to_be_enabled()
+            checkbox.click()
+            expect(checkbox).to_be_checked(timeout=800)
+            expect(checkbox).to_have_attribute('aria-busy', 'true')
+            card.get_by_role('button', name='Передать владельцу', exact=True).click(timeout=800)
+            form = card.locator('form.vehicle-handoff')
+            form.get_by_role('button', name='Передать владельцу', exact=True).click(timeout=800)
+            expect(card.get_by_role('status').filter(has_text='Сохраняем отметки')).to_be_visible(timeout=800)
+            assert calls(page, 'garage_submit_work') == []
+            if rejected:
+                expect(checkbox).not_to_be_checked(timeout=6000)
+                expect(page.get_by_text('Работы не удалось подтвердить или список изменился.', exact=False)).to_be_visible()
+                assert calls(page, 'garage_submit_work') == []
+            else:
+                expect(page.get_by_text('Автомобиль передан владельцу.', exact=False)).to_be_visible(timeout=6000)
+                submitted = calls(page, 'garage_submit_work')
+                assert len(submitted) == 1 and submitted[0]['p_expected_version'] == 2, submitted
+            assert not errors and not live, (errors, live)
+        finally:
+            context.close()
+
+
 def run(directory, chromium, output=None):
     if output:
         output.mkdir(parents=True, exist_ok=True)
@@ -517,6 +550,7 @@ def run(directory, chromium, output=None):
                 check_history_order(browser, base)
                 check_updates(browser, base)
                 check_handoff(browser, base, output)
+                check_immediate_handoff(browser, base)
                 check_private_handoff(browser, base)
     finally:
         server.shutdown()

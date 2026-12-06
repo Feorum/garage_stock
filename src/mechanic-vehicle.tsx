@@ -7,6 +7,7 @@ import { WorkChecklist } from './shift-vehicle';
 export interface Draft {
   version: number;
   note: string;
+  projected?: { checklist: string; partial: boolean };
 }
 
 export function WorkRow({
@@ -177,7 +178,7 @@ export function HandoffForm({
             type="button"
             class="button"
             disabled={disabled}
-            onClick={() => update({ ...draft, version: order.version })}
+            onClick={() => update({ ...draft, version: order.version, projected: undefined })}
           >
             Я проверил изменения
           </button>

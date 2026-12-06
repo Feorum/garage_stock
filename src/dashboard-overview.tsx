@@ -101,8 +101,8 @@ export function DashboardWeekNavigation({ week, currentWeek, onChange }: {
 }) {
   const previous = shiftDate(week, -7);
   const next = shiftDate(week, 7);
-  return <div class="dash-calendar-week" role="group" aria-label="Неделя расписания">
-    <span class="dash-calendar-range" aria-live="polite">{rangeLabel(week, lastDayOfWeek(week))}</span>
+  return <div class="dash-calendar-week" role="group" aria-label="Период расписания">
+    <span class="dash-calendar-range" aria-live="polite">{rangeLabel(week, shiftDate(week, 13) || lastDayOfWeek(week))}</span>
     <div class="dash-period-controls">
       <button type="button" aria-label="Предыдущая неделя" title="Предыдущая неделя"
         disabled={!previous} onClick={() => onChange(previous)}><Icon name="left" /></button>

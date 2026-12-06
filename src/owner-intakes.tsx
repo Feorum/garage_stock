@@ -106,8 +106,7 @@ export function AlfortIntakeArchive({ intakes, failed, retry, history }: {
   if (!entries.length && !(failed && history)) return null;
 
   const label = history ? 'История GPT ALFORT' : 'Другие строки GPT ALFORT';
-  return <section class="owner-intakes alfort-archive" aria-label={label} data-alfort-history={history ? '' : undefined}>
-    <h2>{label}</h2>
+  const content = <>
     {failed && <p class="notice" role="alert">Не удалось обновить строки GPT ALFORT.{' '}
       <button type="button" class="button" onClick={retry}>Повторить загрузку</button>
     </p>}
@@ -138,5 +137,11 @@ export function AlfortIntakeArchive({ intakes, failed, retry, history }: {
         Показать ещё · {Math.min(10, results.length - limit)}
       </button>}
     </>}
-  </section>;
+  </>;
+  return history
+    ? <details class="owner-intakes alfort-archive" aria-label={label} data-alfort-history="" open>
+      <summary class="alfort-archive-summary"><h2>{label}</h2></summary>
+      {content}
+    </details>
+    : <section class="owner-intakes alfort-archive" aria-label={label}><h2>{label}</h2>{content}</section>;
 }

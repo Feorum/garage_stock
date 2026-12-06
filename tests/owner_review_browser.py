@@ -171,9 +171,9 @@ def exercise_owner_review(browser, base, smoke, output):
             weekly = page.get_by_role('region', name='Недельная сводка заказов')
             expect(weekly).to_be_hidden()
             schedule = page.get_by_role('region', name='Расписание заказов', exact=True)
-            expect(schedule.get_by_text('Заказов на эту неделю пока нет.')).to_be_visible()
+            expect(schedule.get_by_text('Заказов на эти две недели пока нет.')).to_be_visible()
             days = schedule.get_by_role('group', name='Заказы по дням недели')
-            expect(days.get_by_role('link')).to_have_count(7)
+            expect(days.get_by_role('link')).to_have_count(14)
             for link in days.get_by_role('link').all():
                 expect(link).to_be_in_viewport(ratio=1)
             schedule.get_by_label('Выбрать неделю по дате').fill('2026-10-30')
@@ -192,7 +192,9 @@ def exercise_owner_review(browser, base, smoke, output):
             schedule.get_by_label('Выбрать неделю по дате').fill('2026-10-30')
             for order_id in (zero, missing, ready):
                 expect(schedule.locator(f'a[href="#orders/{order_id}"]')).to_be_visible()
-            expect(schedule.locator(f'a[href="#orders/{partial}"]')).to_have_count(0)
+            expect(schedule.locator(f'a[href="#orders/{partial}"]')).to_be_visible()
+            expect(days.get_by_role('link', name='Заказы на 2 ноября', exact=True)).to_have_attribute(
+                'href', '#orders?week=2026-11-02&metric=orders&day=2026-11-02')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             ready_visit = schedule.locator(f'a[href="#orders/{ready}"]')
             ready_visit.click()

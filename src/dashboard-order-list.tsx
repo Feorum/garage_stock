@@ -1,10 +1,13 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
-import { dashboardCatalogueTotal, dashboardMetricOrders, dashboardWorkRows, lastDayOfWeek, matchesOrder, ordersInWeek, parseDashboardScope,
+import { dashboardCatalogueTotal, dashboardMetricOrders, dashboardWorkRows, lastDayOfWeek, matchesOrder as matchesWorkOrder, ordersInWeek, parseDashboardScope,
   shiftDate, type DashboardMetric, type DashboardOrder, type DashboardScope } from './dashboard-model';
 import { isVisibleOrderView, nextTableSort, orderColumns, orderTableCsv, orderTableDefaults, orderViewHref, readOrderTableSettings,
   sortTableRows, withOrderColumns, workColumnIds, workColumns, workTableCsv, type OrderColumn,
-  type OrderLayout, type OrderTableSettings, type OrderWorkRow, type TableSort, type WorkColumn } from './dashboard-order-table';
+  type OrderLayout, type OrderTableSettings, type OrderView, type OrderWorkRow, type TableLayout, type TableSort,
+  type WorkColumn } from './dashboard-order-table';
+import { alfortOrderColumns, matchesAlfortOrder, type AlfortColumn, type AlfortJournalOrder } from './alfort-order-journal';
+import type { AlfortMirrorRow } from './owner-alfort-mirror';
 import { OrderViewControls } from './dashboard-order-views';
 import { formatOrderDay, weekdayClass } from './order-calendar';
 import { useOwnerPreference } from './owner-preferences';
@@ -57,7 +60,7 @@ const filters: Record<StatusFilter, string> = {
 };
 function matchesStatus(order: DashboardOrder, status: StatusFilter) {
   switch (status) {
-    case 'active': return !order.archived;
+    case 'active': return !order.archived && order.status !== 'removed';
     case 'planned': return order.tone === 'pending';
     case 'working': return order.tone === 'active';
     case 'review': return order.inReview;
@@ -69,18 +72,23 @@ function matchesStatus(order: DashboardOrder, status: StatusFilter) {
 }
 
 interface ColumnHeading { label: string; minWidth: number; weight: number }
+interface ColumnDefinition<Row> extends ColumnHeading {
+  value: (row: Row) => string | number | null;
+  sortValue?: (row: Row) => string | number | null;
+}
 interface SortControls<Column extends string> {
   keys: Column[];
   columns: Record<Column, ColumnHeading>;
-  sort: TableSort<Column>;
+  sort: TableSort<Column> | null;
   onSort: (sort: TableSort<Column>) => void;
+  onSheetOrder?: () => void;
   ready: boolean;
 }
 
 function TableHeading<Column extends string>({ keys, columns, sort, onSort, ready }: SortControls<Column>) {
   return <div class="od-grid od-columns" role="group" aria-label="Сортировка по столбцам">
     {keys.map(column => {
-      const active = sort.column === column;
+      const active = sort?.column === column;
       const next = nextTableSort(sort, column);
       return <button key={column} type="button" aria-pressed={active} disabled={!ready}
         aria-description={active ? sort.direction === 'asc' ? 'По возрастанию' : 'По убыванию' : undefined}
@@ -94,24 +102,32 @@ function TableHeading<Column extends string>({ keys, columns, sort, onSort, read
   </div>;
 }
 
-function CompactSort<Column extends string>({ keys, columns, sort, onSort, ready }: SortControls<Column>) {
+function CompactSort<Column extends string>({ keys, columns, sort, onSort, onSheetOrder, ready }: SortControls<Column>) {
   return <div class="od-compact-sort">
     <span class="od-sort-label" aria-hidden="true">Сортировка</span>
-    <label class="od-select"><select value={sort.column} aria-label="Столбец сортировки" disabled={!ready}
-      onChange={event => onSort(nextTableSort(sort, event.currentTarget.value as Column))}>
+    <label class="od-select"><select value={sort?.column ?? ''} aria-label="Столбец сортировки" disabled={!ready}
+      onChange={event => {
+        const value = event.currentTarget.value;
+        if (value) onSort(nextTableSort(sort, value as Column));
+        else onSheetOrder?.();
+      }}>
+      {onSheetOrder && <option value="">Порядок таблицы</option>}
       {keys.map(column => <option key={column} value={column}>{columns[column].label}</option>)}
     </select><ListIcon name="chevron" /></label>
-    <button type="button" class={'od-sort od-sort-active' + (sort.direction === 'desc' ? ' od-desc' : '')} disabled={!ready}
-      aria-label={sort.direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
-      onClick={() => onSort(nextTableSort(sort, sort.column))}><ListIcon name="sort" /></button>
+    <button type="button" class={'od-sort od-sort-active' + (sort?.direction === 'desc' ? ' od-desc' : '')} disabled={!ready || !sort}
+      aria-label={sort?.direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
+      onClick={() => sort && onSort(nextTableSort(sort, sort.column))}><ListIcon name="sort" /></button>
   </div>;
 }
 
-function TableCell({ name, label, children }: { name: string; label: string; children: ComponentChildren }) {
-  return <div class={'od-cell od-cell-' + name}>
+function TableCell({ name, label, children, inline }: {
+  name: string; label: string; children: ComponentChildren; inline?: boolean;
+}) {
+  const Cell = inline ? 'span' : 'div';
+  return <Cell class={'od-cell od-cell-' + name}>
     <small class="od-cell-label" aria-hidden="true">{label}</small>
-    <div class="od-cell-value">{children}</div>
-  </div>;
+    <Cell class="od-cell-value">{children}</Cell>
+  </Cell>;
 }
 
 function OrderDate({ order }: { order: DashboardOrder }) {
@@ -150,16 +166,54 @@ function OrderValue({ order, column, showMissingRate }: { order: DashboardOrder;
   }
 }
 
-function OrderRow({ order, columns, showMissingRate }: { order: DashboardOrder; columns: OrderColumn[]; showMissingRate: boolean }) {
-  return <article class={'owner-board-card od-order ' + weekdayClass(order.date)} data-order-id={order.id}>
-    <a href={order.href} class="owner-board-open od-grid od-row"
-      aria-label={columns.includes('vehicle') ? undefined : 'Открыть заказ · ' + order.vehicle}>
-      {columns.map(column => <TableCell key={column} name={column} label={orderColumns[column].label}>
-        <OrderValue order={order} column={column} showMissingRate={showMissingRate} />
-      </TableCell>)}
-      <span class="od-open-icon" title="Открыть заказ"><ListIcon name="open" /></span>
-    </a>
+function OrderRow<Column extends string>({ order, columns, definition, renderValue, sheetRow, openSheetRow }: {
+  order: DashboardOrder; columns: Column[]; definition: Record<Column, ColumnHeading>;
+  renderValue: (column: Column) => ComponentChildren; sheetRow?: AlfortMirrorRow; openSheetRow?: () => void;
+}) {
+  const action = sheetRow?.state === 'removed' ? 'Заказа больше нет' : openSheetRow ? 'Открыть строку' : 'Открыть заказ';
+  const rowClass = 'owner-board-open od-grid od-row';
+  const name = [action, order.vehicle, sheetRow && 'строка ' + sheetRow.row_number,
+    sheetRow && action !== order.phaseLabel && order.phaseLabel].filter(Boolean).join(' · ');
+  const cells = <>
+    {columns.map(column => <TableCell key={column} name={column} label={definition[column].label} inline={Boolean(openSheetRow)}>
+      {renderValue(column)}
+    </TableCell>)}
+    <span class="od-open-icon" title={action}><ListIcon name="open" /></span>
+  </>;
+  return <article class={'owner-board-card od-order ' + weekdayClass(order.date)} data-order-id={order.id}
+    data-alfort-row={sheetRow?.row_number} data-alfort-state={sheetRow?.state}>
+    {openSheetRow ? <button type="button" class={rowClass} onClick={openSheetRow} aria-label={name}>{cells}</button>
+      : <a class={rowClass} href={order.href} aria-label={columns.some(column => column === 'vehicle') ? undefined : name}>
+        {cells}
+      </a>}
   </article>;
+}
+
+function AlfortOrderValue({ order, column }: { order: AlfortJournalOrder; column: AlfortColumn }) {
+  const value = alfortOrderColumns[column].value(order);
+  switch (column) {
+    case 'vehicle': return <>
+      <strong class="od-sheet-vehicle">{value || '—'}</strong>
+      {order.phaseLabel && <small class="od-sheet-phase">{order.phaseLabel}</small>}
+    </>;
+    case 'date': return order.date && value
+      ? <time dateTime={order.date} title={formatOrderDay(order.date)}>{value}</time> : value || '—';
+    case 'completion': {
+      const checked = value.trim().toUpperCase();
+      const suffix = order.sheetRow ? ' в таблице' : ' в приложении';
+      if (checked === 'TRUE') return <span class="od-check od-check-done" role="img" aria-label={'Готово' + suffix}>✓</span>;
+      if (checked === 'FALSE') return <span class="od-check" role="img" aria-label={'Не готово' + suffix} />;
+      return value || '—';
+    }
+    case 'wrapping':
+    case 'tint':
+    case 'notes': {
+      const note = column === 'wrapping' ? order.sheetRow?.raw.wrapping_note :
+        column === 'tint' ? order.sheetRow?.raw.tint_note : undefined;
+      return <span class="od-cell-note" title={[value, note].filter(Boolean).join('\n') || undefined}>{value || '—'}</span>;
+    }
+    default: return value || '—';
+  }
 }
 
 function WorkValue({ row, column }: { row: OrderWorkRow; column: WorkColumn }) {
@@ -204,28 +258,75 @@ function gridStyle<Column extends string>({ keys, columns }: SortControls<Column
   };
 }
 
-export function DashboardOrderList({ orders, query = '' }: { orders: DashboardOrder[]; query?: string }) {
-  const scope = parseDashboardScope(query);
-  const viewId = new URLSearchParams(query).get('view');
-  return <OrderJournal key={scope.week + '/' + scope.day + '/' + scope.metric} orders={orders} scope={scope} viewId={viewId} />;
+interface AlfortJournal {
+  orders: AlfortJournalOrder[];
+  sheetOrder: boolean;
+  openRow: (id: string) => void;
 }
 
-function OrderJournal({ orders, scope, viewId }: { orders: DashboardOrder[]; scope: DashboardScope; viewId: string | null }) {
+export function DashboardOrderList({ orders, query = '', alfort }: {
+  orders: DashboardOrder[]; query?: string; alfort?: AlfortJournal;
+}) {
+  const scope = parseDashboardScope(query);
+  const viewId = new URLSearchParams(query).get('view');
+  return <OrderJournal key={scope.week + '/' + scope.day + '/' + scope.metric}
+    orders={orders} scope={scope} viewId={viewId} alfort={alfort} />;
+}
+
+function OrderJournal({ orders, scope, viewId, alfort }: {
+  orders: DashboardOrder[]; scope: DashboardScope; viewId: string | null; alfort?: AlfortJournal;
+}) {
   const [stored, saveSettings, ready] = useOwnerPreference<OrderTableSettings>('orderTable', orderTableDefaults);
   const settings = useMemo(() => readOrderTableSettings(stored), [stored]);
+  const scoped = Boolean(scope.week || scope.day || scope.metric !== 'orders');
+  const view = settings.views.find(tab => tab.id === viewId && isVisibleOrderView(tab));
+  const common = { scope, scoped, settings, view, ready, saveSettings };
+  if (alfort && !scoped && !view) {
+    const layout = settings.alfortMain;
+    const sort = layout.sort || (alfort.sheetOrder ? null : { column: layout.columns.includes('date') ? 'date' as const : layout.columns[0],
+      direction: 'asc' as const });
+    const saveLayout = (next: TableLayout<AlfortColumn>) => saveSettings({ ...stored, alfortMain: next });
+    return <Journal {...common} orders={alfort.orders} columns={alfortOrderColumns} layout={{ ...layout, sort }}
+      changeColumns={columns => saveLayout({ columns, sort: layout.sort && columns.includes(layout.sort.column) ? layout.sort : null })}
+      changeSort={newSort => saveLayout({ ...layout, sort: newSort })}
+      onSheetOrder={alfort.sheetOrder ? () => saveLayout({ ...layout, sort: null }) : undefined}
+      matchesOrder={matchesAlfortOrder} isSheetRow={order => Boolean(order.sheetRow)}
+      renderRow={(order, columns) => <OrderRow key={order.key} order={order} columns={columns} definition={alfortOrderColumns}
+        sheetRow={order.sheetRow} openSheetRow={order.openSheetCard && order.sheetRow ? () => alfort.openRow(order.sheetRow!.id) : undefined}
+        renderValue={column => <AlfortOrderValue order={order} column={column} />} />}
+      csv={(rows, columns) => [
+        columns.map(column => alfortOrderColumns[column].label),
+        ...rows.map(order => columns.map(column => alfortOrderColumns[column].value(order))),
+      ]} />;
+  }
+  const layout = view ?? settings.main;
+  const changeLayout = (next: OrderLayout) => {
+    saveSettings(view ? { ...settings, views: settings.views.map(tab => tab.id === view.id ? { ...tab, ...next } : tab) }
+      : { ...settings, main: next });
+  };
+  return <Journal {...common} orders={orders} columns={orderColumns} layout={layout}
+    changeColumns={columns => changeLayout(withOrderColumns(layout, columns))}
+    changeSort={sort => changeLayout({ ...layout, sort })} matchesOrder={matchesWorkOrder} csv={orderTableCsv}
+    renderRow={(order, columns) => <OrderRow key={order.key} order={order} columns={columns} definition={orderColumns}
+      renderValue={column => <OrderValue order={order} column={column} showMissingRate={scope.metric === 'amount'} />} />} />;
+}
+
+function Journal<Row extends DashboardOrder, Column extends string>({
+  orders, columns, layout, changeColumns, changeSort, onSheetOrder, scope, scoped, settings, view, ready, saveSettings,
+  matchesOrder, isSheetRow, renderRow, csv,
+}: {
+  orders: Row[]; columns: Record<Column, ColumnDefinition<Row>>; layout: TableLayout<Column>;
+  changeColumns: (columns: Column[]) => void; changeSort: (sort: TableSort<Column>) => void;
+  onSheetOrder?: () => void; scope: DashboardScope; scoped: boolean; settings: OrderTableSettings;
+  view?: OrderView; ready: boolean; saveSettings: (settings: OrderTableSettings) => void;
+  matchesOrder: (order: Row, query: string) => boolean; isSheetRow?: (order: Row) => boolean;
+  renderRow: (order: Row, columns: Column[]) => ComponentChildren; csv: (rows: Row[], columns: Column[]) => string[][];
+}) {
   const [query, setQuery] = useState('');
   const [day, setDay] = useState(scope.day);
   const [status, setStatus] = useState<StatusFilter>('all');
-  const scoped = Boolean(scope.week || scope.day || scope.metric !== 'orders');
-  const showAmount = scope.metric === 'amount';
-  const view = settings.views.find(tab => tab.id === viewId && isVisibleOrderView(tab));
-  const layout = view ?? settings.main;
-  function changeLayout(next: OrderLayout) {
-    saveSettings(view ? { ...settings, views: settings.views.map(tab => tab.id === view.id ? { ...tab, ...next } : tab) }
-      : { ...settings, main: next });
-  }
-  const orderSorting: SortControls<OrderColumn> = {
-    keys: layout.columns, columns: orderColumns, sort: layout.sort, ready, onSort: sort => changeLayout({ ...layout, sort }),
+  const orderSorting: SortControls<Column> = {
+    keys: layout.columns, columns, sort: layout.sort, ready, onSort: changeSort, onSheetOrder,
   };
   const workSorting: SortControls<WorkColumn> = {
     keys: workColumnIds, columns: workColumns, sort: settings.workSort, ready,
@@ -236,20 +337,22 @@ function OrderJournal({ orders, scope, viewId }: { orders: DashboardOrder[]; sco
     : [...new Set([...orders.map(o => o.date), scope.day].filter(Boolean))].sort();
   const candidates = dashboardMetricOrders(weekOrders, scope.metric)
     .filter(o => (!day || day === (o.date || noDate)) && matchesStatus(o, status));
-  const matches = sortTableRows(candidates.filter(o => matchesOrder(o, query)), layout.sort, orderColumns);
+  const found = candidates.filter(o => matchesOrder(o, query));
+  const matches = layout.sort ? sortTableRows(found, layout.sort, columns) : found;
   const workRows = scope.metric === 'works' || scope.metric === 'completedWorks'
     ? sortTableRows(dashboardWorkRows(candidates, scope.metric).filter(({ order, work }) =>
-      matchesOrder({ ...order, people: work.people, works: [work] }, query)), settings.workSort, workColumns)
+      matchesWorkOrder({ ...order, people: work.people, works: [work] }, query)), settings.workSort, workColumns)
     : null;
   const count = workRows?.length ?? matches.length;
-  const amounts = showAmount ? dashboardCatalogueTotal(matches) : null;
-  const archived = matches.filter(o => !o.isCustom && o.archived);
-  const current = matches.filter(o => o.isCustom || !o.archived);
+  const amounts = scope.metric === 'amount' ? dashboardCatalogueTotal(matches) : null;
+  const inArchive = (order: Row) => !order.isCustom && order.archived && (layout.sort !== null || !isSheetRow?.(order));
+  const archived = matches.filter(inArchive);
+  const current = matches.filter(o => !inArchive(o));
   const filtered = Boolean(scoped || query.trim() || day || status !== 'all');
   const reset = () => { setQuery(''); setDay(''); setStatus('all'); };
   return <section class="owner-board od-list" aria-label={scoped ? metricLabels[scope.metric] : 'Список заказов'}>
     {!scoped && <OrderViewControls key={view?.id || 'main'} settings={settings} view={view} layout={layout} ready={ready}
-      changeColumns={columns => changeLayout(withOrderColumns(layout, columns))} saveSettings={saveSettings} />}
+      columns={columns} changeColumns={changeColumns} saveSettings={saveSettings} />}
     <header class="od-toolbar">
       <h2>{scoped ? metricLabels[scope.metric] : 'Список заказов'}</h2>
       <label class="od-search"><ListIcon name="search" /><input type="search" aria-label="Поиск заказов"
@@ -267,9 +370,11 @@ function OrderJournal({ orders, scope, viewId }: { orders: DashboardOrder[]; sco
         </select>
       </label>
       {workRows ? <CompactSort {...workSorting} /> : <CompactSort {...orderSorting} />}
+      {onSheetOrder && <button type="button" class="od-sheet-sort" aria-pressed={!layout.sort} disabled={!ready}
+        onClick={onSheetOrder}>Порядок таблицы</button>}
       <div class="od-toolbar-actions">
         <button type="button" class="od-export" disabled={!count} onClick={() => downloadCsv(
-          workRows ? workTableCsv(workRows) : orderTableCsv([...current, ...archived], layout.columns),
+          workRows ? workTableCsv(workRows) : csv([...current, ...archived], layout.columns),
           day || scope.week, workRows ? 'works' : 'orders')}
           aria-label="Экспорт" title="Скачать текущую выборку в CSV"><ListIcon name="download" /><span>Экспорт</span></button>
         <a class="od-new-order" href="#orders/new"><ListIcon name="plus" />Новый заказ</a>
@@ -286,14 +391,10 @@ function OrderJournal({ orders, scope, viewId }: { orders: DashboardOrder[]; sco
     {workRows ? <WorkRows rows={workRows} sorting={workSorting} /> : <div class="od-records" style={gridStyle(orderSorting)}>
       <div class="owner-board od-table">
         <TableHeading {...orderSorting} />
-        <div class="owner-board-list od-body">{current.map(o =>
-          <OrderRow key={o.key} order={o} columns={layout.columns} showMissingRate={showAmount} />)}
-        </div>
+        <div class="owner-board-list od-body">{current.map(o => renderRow(o, layout.columns))}</div>
         {archived.length > 0 && <details class="owner-archive od-archive" open={filtered || undefined}>
           <summary>Архив <span>{archived.length}</span></summary>
-          <div class="owner-board-list od-body">{archived.map(o =>
-            <OrderRow key={o.key} order={o} columns={layout.columns} showMissingRate={showAmount} />)}
-          </div>
+          <div class="owner-board-list od-body">{archived.map(o => renderRow(o, layout.columns))}</div>
         </details>}
       </div>
     </div>}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { Order, Task, VehicleWorkflow } from './shift-model';
+import { participants, taskName, type Order, type Task, type VehicleWorkflow } from './shift-model';
 import { subscribeBoardUpdates } from './board-updates';
 import { readRpc, uncertainWrite } from './workspace-rpc';
 import type { Client } from './workspace-types';
@@ -16,6 +16,7 @@ export interface BoardOrder extends Order {
 
 export function useBoardOrders(client: Client, profileId: string) {
   const [orders, setOrders] = useState<BoardOrder[] | null>(null);
+  const latest = useRef<BoardOrder[] | null>(null);
   const [error, setError] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
   const loader = useRef<() => Promise<void>>(async () => {});
@@ -34,11 +35,13 @@ export function useBoardOrders(client: Client, profileId: string) {
           if (controller.signal.aborted) return;
           if (!Array.isArray(data)) throw new Error();
           lastRead = Date.now();
+          latest.current = data;
           setOrders(data);
           setError('');
         } catch (cause) {
           if (controller.signal.aborted) return;
           const code = (cause as { code?: string })?.code;
+          latest.current = null;
           if (code === '42501' || code === 'PGRST301') setOrders(null);
           setError('Не удалось обновить заказы. Проверьте подключение.');
         }
@@ -62,6 +65,7 @@ export function useBoardOrders(client: Client, profileId: string) {
       onSignal();
     };
     loader.current = load;
+    latest.current = null;
     setOrders(null);
     setError('');
     void load();
@@ -85,7 +89,7 @@ export function useBoardOrders(client: Client, profileId: string) {
       document.removeEventListener('visibilitychange', onSignal);
     };
   }, [client, profileId]);
-  return { orders, error, online, refresh };
+  return { orders, error, online, refresh, latest };
 }
 
 type Change = {
@@ -102,10 +106,40 @@ export interface ChangeState {
   message?: string;
 }
 
+export function projectPendingWork(task: BoardTask, change: ChangeState | undefined, mechanic: {
+  id: string; name: string; color?: string;
+}): BoardTask {
+  if (change?.status !== 'pending' || !change.change.taskId) return task;
+  const previous = participants(task);
+  const own = previous.find(member => member.mechanic_id === mechanic.id);
+  if (change.change.action === 'check') {
+    if (task.status === 'cancelled' || (!task.can_check_work && own?.status !== 'confirmed')) return task;
+    if (own?.status === 'confirmed') return task;
+    return {
+      ...task, status: 'completed', my_status: 'confirmed', can_uncheck_work: true,
+      participants: [...previous.filter(member => member.mechanic_id !== mechanic.id),
+        { ...own, mechanic_id: mechanic.id, name: own?.name || mechanic.name, color: own?.color ?? mechanic.color,
+          status: 'confirmed' }],
+    };
+  }
+  if (!task.can_uncheck_work) return task;
+  const others = previous.filter(member => member.mechanic_id !== mechanic.id);
+  return {
+    ...task, status: others.some(member => member.status === 'confirmed') ? task.status : 'pending',
+    my_status: null, can_check_work: true, participants: others,
+  };
+}
+
+export function handoffChecklist(tasks: readonly BoardTask[]) {
+  return JSON.stringify(tasks.map(task => [task.id, taskName(task), task.status,
+    participants(task).filter(member => member.status === 'confirmed').map(member => member.mechanic_id).sort()]));
+}
+
 export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
   const [changes, setChanges] = useState<Record<string, ChangeState>>({});
   const current = useRef(changes);
   const mounted = useRef(true);
+  const savingTasks = useRef(new Map<string, { orderId: string; result: Promise<boolean> }>());
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -167,15 +201,32 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
     return accepted;
   }
 
+  function changeWork(change: Change, retry = false) {
+    if (!change.taskId) return execute(change, retry);
+    const key = change.taskId;
+    if (savingTasks.current.has(key)) return Promise.resolve(false);
+    const result = execute(change, retry).finally(() => savingTasks.current.delete(key));
+    savingTasks.current.set(key, { orderId: change.orderId, result });
+    return result;
+  }
+
+  async function settleWork(orderId: string) {
+    const work = [...savingTasks.current.values()].filter(item => item.orderId === orderId);
+    if (!(await Promise.all(work.map(item => item.result))).every(Boolean)) return false;
+    return !Object.values(current.current).some(item => item.change.orderId === orderId && item.status === 'unknown');
+  }
+
   return {
     changes,
     check: (orderId: string, taskId: string) =>
-      execute({ action: 'check', orderId, taskId, requestId: crypto.randomUUID() }),
+      changeWork({ action: 'check', orderId, taskId, requestId: crypto.randomUUID() }),
     uncheck: (orderId: string, taskId: string, version: number) =>
-      execute({ action: 'uncheck', orderId, taskId, version, requestId: crypto.randomUUID() }),
+      changeWork({ action: 'uncheck', orderId, taskId, version, requestId: crypto.randomUUID() }),
+    hasPendingWork: (orderId: string) => [...savingTasks.current.values()].some(item => item.orderId === orderId),
+    settleWork,
     submit: (orderId: string, version: number, note: string) =>
       execute({ action: 'submit', orderId, version, note: note.trim(), requestId: crypto.randomUUID() }),
-    retry: (state: ChangeState) => execute(state.change, true),
+    retry: (state: ChangeState) => changeWork(state.change, true),
     dismiss: (key: string) => {
       if (current.current[key]?.status === 'rejected') update(key);
     },

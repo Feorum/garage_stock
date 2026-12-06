@@ -114,7 +114,10 @@
 .home-weekly[open] > summary::after { transform: translateY(2px) rotate(225deg); }
 .dash-home-overview .dash-period-heading { justify-content: flex-end; margin: var(--gap-control) 0; }
 @container home-dashboard (max-width: 52rem) {
-  .home-schedule-days { display: block; }
+  .home-schedule-calendar { display: flex; flex-direction: column; }
+  .home-schedule-week { display: contents; }
+  .home-schedule-week + .home-schedule-week .home-schedule-dates { border-top: 0; }
+  .home-schedule-days { display: block; order: 1; }
   .home-schedule-day { padding: var(--gap-card); }
   .home-schedule-day.is-empty, .home-date-wide { display: none; }
   .home-schedule-day + .home-schedule-day { border-inline-start: none; }

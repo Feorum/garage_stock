@@ -4,8 +4,8 @@ import { isAlfortSource } from './alfort-source';
 import { OrderPhotos } from './order-photos';
 import { OrderTimeline } from './order-timeline';
 import { WorkRow, Instructions, HandoffForm, type Draft } from './mechanic-vehicle';
-import { useBoardChanges, useBoardOrders, type BoardOrder, type ChangeState } from './mechanic-board-data';
-import { finishedAt, hasMechanicHistory, historyOrderDate, instantLabel, isTerminal, matchesVisit, mine, sortHistoryVisits, sortVisits, taskName, type ShiftProps } from './shift-model';
+import { handoffChecklist, projectPendingWork, useBoardChanges, useBoardOrders, type BoardOrder, type ChangeState } from './mechanic-board-data';
+import { finishedAt, hasMechanicHistory, historyOrderDate, instantLabel, isTerminal, matchesVisit, mine, participants, sortHistoryVisits, sortVisits, taskName, type ShiftProps } from './shift-model';
 import { formatOrderDay, newestFirst, orderDay, weekdayClass } from './order-calendar';
 import type { Client } from './workspace-types';
 import './mechanic-board.css';
@@ -76,6 +76,9 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   const board = useBoardOrders(client, profile.id);
   const actions = useBoardChanges(client, board.refresh);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [waitingForWork, setWaitingForWork] = useState(new Set<string>());
+  const handoffLock = useRef(new Set<string>());
+  const [handoffError, setHandoffError] = useState('');
   const [notice, setNotice] = useState('');
   const region = useRef<HTMLDivElement>(null);
   const history = section === 'history';
@@ -105,8 +108,10 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     setFilterState(previous => ({ ...previous, [section]: next }));
     if (recordId) navigate(section);
   }
-  const currentRoute = useRef({ section, recordId });
-  currentRoute.current = { section, recordId };
+  const currentRoute = useRef({ section, recordId, revision: 0 });
+  if (currentRoute.current.section !== section || currentRoute.current.recordId !== recordId) {
+    currentRoute.current = { section, recordId, revision: currentRoute.current.revision + 1 };
+  }
   const expandedRoute = useRef('');
   useLayoutEffect(() => {
     if (!recordId || !board.orders) {
@@ -145,6 +150,40 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     const route = currentRoute.current;
     if (route.section === 'my-work' && (route.recordId === id || (route.recordId === recordId && selected?.id === id)))
       navigate(route.section);
+  }
+  async function sendDraft(order: BoardOrder, draft: Draft, checklist: string, partial: boolean) {
+    if (handoffLock.current.has(order.id) || locked) return;
+    handoffLock.current.add(order.id);
+    setHandoffError('');
+    try {
+      let version = draft.version;
+      if (draft.projected || actions.hasPendingWork(order.id)) {
+        const revision = currentRoute.current.revision;
+        setWaitingForWork(previous => new Set(previous).add(order.id));
+        const saved = await actions.settleWork(order.id);
+        const current = board.latest.current?.find(item => item.id === order.id);
+        const route = currentRoute.current;
+        if (!region.current || route.revision !== revision || route.section !== 'my-work'
+          || (route.recordId !== order.id && !order.tasks.some(task => task.id === route.recordId))) return;
+        const actualPartial = current?.tasks.some(task => !isTerminal(task))
+          || current?.vehicle_workflow?.has_unfinished_work === true;
+        if (!saved || !navigator.onLine || !current || !editable(current) || !current.vehicle_workflow?.can_submit
+          || handoffChecklist(current.tasks) !== checklist || actualPartial !== partial) {
+          setHandoffError('Работы не удалось подтвердить или список изменился. Проверьте отметки и повторите передачу.');
+          return;
+        }
+        version = current.version;
+      }
+      if (await actions.submit(order.id, version, draft.note)) completedSubmission(order.id);
+    } finally {
+      handoffLock.current.delete(order.id);
+      setWaitingForWork(previous => {
+        if (!previous.has(order.id)) return previous;
+        const remaining = new Set(previous);
+        remaining.delete(order.id);
+        return remaining;
+      });
+    }
   }
   async function repeat(state: ChangeState) {
     const accepted = await actions.retry(state);
@@ -198,6 +237,8 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
         </p>
       )}
       {feedback(false)}
+      {handoffError && <p class="mb-feedback" role="status">{handoffError}{' '}
+        <button type="button" class="button" onClick={() => setHandoffError('')}>Закрыть</button></p>}
       {notice && (
         <p role="status" class="mb-notice">
           Автомобиль передан владельцу.{!history && <> <a href={'#history/' + encodeURIComponent(notice)}>Открыть в истории</a></>}
@@ -236,23 +277,31 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
           const expanded = !!selected && selected.id === order.id;
           const historyDate = history ? historyOrderDate(order, profile.id) : null;
           const day = historyDate?.day ?? orderDay(order);
+          const ownChanges = Object.values(actions.changes).filter(item => item.change.orderId === order.id && !!item.change.taskId);
+          const taskPending = ownChanges.some(item => item.status === 'pending');
+          const taskUnknown = ownChanges.some(item => item.status === 'unknown');
           const tasks = history ? [...order.tasks].sort((a, b) => newestFirst(
             a.completed_at || finishedAt(a, profile.id), b.completed_at || finishedAt(b, profile.id),
-          )) : order.tasks;
+          )) : taskPending && editable(order)
+            ? order.tasks.map(task => projectPendingWork(task, actions.changes[task.id], profile))
+            : order.tasks;
           const flow = order.vehicle_workflow;
           const completed = tasks.filter(task => task.status === 'completed').length;
           const unfinished = tasks.filter(task => !isTerminal(task)).length;
           const total = completed + unfinished;
-          const partial = unfinished > 0 || flow?.has_unfinished_work === true;
+          const partial = unfinished > 0 || (flow?.has_unfinished_work === true && (!taskPending || order.source === 'owner'));
           const returned = isReturned(order);
           const status = cardStatus(order, returned);
           const orderChange = actions.changes[order.id];
-          const pending = Object.values(actions.changes).some(
-            (item) => item.change.orderId === order.id && item.status !== 'rejected',
-          );
-          const sending = !!orderChange && orderChange.status !== 'rejected';
-          const canSubmit = !history && editable(order) && !!flow?.can_submit;
+          const waiting = waitingForWork.has(order.id);
+          const sending = waiting || (!!orderChange && orderChange.status !== 'rejected');
+          const ownConfirmation = tasks.some(task => task.status !== 'cancelled'
+            && participants(task).some(person => person.status === 'confirmed' && person.mechanic_id === profile.id));
+          const canSubmit = !history && editable(order) && (taskPending ? ownConfirmation : !!flow?.can_submit);
           const draft = canSubmit && drafts[order.id];
+          const checklist = draft || taskPending ? handoffChecklist(tasks) : '';
+          const currentDraft = draft && draft.projected && checklist === draft.projected.checklist && partial === draft.projected.partial
+            ? { ...draft, version: order.version } : draft;
           const preview = expanded ? [] : previewTasks(tasks, search);
           const omitted = tasks.length - preview.length;
           const panelId = 'mb-works-' + order.id;
@@ -333,7 +382,9 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                                 disabled={locked || sending || change?.status === 'unknown'}
                                 pending={change?.status === 'pending'}
                                 toggle={async (checked) => {
+                                  if (handoffLock.current.has(order.id)) return;
                                   setNotice('');
+                                  setHandoffError('');
                                   const saved = checked ? await actions.check(order.id, task.id) :
                                     await actions.uncheck(order.id, task.id, task.version);
                                   if (saved) focusWork(task.id);
@@ -353,34 +404,36 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                     )}
                     {history && flow?.handoff_note && <p class="mb-history-note">{flow.handoff_note}</p>}
                     {canSubmit &&
-                      (draft ? (
+                      (currentDraft ? (
                         <HandoffForm
-                          order={order}
-                          draft={draft}
+                          order={taskPending ? { ...order, tasks } : order}
+                          draft={currentDraft}
                           partial={partial}
-                          disabled={locked || pending}
+                          disabled={locked || sending || taskUnknown}
                           sending={sending}
                           update={(next) => editDraft(order.id, next)}
                           cancel={() => {
                             editDraft(order.id);
                             restoreFocus('[data-submit-vehicle="' + CSS.escape(order.id) + '"]', true);
                           }}
-                          confirm={async () => {
-                            if (await actions.submit(order.id, draft.version, draft.note))
-                              completedSubmission(order.id);
-                          }}
+                          confirm={() => void sendDraft(order, currentDraft, checklist, partial)}
                         />
                       ) : (
                         <button
                           type="button"
                           class={'button mb-handoff' + (partial ? '' : ' button-primary')}
                           data-submit-vehicle={order.id}
-                          disabled={locked || pending}
-                          onClick={() => editDraft(order.id, { version: order.version, note: '' })}
+                          disabled={locked || sending || taskUnknown}
+                          onClick={() => {
+                            setHandoffError('');
+                            editDraft(order.id, { version: order.version, note: '',
+                              ...(taskPending && { projected: { checklist, partial } }) });
+                          }}
                         >
                           {partial ? 'Передать с остатком' : 'Передать владельцу'}
                         </button>
                       ))}
+                    {waiting && <p class="shift-hint" role="status">Сохраняем отметки. Заказ будет передан после проверки.</p>}
                     {!draft && <OrderTimeline client={client} orderId={order.id} version={order.version} />}
                   </div>
                 )}

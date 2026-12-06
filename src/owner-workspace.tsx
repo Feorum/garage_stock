@@ -1,5 +1,5 @@
 import type { ComponentChildren, RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { OwnerOrders } from './owner-orders';
 import { readyForClosure, ReviewCard } from './owner-review';
 import { orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
@@ -14,7 +14,8 @@ import './owner-workspace.css';
 import { CustomOrderError, CustomOrderPage } from './owner-custom-orders';
 import { lastDayOfWeek, parseDashboardScope } from './dashboard-model';
 import { AlfortIntakeArchive, ManagerIntakes } from './owner-intakes';
-import { OwnerAlfortMirror } from './owner-alfort-mirror';
+import { AlfortMirrorCard, OwnerAlfortMirror } from './owner-alfort-mirror';
+import { alfortJournalOrders } from './alfort-order-journal';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
 import { ownerReportTools } from './navigation.js';
@@ -143,15 +144,21 @@ function Board({ client, section, query = '', viewId, title }: Props) {
   const rows = useDashboardRows();
   const [online, setOnline] = useState(navigator.onLine);
   const [feedback, setFeedback] = useState('');
+  const [selectedSheetRow, setSelectedSheetRow] = useState('');
   const { week, day, metric } = parseDashboardScope(query);
   const review = section === 'shift';
   const scoped = Boolean(week || day || metric !== 'orders');
   const mirrorPage = section === 'orders' && !viewId && !scoped;
   useEffect(() => mirrorPage ? store.watchMirror() : undefined, [mirrorPage, store]);
-  const showMirror = mirrorPage && Boolean(mirror.data?.source_id);
-  const primaryMirror = showMirror && Boolean(mirror.data?.cutover_active);
-  const linkedIds = new Set(mirror.data?.rows.map(row => row.order_id));
-  const manualOrders = primaryMirror ? rows.filter(row => row.isCustom || !linkedIds.has(row.id)) : [];
+  const sheet = mirrorPage && mirror.data?.source_id ? mirror.data : null;
+  const primaryMirror = Boolean(sheet?.cutover_active);
+  const sheetJournal = useMemo(() => sheet ? {
+    orders: alfortJournalOrders(rows, orders || [], custom.data || [], sheet),
+    sheetOrder: sheet.cutover_active,
+    openRow: setSelectedSheetRow,
+  } : undefined, [rows, orders, custom.data, sheet]);
+  const selectedSheet = sheet?.rows.find(row => row.id === selectedSheetRow);
+  useEffect(() => { if (!mirrorPage) setSelectedSheetRow(''); }, [mirrorPage]);
   const showIntakes = (review && !week) || (section === 'orders' && !viewId && !scoped);
   useEffect(() => {
     const connection = () => setOnline(navigator.onLine);
@@ -187,7 +194,7 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     <div class={'owner-board-heading' + (section === 'home' || review ? ' home-board-heading' : '')}>
       <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Главная' : review ? 'К закрытию'
         : section === 'orders' ? title || 'Все заказы' : 'Отчёты и история'}</h1>
-      {(section === 'home' || review || showMirror) && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
+      {(section === 'home' || review) && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
     </div>
     {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
       {ownerReportTools.map(({ href, label }) => <a key={href} href={href}>{label}</a>)}
@@ -201,23 +208,21 @@ function Board({ client, section, query = '', viewId, title }: Props) {
         prices={prices} priceError={priceError} /> : undefined} />}
     {section === 'reports' && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
       retry={refreshReview} history />}
-    {showMirror && mirror.data && <OwnerAlfortMirror client={client} data={mirror.data}
-      openOrderIds={new Set(all.map(order => order.id))} refresh={() => store.refreshBoard()} failed={mirror.failed} />}
-    {primaryMirror && custom.failed && <CustomOrderError retry={refreshReview} />}
-    {manualOrders.length > 0 &&
-      <section aria-label="Ручные и кастомные заказы">
-        <h2>Ручные и кастомные заказы</h2>
-        <DashboardOrderList orders={manualOrders} query="" />
-      </section>}
-    {journal && !primaryMirror && <>
+    {journal && <>
       {intakeList}
-      {showIntakes && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
+      {!primaryMirror && showIntakes && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
         retry={refreshReview} history={false} />}
       {custom.failed && <CustomOrderError retry={refreshReview} />}
-      {(orders || custom.data?.length) ? (section === 'home' ? <DashboardHome orders={rows} query={query} />
-        : <DashboardOrderList orders={rows} query={query} />)
+      {(orders || custom.data?.length || sheetJournal) ? (section === 'home' ? <DashboardHome orders={rows} query={query} />
+        : <DashboardOrderList orders={rows} query={query} alfort={sheetJournal} />)
         : section === 'orders' && <a class="button button-primary" href="#orders/new">Новый заказ</a>}
     </>}
+    {sheet && <OwnerAlfortMirror data={sheet} openRow={setSelectedSheetRow}
+      refresh={() => store.refreshBoard()} failed={mirror.failed} />}
+    {selectedSheet && <AlfortMirrorCard key={selectedSheet.id} row={selectedSheet}
+      openOrder={all.some(order => order.id === selectedSheet.order_id) &&
+        sheet?.rows.filter(row => row.order_id === selectedSheet.order_id).length === 1}
+      dismiss={() => setSelectedSheetRow('')} />}
     {review && <section class="owner-attention" aria-label="Требует внимания">
       {week && <div class="owner-attention-period">
         <span><time dateTime={week}>{formatOrderDay(week)}</time> — <time dateTime={weekEnd}>{formatOrderDay(weekEnd)}</time></span>

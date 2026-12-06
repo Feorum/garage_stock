@@ -18,7 +18,7 @@ do $$
 declare legacy_id constant uuid:='d1000000-0000-4000-8000-000000000010';
   legacy jsonb; legacy_after jsonb; order_payload jsonb; tint_only jsonb; wrap_text jsonb;
   initial jsonb; result jsonb; explicit_work jsonb; confirmed jsonb; id uuid; req uuid:=gen_random_uuid();
-  works jsonb; original jsonb; mechanic text:='d1000000-0000-4000-8000-000000000002';
+  works jsonb; original jsonb; entry jsonb; mechanic text:='d1000000-0000-4000-8000-000000000002';
 begin
   legacy := public.garage_custom_orders(legacy_id);
   legacy_after := public.garage_save_custom_order(legacy_id,1,
@@ -86,6 +86,16 @@ begin
   if result->'works'<>confirmed or result->>'status'<>'closed' or result->'payments'<>initial->'payments' then
     raise exception 'Did not close with one accrual per confirmed participant and work.';
   end if;
+  select item into entry from jsonb_array_elements(public.garage_custom_orders()) item where item->>'id'=id::text;
+  if entry->'confirmed_performers' is distinct from jsonb_build_array(
+    jsonb_build_object('id',mechanic,'name','Фёдор'),
+    '{"id":"d1000000-0000-4000-8000-000000000003","name":"Михаил Тестов"}'::jsonb
+  ) or entry ?| array['works','payments','allocations','customer_kopeks']
+    or result ? 'confirmed_performers'
+    or (select item->'confirmed_performers' from jsonb_array_elements(public.garage_custom_orders()) item
+        where item->>'id'=legacy_id::text) is distinct from '[]'::jsonb then
+    raise exception 'Invalid owner-only list summary for work performers.';
+  end if;
   original := result;
   result := public.garage_save_custom_order(id,2,order_payload || '{"status":"closed"}',gen_random_uuid());
   if result->'works'<>original->'works' or result->'payments'<>original->'payments' then
@@ -124,6 +134,10 @@ begin
   begin
     perform public.garage_custom_orders(id);
     raise exception 'A mechanic could read financial notes and accruals from a custom order.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_custom_orders();
+    raise exception 'A mechanic could read the custom-order performer summary.';
   exception when insufficient_privilege then null; end;
 end $$;
 

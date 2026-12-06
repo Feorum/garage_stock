@@ -17,8 +17,6 @@
 .owner-alfort-dialog article { padding: 1rem; }
 .owner-alfort-dialog header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .owner-alfort-dialog header h2 { margin: 0; }
-.owner-alfort-cutover { padding: .75rem; border: 1px solid var(--border, #d6dbe2); border-radius: .6rem; }
-.owner-alfort-cutover summary { cursor: pointer; font-weight: 650; }
 .owner-alfort-scroll th { white-space: nowrap; }
 .owner-alfort-scroll td:nth-child(5) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .owner-alfort-preview > summary { cursor: pointer; font-weight: 650; }
