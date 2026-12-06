@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -7,6 +8,7 @@ import { createPullHandler } from '../supabase/functions/pull-manager-sheets/han
 const source = ['Code.gs', 'Feedback.gs'].map(file => fs.readFileSync(new URL(`../integrations/existing-google-sheet/${file}`, import.meta.url), 'utf8')).join('\n');
 const GID = 1349432906;
 const SHEET = 'SyntheticRoundtripWorkbook00000001';
+const WINDOW_MODE = { ALFORT_WRITE_MODE: 'I_AND_L_WINDOW_V1', ALFORT_WINDOW_BOOK_ID: SHEET };
 const OWNER = 'synthetic-owner@example.invalid';
 const VIN = 'TEST0000000000001';
 const VISIT = `2040-02-21|${VIN}`;
@@ -37,11 +39,26 @@ function syntheticCopy(options = {}) {
   const properties = { SPREADSHEET_ID: SHEET, SHEET_GID: String(GID), INTEGRATION_ID, INTEGRATION_SECRET,
     API_URL: 'https://test.supabase.co/functions/v1/pull-manager-sheets/source',
     ALFORT_WRITE_MODE: 'I_AND_L_V1', ALFORT_OWNER_EMAIL: OWNER, ...options.properties };
-  const uploads = [], writes = [];
-  let counts = 0;
+  const uploads = [], writes = [], protectionChanges = [];
+  const temporary = [];
+  let counts = 0, milliseconds = Date.now(), nonce = 0;
+  class CopyClock extends Date {
+    constructor(...args) { super(...(args.length ? args : [milliseconds])); }
+    static now() { return milliseconds; }
+  }
   const answer = (value, status = 200) => ({ getResponseCode: () => status, getContentText: () => JSON.stringify(value) });
-  const context = vm.createContext({ Date,
-    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] }) },
+  const context = vm.createContext({ Date: CopyClock,
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: name => properties[name], setProperty: (name, value) => { properties[name] = value; },
+      deleteProperty: name => { delete properties[name]; }
+    }) },
+    Utilities: { DigestAlgorithm: { SHA_256: 'SHA_256' }, Charset: { UTF_8: 'UTF_8' },
+      getUuid: () => `${(++nonce).toString(16).padStart(8, '0')}-1111-4111-8111-111111111111`,
+      computeDigest: (_, value) => Array.from(createHash('sha256').update(value, 'utf8').digest()) },
+    SpreadsheetApp: { openById: id => {
+      assert.equal(id, SHEET);
+      return { getOwner: () => options.sheetOwner === null ? null : ({ getEmail: () => options.sheetOwner ?? OWNER }) };
+    } },
     ScriptApp: { getOAuthToken: () => 'synthetic-google-token' },
     Session: { getEffectiveUser: () => ({ getEmail: () => options.effectiveOwner ?? OWNER }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
@@ -63,21 +80,55 @@ function syntheticCopy(options = {}) {
       assert.equal(request.followRedirects, false);
       assert.ok(target.pathname.includes(SHEET));
       if (target.hostname === 'www.googleapis.com') {
+        assert.notEqual(properties.ALFORT_WRITE_MODE, 'I_AND_L_WINDOW_V1');
         assert.equal(request.method, 'get');
         assert.ok(target.pathname.startsWith('/drive/v3/files/'));
         return answer(options.drive ?? { id: SHEET, ownedByMe: true, owners: [{ emailAddress: OWNER }] });
       }
       assert.equal(target.hostname, 'sheets.googleapis.com');
       if (request.method === 'get') {
-        if (!target.searchParams.has('ranges')) return answer({ sheets: [{ properties: bookProperties }] });
+        if (!target.searchParams.has('ranges')) return answer({ sheets: [{ properties: bookProperties, protectedRanges: temporary }] });
         counts++;
+        options.beforeRead?.(rows, temporary, counts);
         assert.equal(target.searchParams.get('ranges'), "'Оклейка'!A1:Z1000");
         return answer({ sheets: [{ properties: bookProperties, data: [{ rowData: rows }], merges: options.merges ?? [],
-          protectedRanges: options.protections?.(counts) ?? [protection] }] });
+          protectedRanges: options.protections?.(counts, temporary) ?? (properties.ALFORT_WRITE_MODE === 'I_AND_L_WINDOW_V1' ? temporary : [protection]) }] });
       }
       assert.ok(target.pathname.endsWith(':batchUpdate'));
       const { requests } = JSON.parse(request.payload);
+      if (requests[0].addProtectedRange) {
+        assert.equal(requests.length, 1);
+        const { protectedRange: guard } = requests[0].addProtectedRange;
+        const journal = JSON.parse(properties.ALFORT_WINDOW_JOURNAL_V1);
+        assert.equal(journal.active.id, guard.protectedRangeId);
+        assert.ok(guard.description.endsWith(journal.active.nonce));
+        assert.deepEqual(guard.range, { sheetId: GID });
+        assert.equal(guard.warningOnly, false);
+        assert.deepEqual(guard.editors, { users: [OWNER], domainUsersCanEdit: false });
+        options.beforeAdd?.(rows, temporary);
+        temporary.push({ ...guard, requestingUserCanEdit: true });
+        protectionChanges.push('add');
+        options.afterAdd?.(rows, temporary);
+        return answer({ replies: [{}] }, options.loseAddResponse ? 502 : 200);
+      }
+      if (requests[0].deleteProtectedRange) {
+        assert.equal(requests.length, 1);
+        assert.ok(temporary.some(item => item.protectedRangeId === requests[0].deleteProtectedRange.protectedRangeId));
+        protectionChanges.push('delete');
+        if (options.refuseDelete?.(protectionChanges)) return answer({}, 503);
+        temporary.splice(temporary.findIndex(item => item.protectedRangeId === requests[0].deleteProtectedRange.protectedRangeId), 1);
+        return answer({ replies: [{}] }, options.loseDeleteResponse ? 502 : 200);
+      }
       writes.push(requests);
+      if (properties.ALFORT_WRITE_MODE === 'I_AND_L_WINDOW_V1') {
+        const journal = JSON.parse(properties.ALFORT_WINDOW_JOURNAL_V1);
+        assert.equal(temporary[0]?.protectedRangeId, journal.active.id);
+        assert.ok(journal.active.writeAt);
+        assert.ok(journal.pending.length <= 20);
+        assert.equal(JSON.stringify(journal).includes('Оставить ключи'), false);
+        assert.equal(JSON.stringify(journal).includes(VIN), false);
+      }
+      if (options.noWriteResponse?.(writes.length)) return answer({}, 502);
       assert.ok(requests.every(entry => Object.keys(entry).join() === 'updateCells'));
       for (const { updateCells: change } of requests) {
         const { sheetId, rowIndex, columnIndex } = change.start;
@@ -92,7 +143,8 @@ function syntheticCopy(options = {}) {
     } }
   });
   vm.runInContext(source, context);
-  return { rows, writes, uploads, sync: () => JSON.parse(JSON.stringify(context.syncManagerOrders())) };
+  return { rows, writes, uploads, properties, protectionChanges, temporary,
+    advance: delta => { milliseconds += delta; }, sync: () => JSON.parse(JSON.stringify(context.syncManagerOrders())) };
 }
 
 test('native DATE and G/H notes round-trip, only I/L are written on the synthetic copy', () => {
@@ -199,6 +251,106 @@ test('A/E errors and ambiguous text dates cannot certify a complete feedback obs
   const unreadable = syntheticCopy({ rows: [textDate] });
   assert.equal(unreadable.sync().updated, 0);
   assert.deepEqual(unreadable.uploads[0].date_displays, []);
+});
+
+test('automatic opt-in uses owner identity and exact workbook, and idle polls keep the tab open', () => {
+  const idle = syntheticCopy({ properties: WINDOW_MODE, commands: () => [] });
+  assert.deepEqual(idle.sync(), { status: 'checked', mode: 'read_write', updated: 0, deferred: 0 });
+  assert.equal(idle.uploads[0].protocol, 'alfort_roundtrip_v1');
+  assert.deepEqual(idle.protectionChanges, []);
+  assert.equal(idle.properties.ALFORT_WINDOW_JOURNAL_V1, undefined);
+  for (const options of [{ properties: { ...WINDOW_MODE, ALFORT_WINDOW_BOOK_ID: 'OtherWorkbook0000001' } },
+    { properties: WINDOW_MODE, sheetOwner: 'other@example.invalid' }, { properties: WINDOW_MODE, sheetOwner: null },
+    { properties: WINDOW_MODE, effectiveOwner: 'other@example.invalid' },
+    { properties: { ...WINDOW_MODE, ALFORT_OWNER_EMAIL: '' } }, { properties: { ALFORT_WRITE_MODE: '' } }]) {
+    const copy = syntheticCopy(options);
+    assert.equal(copy.sync().mode, 'read_only');
+    assert.equal(copy.uploads[0].protocol, 'alfort_complete_v1');
+    assert.deepEqual(copy.protectionChanges, []);
+    assert.equal(copy.writes.length, 0);
+  }
+  const manual = syntheticCopy();
+  assert.equal(manual.sync().updated, 1);
+  assert.deepEqual(manual.protectionChanges, []);
+});
+
+test('automatic window excludes managers for both guarded reads and the exact I/L batch', () => {
+  const denied = [];
+  const copy = syntheticCopy({ properties: WINDOW_MODE,
+    beforeRead(rows, protections, reads) {
+      if (reads === 1) return assert.equal(protections.length, 0);
+      if (protections.length === 1 && !protections[0].editors.users.includes('manager@example.invalid')) denied.push(reads);
+      else rows[2].values[11] = literal('Новый комментарий');
+    } });
+  const original = structuredClone(copy.rows[2].values);
+  const result = copy.sync();
+  assert.deepEqual(denied, [2, 3]);
+  assert.equal(result.updated, 1);
+  assert.deepEqual(copy.protectionChanges, ['add', 'delete']);
+  assert.deepEqual(copy.temporary, []);
+  assert.equal(copy.properties.ALFORT_WINDOW_JOURNAL_V1, undefined);
+  assert.equal(copy.rows[2].values[11].userEnteredValue.stringValue, ' Оставить ключи\n\n\n' + block);
+  for (const index of [0,1,2,3,4,5,6,7,9,10]) assert.deepEqual(copy.rows[2].values[index], original[index]);
+});
+
+test('automatic window defers a sort, duplicate, remote identity formula or manager note edit', () => {
+  for (const edit of [rows => { [rows[2], rows[3]] = [rows[3], rows[2]]; },
+    rows => { rows[2].values[11] = literal('Правка менеджера'); },
+    rows => { rows[3] = structuredClone(rows[2]); },
+    rows => { rows[3].values[4].userEnteredValue = { formulaValue: '=AnotherTab!A1' }; }]) {
+    const copy = syntheticCopy({ properties: WINDOW_MODE, rows: [row(), row('TEST0000000000002')], beforeAdd: edit });
+    assert.equal(copy.sync().updated, 0);
+    assert.equal(copy.writes.length, 0);
+    assert.deepEqual(copy.protectionChanges, ['add', 'delete']);
+  }
+  const weakness = syntheticCopy({ properties: WINDOW_MODE,
+    protections: (reads, temporary) => reads === 3
+      ? temporary.map(item => ({ ...item, unprotectedRanges: [{ sheetId: GID, startRowIndex: 2, endRowIndex: 3 }] })) : temporary });
+  assert.equal(weakness.sync().updated, 0);
+  assert.deepEqual(weakness.protectionChanges, ['add', 'delete']);
+});
+
+test('uncertain add or delete is settled by reading exact marker and authority', () => {
+  const lostAdd = syntheticCopy({ properties: WINDOW_MODE, loseAddResponse: true, loseDeleteResponse: true });
+  assert.throws(() => lostAdd.sync(), /could not be confirmed/);
+  assert.deepEqual(lostAdd.protectionChanges, ['add', 'delete']);
+  assert.equal(lostAdd.properties.ALFORT_WINDOW_JOURNAL_V1, undefined);
+  assert.equal(lostAdd.writes.length, 0);
+  const recover = syntheticCopy({ properties: WINDOW_MODE, refuseDelete: changes => changes.length === 2,
+    commands: (_, count) => count === 1 ? [command] : [] });
+  assert.throws(() => recover.sync(), /protection recovery is pending/);
+  assert.equal(recover.temporary.length, 1);
+  assert.equal(recover.sync().updated, 0);
+  assert.deepEqual(recover.protectionChanges, ['add', 'delete', 'delete']);
+  assert.equal(recover.temporary.length, 0);
+  const differentMarker = syntheticCopy({ properties: WINDOW_MODE, afterAdd: (_, temporary) => {
+    temporary[0].description = 'Manager protection';
+  } });
+  assert.throws(() => differentMarker.sync(), /protection recovery is pending/);
+  assert.deepEqual(differentMarker.protectionChanges, ['add']);
+  assert.equal(differentMarker.writes.length, 0);
+});
+
+test('unknown write is reconciled from Google and only the exact pending baseline and attribution can retry', () => {
+  const applied = syntheticCopy({ properties: WINDOW_MODE, loseResponse: true });
+  assert.throws(() => applied.sync(), /could not be confirmed/);
+  assert.deepEqual(applied.protectionChanges, ['add', 'delete']);
+  assert.equal(applied.sync().updated, 0);
+  assert.equal(applied.writes.length, 1);
+  for (const change of ['same', 'command', 'baseline']) {
+    const copy = syntheticCopy({ properties: WINDOW_MODE, noWriteResponse: count => count === 1,
+      commands: (_, count) => change === 'command' && count > 1 ? [{ ...command, block: prior }] : [command] });
+    assert.throws(() => copy.sync(), /protection recovery is pending/);
+    assert.deepEqual(copy.protectionChanges, ['add']);
+    assert.throws(() => copy.sync(), /protection recovery is pending/);
+    assert.equal(copy.writes.length, 1);
+    if (change === 'baseline') copy.rows[2].values[11] = literal('Новая правка');
+    copy.advance(185001);
+    assert.equal(copy.sync().updated, change === 'same' ? 1 : 0);
+    assert.equal(copy.writes.length, change === 'same' ? 2 : 1);
+    if (change === 'baseline') assert.deepEqual(copy.uploads[1].blocked_rows, [3]);
+    assert.equal(copy.temporary.length, 0);
+  }
 });
 
 function edge(payload) {

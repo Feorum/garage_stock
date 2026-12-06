@@ -66,10 +66,59 @@ Owner's sheet connection. The next complete observation confirms the exact
 saved block and checkbox. No amounts, tint percentages, task instructions,
 private notes, cell notes or incomplete work enter the block.
 
-Sheets has no conditional update against cell contents. Use a short exclusive
-write window while the private project is the only writer. During the window
-managers can view the tab and resume editing after the protection is removed.
-The script does not add or remove any sheet protection itself.
+Sheets has no conditional update against cell contents. The opt-in write modes
+use a strict, owner-only protection on the entire tab. Verify that the private
+standalone project can act as the sole writer under the Google owner's identity.
+The workbook owner can bypass protection. End other owner sessions and suspend
+other automations or credentials acting as that account before opting in.
+
+### Automatic temporary window
+
+1. Test in isolation on a synthetic copy with a different spreadsheet ID from
+   GPT ALFORT, tab `Оклейка` with gid `1349432906`, and the two-row A:L
+   layout with native checkboxes. A manager account should be able to edit
+   and sort the copy before and after the window, and unable to do so while
+   the protection is active. The workbook must be in My Drive with the same
+   owner as the private standalone project. The script uses the effective
+   Google identity and the owner returned by `Spreadsheet.getOwner()`.
+2. Use `appsscript.alfort-window.json` as `appsscript.json`. Enable the Google
+   Sheets API if using a standard Google Cloud project. The manifest authorizes
+   Sheets, the effective user's email, external HTTP requests and installable
+   triggers. Set `ALFORT_WRITE_MODE=I_AND_L_WINDOW_V1`, `ALFORT_WINDOW_BOOK_ID`
+   to the exact configured `SPREADSHEET_ID`, and `ALFORT_OWNER_EMAIL` to the
+   dedicated workbook owner's email. Run `install()` as that owner, authorize
+   the new scopes, and verify one `syncManagerOrders` minute trigger under
+   the owner account.
+3. Polls start with the sheet open to managers. An eligible pending completion
+   creates a temporary whole-tab protection with a random ID and a unique
+   description. The script checks two protected observations against the
+   original rows and full date/VIN positions before sending the atomic I/L
+   batch. Formula-driven dates or VINs can prevent the script from establishing
+   a stable observation. When there is no eligible completion, managers keep
+   access throughout the poll. Keep the tab free of a manually managed
+   whole-tab protection in this mode.
+4. Check copy behavior with one, two and three confirmed participants, a
+   manager's text already in L, a checked historical row, a formula in L,
+   competing edits, duplicate visits, a moved row and a repeated poll. Confirm
+   G/H notes and other columns retain their original content.
+5. The script records temporary protection ownership and compact pending-write
+   hashes in `ALFORT_WINDOW_JOURNAL_V1`. After an uncertain Google response,
+   the trigger rereads the sheet. It keeps an ambiguous write protected through
+   the Sheets request-timeout interval and only repeats an exact pending
+   command against its original observed checkbox and note. If cleanup keeps
+   failing, check Apps Script executions and the script property's `active`
+   entry. If manual cleanup is necessary, stop the trigger, wait for the Sheets
+   request-timeout interval and verify the owner, workbook, tab, ID and nonce
+   before removing the matching protection. Leave other protections in place.
+   For routine shutdown, allow cleanup to finish before clearing
+   `ALFORT_WRITE_MODE`. Restore `appsscript.alfort.json` and reinstall for a
+   permanent return to read-only Google authorization.
+
+### Manually managed window
+
+In `I_AND_L_V1`, the owner opens and closes the protection window from Google
+Sheets. Managers can view the tab during the window and resume editing after
+its protection is removed.
 
 1. Test in an isolated app environment with a synthetic copy. Duplicate a test
    workbook or use a workbook with only synthetic data. Verify its spreadsheet
@@ -110,7 +159,8 @@ be considered for GPT ALFORT. The existing read-only trigger continues with
 its existing OAuth scope until the owner updates and authorizes it. Database
 migration, Edge deployment and a script file update alone do not enable writes.
 
-See the Google documentation for [atomic Sheets batches](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate),
+See the Google documentation for [spreadsheet ownership](https://developers.google.com/apps-script/reference/spreadsheet/spreadsheet#getOwner()),
+[atomic Sheets batches](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate),
 [protected ranges](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/other#ProtectedRange),
 [installable triggers](https://developers.google.com/apps-script/guides/triggers/installable) and
 [authorization scopes](https://developers.google.com/apps-script/concepts/scopes).

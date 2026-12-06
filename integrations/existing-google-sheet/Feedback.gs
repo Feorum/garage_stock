@@ -187,20 +187,27 @@ function feedbackApply_(config, result) {
 // protection excludes other editors during both observations and the atomic write.
 function alfortWindow_(config, snapshot) {
   if (!config.alfortWrite || !readerIsAlfort_(config) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.alfortOwner)) return null;
-  var matches = snapshot.protections.filter(function(item) {
-    var editors = item.editors;
-    return item.range && Object.keys(item.range).length === 1 && item.range.sheetId === Number(config.sheetGid)
-      && !item.warningOnly && !item.namedRangeId && item.requestingUserCanEdit === true
-      && !(item.unprotectedRanges || []).length && Number.isInteger(item.protectedRangeId) && item.protectedRangeId > 0
-      && editors && !editors.domainUsersCanEdit && !(editors.groups || []).length
-      && (editors.users || []).every(function(user) { return user.toLowerCase() === config.alfortOwner; });
-  });
+  var matches = snapshot.protections.filter(function(item) { return alfortStrictProtection_(config, item); });
   return matches.length === 1 ? matches[0].protectedRangeId : null;
+}
+
+function alfortStrictProtection_(config, item) {
+  var editors = item.editors;
+  return item.range && Object.keys(item.range).length === 1 && item.range.sheetId === Number(config.sheetGid)
+    && !item.warningOnly && !item.namedRangeId && !item.tableId && item.requestingUserCanEdit === true
+    && !(item.unprotectedRanges || []).length && Number.isInteger(item.protectedRangeId) && item.protectedRangeId > 0
+    && editors && !editors.domainUsersCanEdit && !(editors.groups || []).length
+    && (editors.users || []).every(function(user) { return user.toLowerCase() === config.alfortOwner; });
 }
 
 function alfortOwner_(config) {
   try {
-    if (Session.getEffectiveUser().getEmail().toLowerCase() !== config.alfortOwner) return false;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.alfortOwner)
+        || Session.getEffectiveUser().getEmail().toLowerCase() !== config.alfortOwner) return false;
+    if (config.alfortAutomatic) {
+      var owner = SpreadsheetApp.openById(config.spreadsheetId).getOwner();
+      return Boolean(owner && owner.getEmail().toLowerCase() === config.alfortOwner);
+    }
     var response = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(config.spreadsheetId)
       + '?fields=id,ownedByMe,driveId,owners(emailAddress)', {
       method: 'get', followRedirects: false, muteHttpExceptions: true,
@@ -297,13 +304,13 @@ function alfortNextNote_(note, command) {
   return next.length <= 50000 ? next : null;
 }
 
-function alfortApply_(config, initial, result) {
-  var window = alfortWindow_(config, initial), commands = result.alfort_commands;
-  if (!config.alfortWrite || !window || result.protocol !== 'alfort_roundtrip_v1' || result.mode !== 'read_write'
-      || result.diagnostic !== 'ALFORT_WRITE_WINDOW' || 'feedback' in result || 'vehicle_choices' in result
-      || !Array.isArray(commands) || commands.length > 20) throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
-  var response = { status: result.status, mode: result.mode, updated: 0, deferred: commands.length };
-  if (!commands.length || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
+function alfortResultCommands_(result) {
+  var commands = result.alfort_commands;
+  if (result.protocol !== 'alfort_roundtrip_v1' || result.mode !== 'read_write'
+      || result.status !== 'checked' || result.diagnostic !== 'ALFORT_WRITE_WINDOW'
+      || 'feedback' in result || 'vehicle_choices' in result || !Array.isArray(commands) || commands.length > 20) {
+    throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
+  }
   var rows = new Set(), keys = new Set();
   commands.forEach(function(command) {
     if (!command || !Number.isInteger(command.row_number) || command.row_number < 3 || command.row_number > 5000
@@ -313,23 +320,57 @@ function alfortApply_(config, initial, result) {
         || rows.has(command.row_number) || keys.has(command.source_key)) throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
     rows.add(command.row_number); keys.add(command.source_key);
   });
+  return commands;
+}
+
+function alfortCheckRow_(snapshot, command) {
+  var index = command.row_number - 1;
+  return alfortUniqueVisit_(snapshot, command.source_key, index) && alfortWritable_(snapshot, index)
+    && !(command.previous_block === null && snapshot.values[index][8] === 'TRUE');
+}
+
+function alfortApply_(config, initial, result, automatic) {
+  var commands = alfortResultCommands_(result);
+  var window = automatic ? automatic.active.id : alfortWindow_(config, initial);
+  if (!config.alfortWrite || !window) throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
+  var response = { status: result.status, mode: result.mode, updated: 0, deferred: commands.length };
+  if (!commands.length || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
   var current = readerSnapshotData_(config);
-  if (!current.complete || alfortWindow_(config, current) !== window || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
-  var requests = [];
+  if (!current.complete || Date.now() - Date.parse(initial.notesReadAt) > 90000
+      || (automatic ? !alfortAutomaticSnapshot_(config, automatic, initial, current) : alfortWindow_(config, current) !== window)) {
+    return response;
+  }
+  var requests = [], writes = [];
   commands.forEach(function(command) {
     var index = command.row_number - 1;
-    if (!alfortUniqueVisit_(initial, command.source_key, index) || !alfortUniqueVisit_(current, command.source_key, index)
-        || !alfortWritable_(initial, index) || !alfortWritable_(current, index)
+    if (!alfortCheckRow_(initial, command) || !alfortCheckRow_(current, command)
         || JSON.stringify(initial.data[index]) !== JSON.stringify(current.data[index])) return;
-    if (command.previous_block === null && current.values[index][8] === 'TRUE') return;
     var note = alfortNextNote_(current.values[index][11], command);
     if (note === null) return;
+    if (automatic) writes.push(alfortAttribution_(command, current.values[index], note, automatic.active.nonce));
     [[8, { boolValue: true }], [11, { stringValue: note }]].forEach(function(write) {
       requests.push({ updateCells: { start: { sheetId: Number(config.sheetGid), rowIndex: index, columnIndex: write[0] },
         rows: [{ values: [{ userEnteredValue: write[1] }] }], fields: 'userEnteredValue' } });
     });
   });
   if (!requests.length) return response;
+  if (automatic) {
+    var visits = new Set(writes.map(function(item) { return item[0]; }));
+    automatic.pending = automatic.pending.filter(function(item) { return !visits.has(item[0]); }).concat(writes);
+    automatic.active.writeAt = Date.now();
+    alfortSaveJournal_(automatic);
+  }
+  alfortBatch_(config, requests);
+  if (automatic) {
+    automatic.active.writeConfirmed = true;
+    alfortSaveJournal_(automatic);
+  }
+  response.updated = requests.length / 2;
+  response.deferred -= response.updated;
+  return response;
+}
+
+function alfortBatch_(config, requests) {
   var written = UrlFetchApp.fetch('https://sheets.googleapis.com/v4/spreadsheets/'
     + encodeURIComponent(config.spreadsheetId) + ':batchUpdate', {
     method: 'post', contentType: 'application/json', followRedirects: false, muteHttpExceptions: true,
@@ -338,7 +379,197 @@ function alfortApply_(config, initial, result) {
   if (written.getResponseCode() !== 200 || (JSON.parse(written.getContentText()).replies || []).length !== requests.length) {
     throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
   }
-  response.updated = requests.length / 2;
-  response.deferred -= response.updated;
-  return response;
+}
+
+function alfortReadJournal_(config) {
+  var raw = PropertiesService.getScriptProperties().getProperty('ALFORT_WINDOW_JOURNAL_V1');
+  var journal = raw ? JSON.parse(raw) : { book: config.spreadsheetId, gid: config.sheetGid, owner: config.alfortOwner, pending: [] };
+  if (!config.alfortAutomatic || journal.book !== config.spreadsheetId || journal.gid !== config.sheetGid
+      || journal.owner !== config.alfortOwner || !Array.isArray(journal.pending) || journal.pending.length > 26
+      || journal.pending.some(function(entry) {
+        return !Array.isArray(entry) || entry.length !== 5 || entry.slice(0, 4).some(function(hash) {
+          return typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash);
+        }) || !alfortNonceValid_(entry[4]);
+      }) || (journal.active && (!alfortNonceValid_(journal.active.nonce)
+        || !Number.isInteger(journal.active.id) || journal.active.id < 1 || journal.active.id > 2147483647
+        || !Number.isFinite(journal.active.at)))) throw new Error('ALFORT_WINDOW_RECOVERY');
+  return journal;
+}
+
+function alfortSaveJournal_(journal) {
+  var properties = PropertiesService.getScriptProperties();
+  if (journal.active || journal.pending.length) properties.setProperty('ALFORT_WINDOW_JOURNAL_V1', JSON.stringify(journal));
+  else properties.deleteProperty('ALFORT_WINDOW_JOURNAL_V1');
+}
+
+function alfortNonceValid_(nonce) {
+  return typeof nonce === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(nonce);
+}
+
+function alfortWindowDescription_(active) {
+  return 'Garage ALFORT temporary write ' + active.nonce;
+}
+
+function alfortWindowProtection_(config, active, protections) {
+  var candidates = protections.filter(function(item) {
+    return item.protectedRangeId === active.id || item.description === alfortWindowDescription_(active);
+  });
+  if (!candidates.length) return null;
+  if (candidates.length !== 1 || candidates[0].protectedRangeId !== active.id
+      || candidates[0].description !== alfortWindowDescription_(active)
+      || !candidates[0].range || candidates[0].range.sheetId !== Number(config.sheetGid)
+      || candidates[0].requestingUserCanEdit !== true) throw new Error('ALFORT_WINDOW_RECOVERY');
+  return candidates[0];
+}
+
+function alfortWindowMetadata_(config) {
+  var workbook = readerGoogleRead_(config, { fields: 'sheets(properties(sheetId),protectedRanges(protectedRangeId,range,description,requestingUserCanEdit))' });
+  var sheet = (workbook.sheets || []).filter(function(item) { return String(item.properties.sheetId) === config.sheetGid; });
+  if (sheet.length !== 1) throw new Error('ALFORT_WINDOW_RECOVERY');
+  return sheet[0].protectedRanges || [];
+}
+
+// A Sheets request can time out after 180 seconds. Keep the marker and, when
+// necessary, the protection across triggers while an unknown request can run.
+function alfortRecoverWindow_(config, journal) {
+  try {
+    var active = journal.active;
+    if (!active || !config.alfortAutomatic || !alfortOwner_(config)) throw new Error('ALFORT_WINDOW_RECOVERY');
+    var observed = alfortWindowProtection_(config, active, alfortWindowMetadata_(config));
+    var written = active.writeConfirmed;
+    if (active.writeAt && !written) {
+      var entries = journal.pending.filter(function(item) { return item[4] === active.nonce; });
+      try {
+        var snapshot = readerSnapshotData_(config);
+        var evidence = alfortPendingEvidence_(entries, snapshot);
+        written = entries.length > 0 && entries.every(function(item) { return evidence.has(item[0]) && evidence.get(item[0]).state === 'after'; });
+      } catch (_) { /* A later authoritative read is required before any repeat. */ }
+      if (!written && Date.now() - active.writeAt < 185000) throw new Error('ALFORT_WINDOW_RECOVERY');
+    }
+    if (!observed && !active.addConfirmed && Date.now() - active.at < 185000) throw new Error('ALFORT_WINDOW_RECOVERY');
+    if (observed) {
+      try { alfortBatch_(config, [{ deleteProtectedRange: { protectedRangeId: active.id } }]); }
+      catch (_) { /* A fresh read settles an ambiguous deletion. */ }
+      if (alfortWindowProtection_(config, active, alfortWindowMetadata_(config))) throw new Error('ALFORT_WINDOW_RECOVERY');
+    }
+    if (written) journal.pending = journal.pending.filter(function(item) { return item[4] !== active.nonce; });
+    delete journal.active;
+    alfortSaveJournal_(journal);
+  } catch (_) { throw new Error('ALFORT_WINDOW_RECOVERY'); }
+}
+
+function alfortHash_(value) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(value), Utilities.Charset.UTF_8)
+    .map(function(byte) { return ('0' + (byte & 255).toString(16)).slice(-2); }).join('');
+}
+
+function alfortCommandHash_(command) {
+  return alfortHash_([command.source_key, command.order_number, command.previous_block, command.block]);
+}
+
+function alfortAttribution_(command, row, next, nonce) {
+  return [alfortHash_(command.source_key), alfortCommandHash_(command), alfortHash_([row[8], row[11]]),
+    alfortHash_(['TRUE', next]), nonce];
+}
+
+function alfortPendingEvidence_(entries, snapshot) {
+  var pending = new Map(entries.map(function(item) { return [item[0], item]; }));
+  var evidence = new Map();
+  if (!snapshot.complete || !entries.length) return evidence;
+  snapshot.values.slice(2).forEach(function(row, offset) {
+    var visit = alfortVisit_(row), index = offset + 2;
+    if (!visit.key) return;
+    var key = alfortHash_(visit.key), item = pending.get(key);
+    if (!item) return;
+    var state = 'review';
+    if (alfortUniqueVisit_(snapshot, visit.key, index) && alfortWritable_(snapshot, index)) {
+      var stateHash = alfortHash_([row[8], row[11]]);
+      if (stateHash === item[3]) state = 'after';
+      else if (stateHash === item[2]) state = 'before';
+    }
+    evidence.set(key, { row: index + 1, state: state });
+  });
+  return evidence;
+}
+
+function alfortPendingRows_(config, journal, snapshot) {
+  var evidence = alfortPendingEvidence_(journal.pending, snapshot);
+  var retained = journal.pending.filter(function(item) {
+    return !evidence.has(item[0]) || evidence.get(item[0]).state !== 'after';
+  });
+  if (retained.length !== journal.pending.length) {
+    journal.pending = retained;
+    alfortSaveJournal_(journal);
+  }
+  var expected = new Map(journal.pending.map(function(item) { return [item[0], item[1]]; }));
+  var blocked = [];
+  evidence.forEach(function(value) { if (value.state === 'review') blocked.push(value.row); });
+  return { evidence: evidence, expected: expected, blocked: blocked };
+}
+
+function alfortSameIdentities_(before, after) {
+  if (!before.complete || !after.complete || before.values.length !== after.values.length
+      || JSON.stringify(before.sheet.gridProperties) !== JSON.stringify(after.sheet.gridProperties)) return false;
+  return after.data.every(function(row, index) {
+    return index < 2 || [0, 4].every(function(column) {
+      var cell = (row.values || [])[column] || {};
+      var initial = ((before.data[index] || {}).values || [])[column] || {};
+      var input = cell.userEnteredValue || {}, value = cell.effectiveValue || {};
+      // A protected tab can still recalculate a formula from another tab.
+      // Every identity cell must be a stable literal or completely empty.
+      var literal = typeof input.stringValue === 'string' || Number.isFinite(input.numberValue) || typeof input.boolValue === 'boolean';
+      return (literal || !Object.keys(input).length) && JSON.stringify(input) === JSON.stringify(value)
+        && JSON.stringify([input, cell.formattedValue, cell.effectiveFormat])
+          === JSON.stringify([initial.userEnteredValue || {}, initial.formattedValue, initial.effectiveFormat]);
+    });
+  });
+}
+
+function alfortAutomaticSnapshot_(config, journal, before, after) {
+  var own = alfortWindowProtection_(config, journal.active, after.protections);
+  return own && alfortStrictProtection_(config, own) && alfortOwner_(config) && alfortSameIdentities_(before, after);
+}
+
+function alfortApplyAutomatic_(config, journal, initial, result, pending) {
+  var commands = alfortResultCommands_(result);
+  var response = { status: result.status, mode: result.mode, updated: 0, deferred: commands.length };
+  if (!commands.length || !config.alfortAutomatic || !alfortOwner_(config) || journal.active
+      || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
+  if (initial.protections.some(function(item) { return item.range && Object.keys(item.range).length === 1; })) return response;
+  var free = 26 - journal.pending.length;
+  var eligible = commands.filter(function(command) {
+    if (!alfortCheckRow_(initial, command) || alfortNextNote_(initial.values[command.row_number - 1][11], command) === null) return false;
+    if (pending.expected.size) {
+      var key = alfortHash_(command.source_key);
+      if (pending.expected.has(key)) return pending.evidence.has(key)
+        && pending.evidence.get(key).state === 'before' && pending.expected.get(key) === alfortCommandHash_(command);
+    }
+    if (!free) return false;
+    free--;
+    return true;
+  });
+  if (!eligible.length) return response;
+  var nonce = Utilities.getUuid().toLowerCase();
+  if (!alfortNonceValid_(nonce)) throw new Error('ALFORT_WRITE_NOT_CONFIRMED');
+  var id = 1 + (parseInt(nonce.slice(0, 8), 16) % 2147483647);
+  var protection = { protectedRangeId: id, range: { sheetId: Number(config.sheetGid) }, warningOnly: false,
+    description: alfortWindowDescription_({ nonce: nonce }), editors: { users: [config.alfortOwner], domainUsersCanEdit: false } };
+  journal.active = { id: id, nonce: nonce, at: Date.now() };
+  alfortSaveJournal_(journal);
+  try {
+    alfortBatch_(config, [{ addProtectedRange: { protectedRange: protection } }]);
+    journal.active.addConfirmed = true;
+    alfortSaveJournal_(journal);
+    var protectedSnapshot = readerSnapshotData_(config);
+    if (!alfortAutomaticSnapshot_(config, journal, initial, protectedSnapshot)
+        || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
+    eligible = eligible.filter(function(command) {
+      var index = command.row_number - 1;
+      return JSON.stringify(initial.data[index]) === JSON.stringify(protectedSnapshot.data[index]);
+    });
+    var applied = alfortApply_(config, protectedSnapshot, Object.assign({}, result, { alfort_commands: eligible }), journal);
+    response.updated = applied.updated;
+    response.deferred -= applied.updated;
+    return response;
+  } finally { alfortRecoverWindow_(config, journal); }
 }

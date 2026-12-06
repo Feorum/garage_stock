@@ -4,7 +4,8 @@ function install() {
   var config = readerConfig_();
   var snapshot = readerSnapshotData_(config);
   if (!readerIsAlfort_(config)) feedbackPrepare_(config, snapshot);
-  if (config.alfortWrite && !(snapshot.complete && alfortWindow_(config, snapshot) && alfortOwner_(config))) {
+  if (config.alfortWrite && !(snapshot.complete && alfortOwner_(config)
+      && (config.alfortAutomatic || alfortWindow_(config, snapshot)))) {
     throw new Error('ALFORT feedback requires the confirmed workbook owner and whole-tab protection.');
   }
   syncManagerOrders();
@@ -23,9 +24,12 @@ function syncManagerOrders() {
   if (!lock.tryLock(5000)) return;
   try {
     var config = readerConfig_();
+    var journal = config.alfortAutomatic ? alfortReadJournal_(config) : null;
+    if (journal && journal.active) alfortRecoverWindow_(config, journal);
     var alfort = readerIsAlfort_(config), snapshot = readerSnapshotData_(config);
     var complete = alfort && snapshot.complete;
-    var writeWindow = Boolean(complete && config.alfortWrite && alfortWindow_(config, snapshot) && alfortOwner_(config));
+    var writeWindow = Boolean(complete && config.alfortWrite && (config.alfortAutomatic || alfortWindow_(config, snapshot)) && alfortOwner_(config));
+    var pending = writeWindow && journal ? alfortPendingRows_(config, journal, snapshot) : null;
     var protocol = alfort ? (writeWindow ? 'alfort_roundtrip_v1' : complete ? 'alfort_complete_v1' : 'alfort_v1') : 'feedback_v1';
     var payload = { spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
       csv: snapshot.csv, protocol: protocol };
@@ -37,7 +41,8 @@ function syncManagerOrders() {
         payload.grid_rows = snapshot.sheet.gridProperties.rowCount;
         payload.csv_rows = snapshot.values.length;
       }
-      if (writeWindow) payload.blocked_rows = alfortBlockedRows_(snapshot);
+      if (writeWindow) payload.blocked_rows = Array.from(new Set(alfortBlockedRows_(snapshot)
+        .concat(pending ? pending.blocked : []))).sort(function(left, right) { return left - right; });
     }
     var response = UrlFetchApp.fetch(config.apiUrl, {
       method: 'post', contentType: 'application/json', followRedirects: false,
@@ -49,7 +54,9 @@ function syncManagerOrders() {
     var result = JSON.parse(response.getContentText());
     if (['checked', 'busy'].indexOf(result.status) < 0) throw new Error('READ_NOT_CONFIRMED');
     if (alfort) {
-      if (writeWindow && result.status === 'checked') return alfortApply_(config, snapshot, result);
+      if (writeWindow && result.status === 'checked') return journal
+        ? alfortApplyAutomatic_(config, journal, snapshot, result, pending)
+        : alfortApply_(config, snapshot, result);
       if (result.status === 'checked' && (result.protocol !== protocol || result.mode !== 'read_only'
           || result.diagnostic !== 'ALFORT_READ_ONLY' || 'feedback' in result || 'vehicle_choices' in result || 'alfort_commands' in result)) {
         throw new Error('ALFORT_READ_ONLY');
@@ -68,6 +75,9 @@ function syncManagerOrders() {
     }
     if (error && error.message === 'ALFORT_READ_ONLY') {
       throw new Error('ALFORT requires a read-only acknowledgement from the Owner application.');
+    }
+    if (error && error.message === 'ALFORT_WINDOW_RECOVERY') {
+      throw new Error('ALFORT temporary protection recovery is pending. The next trigger rechecks the sheet.');
     }
     throw new Error('The spreadsheet sync could not be confirmed. Check the Owner connection and Google authorization; the next trigger retries.');
   } finally { lock.releaseLock(); }
@@ -102,7 +112,8 @@ function readerConfig_() {
     secret: String(properties.getProperty('INTEGRATION_SECRET') || '').trim(),
     apiUrl: String(properties.getProperty('API_URL') || '').trim(),
     alfortOwner: String(properties.getProperty('ALFORT_OWNER_EMAIL') || '').trim().toLowerCase(),
-    alfortWrite: false
+    alfortWrite: false,
+    alfortAutomatic: false
   };
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(config.spreadsheetId) || !/^\d{1,20}$/.test(config.sheetGid)
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(config.sourceId)
@@ -110,7 +121,10 @@ function readerConfig_() {
       || !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/pull-manager-sheets\/source$/.test(config.apiUrl)) {
     throw new Error('Complete the private reader settings from the Owner application.');
   }
-  config.alfortWrite = readerIsAlfort_(config) && properties.getProperty('ALFORT_WRITE_MODE') === 'I_AND_L_V1';
+  var mode = properties.getProperty('ALFORT_WRITE_MODE');
+  config.alfortAutomatic = readerIsAlfort_(config) && mode === 'I_AND_L_WINDOW_V1'
+    && properties.getProperty('ALFORT_WINDOW_BOOK_ID') === config.spreadsheetId;
+  config.alfortWrite = config.alfortAutomatic || (readerIsAlfort_(config) && mode === 'I_AND_L_V1');
   return config;
 }
 
@@ -157,7 +171,7 @@ function readerSnapshotData_(config) {
   var notesReadAt = alfort ? new Date().toISOString() : null;
   var properties = alfort ? 'sheetId,title,gridProperties(rowCount,columnCount)' : 'sheetId';
   var writeFields = config.alfortWrite
-    ? ',merges,protectedRanges(protectedRangeId,range,namedRangeId,warningOnly,editors,requestingUserCanEdit,unprotectedRanges)' : '';
+    ? ',merges,protectedRanges(protectedRangeId,range,namedRangeId,tableId,description,warningOnly,editors,requestingUserCanEdit,unprotectedRanges)' : '';
   var snapshot = readerGoogleRead_(config, {
     ranges: range,
     fields: 'sheets(properties(' + properties + ')' + writeFields + ',data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue'
