@@ -15,6 +15,8 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         raw = buf.getvalue()
     chunks = [base64.b64encode(raw[i:i + 60]).decode('ascii') for i in range(0, len(raw), 60)]
     tasks = [make_task('W19', 'completed', 1), make_task('W09', 'completed', 2), make_task('W01', 'cancelled', 3)]
+    tasks[0]['work_name'] = 'Тонировка задней полусферы (5%,15%)'
+    tint_name = 'Тонировка задней полусферы · 15%'
     order = {**make_order(168, tasks=tasks), 'status': 'closed', 'vin': '', 'vehicle': 'S50'}
     second = {**make_order(169, 2, tasks=tasks), 'status': 'closed'}
     opened = make_order(170, 3)
@@ -70,10 +72,13 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
                 prices[0] = 1252
                 fail = ''
             expected = {t['id']: p for t, p in zip(tasks, prices)}
-            if commercial is not None:
-                mode = args['p_expected_amounts']['mode']
-                expected = {'mode': mode, 'quote': {'agreed_total_kopeks': 75000, 'allocated': expected,
-                    'listed': {t['id']: p for t, p in zip(tasks, listed)}}}
+            recorded = records.get(order_id, {})
+            mode = recorded.get('act_format', 'grouped')
+            expected = {'mode': mode, 'quote': recorded.get('pricing_snapshot') or {
+                'agreed_total_kopeks': commercial['agreed_total_kopeks'] if commercial else None,
+                'allocated': expected,
+                'listed': {t['id']: p for t, p in zip(tasks, listed if commercial else prices)},
+            }}
             if (args['p_expected_amounts'] != expected or args['p_expected_order_version'] != current_order['version']):
                 return {'error': {'code': '40001', 'message': 'Synthetic changed order or prices'}, 'data': None}
             if fail == 'number':
@@ -87,8 +92,7 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
                 value = {key[2:]: v for key, v in args.items() if key not in ('p_order_id', 'p_expected_version')}
                 records[order_id] = {**value, 'suggested_number': None, 'version': 1,
                     'customer_name': 'Тестовый заказчик', 'contractor_name': 'Тестовая мастерская'}
-            if commercial is not None:
-                records[order_id].update(pricing_snapshot=expected['quote'], act_format=mode)
+            records[order_id].update(pricing_snapshot=expected['quote'], act_format=mode)
             value = records[order_id]
             if fail == 'receipt':
                 fail = ''
@@ -146,9 +150,9 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         expect(page.get_by_role('alert')).to_contain_text('Сохранение реквизитов не подтверждено')
         first = exported_text()
         assert 'BELGEE S50' in first
-        assert '47/11' in first and '12 (двенадцать)' in first and 'BYN' not in first
-        assert first.index('1. ' + tasks[1]['work_name']) < first.index('2. ' + tasks[0]['work_name'])
-        assert '15%' in first and tasks[2]['work_name'] not in first
+        assert '47/11' in first and '12 (двенадцать)' in first
+        assert first.index('1. ' + tasks[1]['work_name'] + ' – 0,00 BYN') < first.index('2. ' + tint_name + ' – 12,52 BYN')
+        assert '(5%,15%)' not in first and first.count('15%') == 1 and tasks[2]['work_name'] not in first
         expect(form).to_have_count(0)
         documents.click()
         expect(number).to_have_value('47/11')
@@ -169,13 +173,13 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         expect(act_date).to_have_value('2026-12-02')
         expect(page.get_by_role('alert')).to_contain_text('номер уже занят')
         assert '49/12' in exported_text()
+        del records[second['id']]
         prices[1] = None
         page.reload()
         documents.click()
         expect(page.get_by_role('alert')).to_contain_text(tasks[1]['work_name'])
         expect(submit).to_be_disabled()
         assert [w['p_number'] for w in writes] == ['47/11', '47/11', '47/11', '47/11', '48/12', '49/12']
-        del records[second['id']]
         commercial = dict(agreed_total_kopeks=None, basis='catalogue', version=0, catalogue_total_kopeks=80000,
                           basis_total_kopeks=80000, internal_total_kopeks=64000)
         prices[:] = listed
@@ -188,12 +192,21 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         page.get_by_role('button', name='Сохранить условия').click()
         expect(page.get_by_role('button', name='Изменить договорную сумму заказа')).to_contain_text('750,00')
         documents.click()
-        expect(page.get_by_role('list', name='Работы в акте')).not_to_contain_text('BYN')
+        preview = page.get_by_role('list', name='Работы в акте')
+        expect(preview).to_contain_text('300,00')
+        expect(preview).to_contain_text('450,00')
+        expect(preview).to_contain_text(tint_name)
         text = exported_text()
-        assert all(task['work_name'] in text for task in tasks[:2]) and '750 (семьсот пятьдесят)' in text
-        assert not any(item in text for item in ('BYN', 'Скидка', '450,00', '300,00'))
+        assert tasks[1]['work_name'] + ' – 300,00 BYN' in text
+        assert tint_name + ' – 450,00 BYN' in text and '750 (семьсот пятьдесят)' in text
+        assert '(5%,15%)' not in text and text.count('15%') == 1 and 'Скидка' not in text
+        prices[:] = [47000, 28000]
         documents.click()
         assert exported_text() == text
+        records[second['id']]['act_format'] = 'names'
+        documents.click()
+        legacy = exported_text()
+        assert '750 (семьсот пятьдесят)' in legacy and 'BYN' not in legacy
         assert not errors and not requests, (errors, requests)
     finally:
         ctx.close()

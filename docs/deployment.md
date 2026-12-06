@@ -76,6 +76,13 @@ the completion timestamps in the database and retains earlier issued blocks so
 the next sync safely replaces the old display. The current writer expands only
 rows whose completion Notes changed; unrelated row heights remain untouched.
 
+Apply `20261206072500_grouped_act_prices.sql` before publishing the grouped
+completion-act release. New acts show work-group subtotals from the customer
+price snapshot, including negotiated allocations and explicit zero amounts.
+If the work is unpriced, fix the prices in the Owner workspace before issuing.
+Previously issued act numbers retain their original format. This migration
+does not edit existing documents or consume an act number.
+
 ## Cache and release identity
 
 The builder's `--release` option takes a full 40-character commit SHA. The workflow

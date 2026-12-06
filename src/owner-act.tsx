@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { read, type Money, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
-import { actWorkLines } from './act-amounts.js';
+import { actWorkGroups } from './act-amounts.js';
 import { actVehicleName } from './vehicle-models';
 import type { GarageClient } from './shift-model';
 import { actQuote, actJobs, downloadAct, fieldsFrom, templateBytes, type ActRecord, type ActFields, type ActFormat } from './owner-act-model';
@@ -72,11 +72,15 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
 
   const quote = record?.pricing_snapshot ?? (price ? actQuote(order, price) : null);
   const agreed = quote?.agreed_total_kopeks ?? null;
-  const layout: ActFormat = agreed == null ? 'weighted' : record?.pricing_snapshot ? record.act_format ?? 'names' : 'names';
+  // Existing numbers keep their issued format. The new format is persisted by the
+  // server so an identical re-download has the same groups and fixed prices.
+  const layout: ActFormat = record?.number ? record.act_format ?? (agreed == null ? 'weighted' : 'names') : 'grouped';
   const preview = quote ? actJobs(order, quote, layout) : [];
   const unpriced = layout === 'names' ? [] : preview.filter(job => job.kopeks == null);
   const lineTotal = preview.reduce((sum, job) => sum + (job.kopeks ?? 0), 0);
   const total = agreed ?? lineTotal;
+  const groups = actWorkGroups(preview);
+  const inconsistent = layout === 'grouped' && !unpriced.length && lineTotal !== total;
   const month = fields?.actDate.slice(5, 7) || '';
   const serial = fields?.number.split('/')[0] ?? '';
   const mismatch = Boolean(record?.number && record.number.split('/')[1] !== month);
@@ -88,7 +92,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (sending.current || !fields || !record || !price || !quote || unpriced.length || !preview.length || mismatch) return;
+    if (sending.current || !fields || !record || !price || !quote || unpriced.length || inconsistent || !preview.length || mismatch) return;
     sending.current = true;
     setBusy(true);
     setMessage('');
@@ -101,7 +105,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
         setMessage('Состав работ или цены изменились. Проверьте заказ и скачайте акт ещё раз.');
         return;
       }
-      const expectedAmounts = latest.commercial || record.pricing_snapshot
+      const expectedAmounts = layout === 'grouped' || latest.commercial || record.pricing_snapshot
         ? { mode: layout, quote: freshQuote } : freshQuote.allocated;
       const data = { ...fields, number: record.number || serial + '/' + month,
         contractNumber: fields.contractNumber.trim(), vin: fields.vin.trim(), vehicle: actVehicleName(order.vehicle, order.vehicle_group_code),
@@ -168,10 +172,13 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
             onInput={e => field('vin', e.currentTarget.value)} /></label>
         </div>
         {preview.length > 0 && <ul aria-label="Работы в акте">
-          {actWorkLines(preview).map(line => <li key={line}>{line}</li>)}
+          {groups.map(group => <li key={group.label}>{group.label}
+            {layout === 'grouped' && group.kopeks != null && <>: <strong>{money(group.kopeks)}</strong></>}
+          </li>)}
         </ul>}
         {mismatch && <p role="alert">Месяц даты должен совпадать с месяцем сохранённого номера акта.</p>}
-        {unpriced.length > 0 && <p role="alert">Укажите цену для клиента в строках работ: {unpriced.map(job => job.name).join(', ')}.</p>}
+        {unpriced.length > 0 && <p role="alert">В разделе «Цены» укажите цену для клиента: {unpriced.map(job => job.name).join(', ')}.</p>}
+        {inconsistent && <p role="alert">Суммы выполненных работ не совпадают с итогом заказа. Проверьте цены в разделе «Цены».</p>}
         {!preview.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
         {preview.length > 0 && !unpriced.length && <p>Итого по акту <strong>{money(total)}</strong></p>}
       </fieldset>
@@ -182,7 +189,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
       <button class="button" type="button" disabled={sending.current} onClick={() => close()}>Закрыть</button>
       {retryReason ? <button class="button" type="button" disabled={busy} onClick={() => void load(retryReason)}>Повторить загрузку</button>
         : record && <button type="submit" class="button button-primary"
-            disabled={busy || !price || !preview.length || Boolean(unpriced.length) || mismatch}>Скачать Word</button>}
+            disabled={busy || !price || !preview.length || Boolean(unpriced.length) || inconsistent || mismatch}>Скачать Word</button>}
     </div>
   </form>;
 }

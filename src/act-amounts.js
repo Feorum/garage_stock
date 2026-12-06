@@ -50,16 +50,30 @@ export function actPrice(kopeks) {
 }
 
 /**
- * Keep the original order within each group. W19 is the catalogue code for window tinting.
- * @param {{ name: string, workCode?: string }[]} jobs
+ * A catalogue name can list available alternatives; they are not work performed.
+ * @param {string} workName @param {number | undefined} percent
  */
-export function actWorkLines(jobs) {
-  const other = jobs.filter(job => job.workCode !== 'W19');
-  const tint = jobs.filter(job => job.workCode === 'W19');
-  return [other, tint].filter(group => group.length > 0).map((group, index) =>
-    (index + 1) + '. ' + group.map(job => job.name.trim()).join(', '));
+export function actTintName(workName, percent) {
+  const name = workName
+    .replace(/\s*\(\s*\d+\s*%(?:\s*[,/;]\s*\d+\s*%)*\s*\)/gu, '')
+    .replace(/\s*(?:[·,;–-]\s*)?\d+\s*%/gu, '')
+    .trim() || 'Тонировка';
+  return percent === 5 || percent === 15 ? name + ' · ' + percent + '%' : name;
 }
 
+/**
+ * Work headings and subtotals are shared by the preview and the Word export.
+ * A missing amount is not a gift. Sum only a fully priced group.
+ * @param {{ name: string, workCode?: string, kopeks?: number | null }[]} jobs
+ */
+export function actWorkGroups(jobs) {
+  const groups = [jobs.filter(job => job.workCode !== 'W19'), jobs.filter(job => job.workCode === 'W19')];
+  return groups.filter(group => group.length > 0).map((group, index) => {
+    const kopeks = group.some(job => job.kopeks == null) ? null : group.reduce((sum, job) =>
+      validActAmount(sum + validActAmount(job.kopeks ?? NaN)), 0);
+    return { label: (index + 1) + '. ' + group.map(job => job.name.trim()).join(', '), kopeks };
+  });
+}
 /** @param {number} kopeks */
 export function actTotal(kopeks) {
   validActAmount(kopeks);

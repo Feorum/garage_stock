@@ -1,9 +1,10 @@
 import type { Money, OwnerOrder } from './owner-model';
 import { customerPrice } from './pay-model';
+import { actTintName } from './act-amounts.js';
 import { taskName } from './shift-model';
 import type { ActDocumentData } from './act-document';
 
-export type ActFormat = 'weighted' | 'discount' | 'names';
+export type ActFormat = NonNullable<ActDocumentData['mode']>;
 export type ActQuote = {
   agreed_total_kopeks: number | null;
   listed: Record<string, number | null>;
@@ -49,7 +50,9 @@ export function actJobs(order: OwnerOrder, quote: ActQuote, mode: ActFormat) {
   const prices = mode === 'discount' ? quote.listed : quote.allocated;
   // Later omitted completions belong to the order. An issued act retains its original work list.
   return order.tasks.filter(task => task.status === 'completed' && Object.hasOwn(prices, task.id)).map(task => ({
-    id: task.id, workCode: task.work_code, name: taskName(task), kopeks: prices[task.id] ?? null,
+    id: task.id, workCode: task.work_code, name: mode === 'grouped' && task.work_code === 'W19'
+      ? actTintName(task.work_name, task.options?.tint_percent) : taskName(task),
+    kopeks: prices[task.id] ?? null,
   }));
 }
 

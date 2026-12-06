@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import JSZip from 'jszip';
-import { actPrice, actTotal, actDateLabel } from '../src/act-amounts.js';
+import { actPrice, actTotal, actDateLabel, actTintName } from '../src/act-amounts.js';
 import { actFilename, generateActDocument } from '../src/act-document.ts';
 
 const skeleton = readFileSync(new URL('fixtures/act-template.xml', import.meta.url), 'utf8');
@@ -120,6 +120,31 @@ test('ordinary works and W19 tint use consecutive service lines regardless of in
   assert.deepEqual(await jobParagraphs([tinted]), ['1. Задняя полусфера · 5%']);
   assert.deepEqual(await jobParagraphs([otherTint, tinted], 'names', 10000),
     ['1. Задняя полусфера · 15%, Задняя полусфера · 5%']);
+});
+
+test('the tint label uses only the stored selected percentage', () => {
+  const name = 'Тонировка задней полусферы (5%,15%)';
+  assert.equal(actTintName(name, 5), 'Тонировка задней полусферы · 5%');
+  assert.equal(actTintName(name + ' · 15%', 15), 'Тонировка задней полусферы · 15%');
+  assert.equal(actTintName(name, undefined), 'Тонировка задней полусферы');
+});
+
+test('grouped acts sum performed services by category and agree to the kopek', async () => {
+  const jobs = [
+    { name: 'Тонировка · 15%', workCode: 'W19', kopeks: 2701 },
+    { name: 'Капот', workCode: 'W01', kopeks: 10055 },
+    { name: 'Зеркала', workCode: 'W04', kopeks: 2400 },
+    { name: 'Подарок', workCode: 'W09', kopeks: 0 },
+  ];
+  const tpl = await fixture();
+  const grouped = { ...data, jobs, mode: 'grouped', agreedTotal: 15156 };
+  const doc = await JSZip.loadAsync(await generateActDocument(tpl, grouped));
+  const content = (await doc.file('word/document.xml').async('string')).replace(/<[^>]*>/g, '');
+  assert.match(content, /1\. Капот, Зеркала, Подарок – 124,55 BYN/);
+  assert.match(content, /2\. Тонировка · 15% – 27,01 BYN/);
+  assert.match(content, /Итого 151 .* 56 копеек/);
+  await assert.rejects(generateActDocument(tpl, { ...grouped, agreedTotal: 15155 }));
+  await assert.rejects(generateActDocument(tpl, { ...grouped, jobs: [{ ...jobs[0], kopeks: null }] }));
 });
 
 test('original Word list numbering cannot duplicate group numbers', async () => {

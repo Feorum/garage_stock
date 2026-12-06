@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { actDateLabel, actTotal, actWorkLines, validActAmount } from './act-amounts.js';
+import { actDateLabel, actPrice, actTotal, actWorkGroups, validActAmount } from './act-amounts.js';
 
 export interface ActDocumentData {
   number: string;
@@ -9,7 +9,7 @@ export interface ActDocumentData {
   vehicle: string;
   vin: string;
   jobs: { name: string; workCode?: string; kopeks: number | null }[];
-  mode?: 'weighted' | 'discount' | 'names';
+  mode?: 'weighted' | 'discount' | 'names' | 'grouped';
   agreedTotal?: number | null;
 }
 
@@ -47,7 +47,7 @@ export async function generateActDocument(template: Uint8Array, data: ActDocumen
   const listed = mode === 'names' ? null : data.jobs.reduce((sum, job) =>
     validActAmount(sum + validActAmount(job.kopeks!)), 0);
   const total = validActAmount(data.agreedTotal ?? listed!);
-  if (mode === 'weighted' && total !== listed || mode === 'discount' && (listed == null || total > listed)) {
+  if ((mode === 'weighted' || mode === 'grouped') && total !== listed || mode === 'discount' && (listed == null || total > listed)) {
     throw new Error('Проверьте договорную сумму и цены работ.');
   }
   const fields = {
@@ -82,7 +82,9 @@ export async function generateActDocument(template: Uint8Array, data: ActDocumen
   replaceSlots(prototype, { JOB_NAME: 'x', JOB_PRICE: '0' });
   const namesOnly = prototype.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g,
     (_match, open, content, close) => open + (content.includes('{{GARAGE_JOB_NAME}}') ? '{{GARAGE_JOB_NAME}}' : '') + close);
-  const jobs = actWorkLines(data.jobs).map(line => replaceSlots(namesOnly, { JOB_NAME: line }));
+  const jobs = actWorkGroups(data.jobs).map(group => mode === 'grouped'
+    ? replaceSlots(prototype, { JOB_NAME: group.label, JOB_PRICE: actPrice(group.kopeks ?? NaN) })
+    : replaceSlots(namesOnly, { JOB_NAME: group.label }));
   zip.file(documentPath, staticParts[0] + jobs.join('') + staticParts[1]);
   const buffer = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
   return new Uint8Array(buffer);
