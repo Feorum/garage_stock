@@ -533,7 +533,8 @@ function alfortAutomaticSnapshot_(config, journal, before, after) {
 function alfortApplyAutomatic_(config, journal, initial, result, pending) {
   var commands = alfortResultCommands_(result);
   var response = { status: result.status, mode: result.mode, updated: 0, deferred: commands.length };
-  if (!commands.length || !config.alfortAutomatic || !alfortOwner_(config) || journal.active
+  if (!commands.length || !config.alfortWrite || !config.alfortAutomatic || !alfortOwner_(config) || journal.active
+      || journal.book !== config.spreadsheetId || journal.gid !== config.sheetGid || journal.owner !== config.alfortOwner
       || Date.now() - Date.parse(initial.notesReadAt) > 90000) return response;
   if (initial.protections.some(function(item) { return item.range && Object.keys(item.range).length === 1; })) return response;
   var free = 26 - journal.pending.length;
@@ -567,6 +568,7 @@ function alfortApplyAutomatic_(config, journal, initial, result, pending) {
       var index = command.row_number - 1;
       return JSON.stringify(initial.data[index]) === JSON.stringify(protectedSnapshot.data[index]);
     });
+    protectedSnapshot.notesReadAt = initial.notesReadAt;
     var applied = alfortApply_(config, protectedSnapshot, Object.assign({}, result, { alfort_commands: eligible }), journal);
     response.updated = applied.updated;
     response.deferred -= applied.updated;
