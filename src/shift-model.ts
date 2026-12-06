@@ -115,6 +115,10 @@ export const participantLabel: Record<ParticipantStatus, string> = {
 export const taskLabel: Record<string, string> = {
   pending: 'Ожидает начала', in_progress: 'В работе', blocked: 'Приостановлено', completed: 'Выполнено', cancelled: 'Отменено'
 };
+export function isWrappingOperation(code: string | undefined) {
+  return code === 'OPS_PREP' || code === 'OPS_HEAT';
+}
+
 export function taskName(task: Pick<Task, 'work_name' | 'work_code' | 'options'>) {
   const tint = task.work_code === 'W19' && task.options?.tint_percent;
   return tint ? `${task.work_name} · ${tint}%` : task.work_name;

@@ -359,7 +359,7 @@ function prepareAlfortRow(item: ParsedRow, values: string[]) {
   item.issues = issues;
 }
 
-export function parseExistingSheetRows(input: unknown[][], profile: SheetProfile = 'legacy'): ParsedSheet {
+export function parseExistingSheetRows(input: unknown[][], profile: SheetProfile = 'legacy', noteRows?: ReadonlySet<number>): ParsedSheet {
   if (!Array.isArray(input) || !input.length || input.length > MAX_ROWS) throw new Error('INVALID_ROWS');
   if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_BYTES) throw new Error('CSV_TOO_LARGE');
   const grid = input.map(row => {
@@ -380,7 +380,7 @@ export function parseExistingSheetRows(input: unknown[][], profile: SheetProfile
   for (let index = alfort ? 2 : 1; index < grid.length; index++) {
     const values = Array.from({ length: MAX_COLUMNS }, (_, column) => grid[index][column] || '');
     // Notice/date-only rows and prefilled empty checkboxes have no order content.
-    if (!contentColumns.some(column => values[column] !== '')
+    if (!contentColumns.some(column => values[column] !== '') && !noteRows?.has(index + 1)
         && (!alfort || !values[8] || completion(values[8]) === false)) { ignored++; continue; }
     const source = {
       planned_date: plannedDate(values[0]), manager_label: values[2], vehicle: values[3],

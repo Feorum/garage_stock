@@ -160,6 +160,10 @@
 .order-cancel-link:hover { color: var(--danger); text-decoration: underline; }
 .custom-order-editor > button { justify-self: start; }
 .custom-order-editor > fieldset { margin: 0; min-width: 0; }
+.custom-work-group { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.custom-work-group select, .custom-work-group input { min-width: 0; max-width: 100%; }
+.custom-order-form .form-grid .custom-wrap-choice { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.custom-wrap-choice input { width: auto; }
 .order-sheet .owner-price-section { gap: .75rem; }
 @media (max-width: 600px) {
   .order-section-bar button, .order-photo-shortcut, .order-cancel-link { min-height: 44px; }

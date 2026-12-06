@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
-import { instantLabel, taskName } from './shift-model';
+import { instantLabel, isWrappingOperation, taskName } from './shift-model';
 import { useOwnerData, useResource } from './owner-data';
 import { type Money, type OwnerOrder } from './owner-model';
 import { ReviewActions, ReviewJobs } from './owner-review';
@@ -24,7 +24,7 @@ function validAmounts(snapshot: Snapshot, order: OwnerOrder) {
   if (!financials || !amount(financials.effective_total_kopeks) || !Array.isArray(financials.tasks)
       || typeof payroll?.applicable !== 'boolean') return false;
   const prices = new Map(financials.tasks.map(t => [t.task_id, t.effective_kopeks]));
-  if (!order.tasks.every(t => t.status === 'cancelled' || amount(prices.get(t.id)))) return false;
+  if (!order.tasks.every(t => t.status === 'cancelled' || isWrappingOperation(t.work_code) || amount(prices.get(t.id)))) return false;
   return !payroll.applicable || (Array.isArray(payroll.people) && payroll.people.every(p => amount(p.kopeks))
     && amount(payroll.total_kopeks) && amount(payroll.reserve_kopeks) && amount(payroll.additional_kopeks));
 }

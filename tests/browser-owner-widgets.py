@@ -45,7 +45,8 @@ def expect_cards(region, titles):
 
 def widget_tests(browser, base):
     context, page, errors, live = smoke.new_page(
-        browser, {'orders': [ACTIVE], 'customOrders': [CLOSED_CUSTOM]},
+        browser, {'orders': [ACTIVE], 'customOrders': [CLOSED_CUSTOM],
+                  'ownerPreferences': {'orderTable': {'views': [{'id': 'custom', 'name': 'Моя подборка'}]}}},
         {'width': 360, 'height': 800},
     )
     page.set_default_timeout(5000)
@@ -106,10 +107,10 @@ def widget_tests(browser, base):
     save_editor(dialog)
     expect(all_orders.get_by_text('Закрыто 1 из 2')).to_be_visible()
 
-    page.get_by_role('button', name='Создать вкладку', exact=True).click()
-    page.get_by_label('Название вкладки', exact=True).fill('Моя подборка')
-    page.get_by_role('button', name='Создать', exact=True).click()
-    expect(page.get_by_role('link', name='Моя подборка', exact=True)).to_have_attribute('aria-current', 'page')
+    expect(page.get_by_role('button', name='Создать вкладку', exact=True)).to_have_count(0)
+    page.get_by_role('navigation', name='Вкладки заказов').get_by_role('link', name='Моя подборка', exact=True).click()
+    expect(page.get_by_role('navigation', name='Вкладки заказов').get_by_role(
+        'link', name='Моя подборка', exact=True)).to_have_attribute('aria-current', 'page')
     expect(all_orders).to_have_count(0)
     expect(summary).to_have_count(0)
     _, dialog = open_editor(page)

@@ -1,7 +1,7 @@
 import type { PrivatePricing, Payout } from './pay-model';
 import type { GarageClient, Order, Task } from './shift-model';
 import { isAlfortSource } from './alfort-source';
-import { participants } from './shift-model';
+import { isWrappingOperation, participants } from './shift-model';
 import { WORKS, AVAILABLE_WORKS } from './catalogue.js';
 import { compareOrderDays, orderDay } from './order-calendar';
 
@@ -190,7 +190,7 @@ export function initialDraft({ mode, order, intake }: EditorSeed): Draft {
   return {
     fields,
     choices: tasks
-      .filter((t) => t.status !== 'cancelled' && t.work_code)
+      .filter((t) => t.status !== 'cancelled' && t.work_code && !isWrappingOperation(t.work_code))
       .map((t) => ({
         ...(mode === 'edit' ? { id: t.id } : {}),
         work_code: t.work_code!,

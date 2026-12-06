@@ -68,8 +68,9 @@ function alfortSetup({ first, second, extra, title = 'Оклейка', body, mod
     script: scripts[0], Date: clock,
     properties: { SHEET_GID: String(ALFORT_GID) },
     metadata: { sheets: [{ properties: { sheetId: ALFORT_GID, title, gridProperties: { rowCount: 978, columnCount: 26 } } }] },
-    snapshot: { sheets: [{ properties: { sheetId: ALFORT_GID }, data: [{ rowData: rows }] }] },
-    body: body || '{"status":"checked","protocol":"alfort_v1","mode":"read_only","diagnostic":"ALFORT_READ_ONLY"}',
+    snapshot: { sheets: [{ properties: { sheetId: ALFORT_GID, title, gridProperties: { rowCount: 978, columnCount: 26 } },
+      data: [{ rowData: rows }] }] },
+    body: body || '{"status":"checked","protocol":"alfort_complete_v1","mode":"read_only","diagnostic":"ALFORT_READ_ONLY"}',
   });
 }
 
@@ -82,7 +83,7 @@ test('ALFORT installs and reads without spreadsheet mutations, using a read-only
   const google = requests(calls).filter(call => call.url.includes('sheets.googleapis.com'));
   assert.ok(google.length > 0 && google.every(call => call.options.method === 'get'));
   const payload = JSON.parse(upload(calls).options.payload);
-  assert.equal(payload.protocol, 'alfort_v1');
+  assert.equal(payload.protocol, 'alfort_complete_v1');
   assert.deepEqual(payload.cell_notes, []);
   assert.equal(new Date(payload.notes_read_at).toISOString(), payload.notes_read_at);
   assert.deepEqual(payload.csv.split('\r\n').map(line => line.split(',').length), [12, 12, 12]);
@@ -121,7 +122,7 @@ test('ALFORT uploads G/H cell notes and displayed CSV from one bounded grid read
   assert.ok(google.every(call => call.options.method === 'get'));
   const gridRequest = new URL(google[1].url);
   assert.equal(gridRequest.searchParams.get('ranges'), "'Оклейка'!A1:Z978");
-  assert.match(gridRequest.searchParams.get('fields'), /values\(formattedValue,effectiveValue,userEnteredValue,note\)/);
+  assert.match(gridRequest.searchParams.get('fields'), /values\(formattedValue,effectiveValue,userEnteredValue,note,effectiveFormat\(numberFormat\)\)/);
   const payload = JSON.parse(upload(calls).options.payload);
   assert.deepEqual(payload.cell_notes, [[3, gift, tint], [5, '', 'Sparse row']]);
   assert.equal(payload.notes_read_at, startsAt);
@@ -153,7 +154,7 @@ test('ALFORT trigger upload reaches the bound notes capture through the Edge sou
           sheet_gid: args.p_sheet_gid, lease_token: '22222222-2222-4222-8222-222222222222',
           credential: args.p_secret, adapter: 'alfort_v1', version: 1, state: {} });
       }
-      if (rpc === 'garage_capture_alfort_notes') {
+      if (rpc === 'garage_capture_alfort_complete') {
         captured = args;
         return Response.json({ version: args.p_expected_version, owner_managed_rows: [], owner_managed_keys: [] });
       }
@@ -166,7 +167,7 @@ test('ALFORT trigger upload reaches the bound notes capture through the Edge sou
   }));
   assert.equal(result.status, 200);
   assert.equal((await result.json()).diagnostic, 'ALFORT_READ_ONLY');
-  assert.equal(rpcNames[1], 'garage_capture_alfort_notes');
+  assert.equal(rpcNames[1], 'garage_capture_alfort_complete');
   assert.equal(captured.p_notes_read_at, JSON.parse(request.options.payload).notes_read_at);
   assert.deepEqual(captured.p_rows.map(row => [row.row_number, row.raw.tint, row.raw.tint_note, row.raw.completion]),
     [[3, '', gift, 'TRUE']]);

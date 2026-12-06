@@ -3,13 +3,19 @@ import type { Client } from './workspace-types';
 
 type DeletionResult = { order_id: string; photo_paths?: string[] };
 
-export function confirmOrderDeletion(vehicle: string) {
+export function confirmOrderDeletion(vehicle: string, retain = false) {
+  if (retain) return window.confirm('Убрать заказ «' + vehicle + '» из рабочего списка? В таблице Google ничего не изменится. Снимок строки, работы, документы и расчёты сохранятся.');
   return window.confirm('Удалить заказ «' + vehicle + '» навсегда? Работы, расчёты, выплаты, документы, заметки и фотографии заказа будут удалены. Отдельные записи в финансовом журнале сохранятся.');
 }
 
-export async function deleteOrder(client: Client, id: string, custom: boolean, version: number, requestId: string) {
+export async function deleteOrder(client: Client, id: string, custom: boolean, version: number, requestId: string, retain = false) {
   if (!navigator.onLine) throw new Error('Offline');
   const args = { p_order_id: id, p_custom: custom, p_expected_version: version, p_request_id: requestId };
+  if (retain) {
+    const receipt = await read<DeletionResult>(client, 'garage_delete_order', args);
+    if (receipt?.order_id !== id) throw new Error('Unconfirmed order removal');
+    return;
+  }
   let lastBatch: string | undefined;
   for (;;) {
     const result = await read<DeletionResult>(client, 'garage_permanently_delete_order', args);

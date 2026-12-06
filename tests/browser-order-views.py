@@ -4,7 +4,6 @@ import argparse
 import csv
 import importlib.util
 from pathlib import Path
-import re
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -30,8 +29,15 @@ def run(args):
         try:
             prices = [{'order_id': item['id'], 'tasks': [{'task_id': item['tasks'][0]['id'], 'net_kopeks': amount}]}
                       for item, amount in [(first, 100000), (second, 900), (last, 0)]]
+            saved_views = [
+                {'id': 'intake', 'name': 'Приёмка',
+                 'columns': ['vin', 'vehicle', 'date', 'people', 'phase', 'amount', 'colour', 'source']},
+                {'id': 'hidden', 'name': 'п', 'columns': ['vehicle']},
+                {'id': 'preserved', 'name': 'Проверка', 'columns': ['date', 'vehicle']},
+            ]
             context, page, errors, live = garage.smoke.new_page(browser,
-                {'orders': [first, second, last], 'customOrders': [custom], 'reviewPrices': prices})
+                {'orders': [first, second, last], 'customOrders': [custom], 'reviewPrices': prices,
+                 'ownerPreferences': {'orderTable': {'views': saved_views}}})
             url = base + '/index.html#orders'
             page.goto(url)
             garage.smoke.ready(page, 'Test Owner')
@@ -54,13 +60,17 @@ def run(args):
             expect(rows.nth(0)).to_contain_text('Автомобиль 2')
             expect(rows.nth(3)).to_contain_text('Кастомная машина')
 
-            journal.get_by_role('button', name='Создать вкладку').click()
-            title = journal.get_by_role('textbox', name='Название вкладки')
-            title.fill('Приёмка')
-            journal.get_by_role('button', name='Создать', exact=True).click()
+            expect(journal.get_by_role('button', name='Создать вкладку', exact=True)).to_have_count(0)
+            expect(page.get_by_role('link', name='п', exact=True)).to_have_count(0)
+            expect(tabs.get_by_role('link', name='Проверка', exact=True)).to_be_visible()
+            page.goto(url + '?view=hidden')
+            expect(page).to_have_url(url)
+            expect(tabs.get_by_role('link', name='Основная', exact=True)).to_have_attribute('aria-current', 'page')
+            tabs.get_by_role('link', name='Приёмка').click()
             expect(tabs.get_by_role('link', name='Приёмка')).to_have_attribute('aria-current', 'page')
-            view_url = page.url
-            assert re.fullmatch(re.escape(url) + r'\?view=[a-f0-9-]+', view_url)
+            view_url = url + '?view=intake'
+            expect(page).to_have_url(view_url)
+            title = journal.get_by_role('textbox', name='Название вкладки')
 
             journal.get_by_role('button', name='Столбцы', exact=True).click()
             panel = journal.locator('#od-column-settings')
@@ -117,6 +127,14 @@ def run(args):
             journal.locator('.od-view-editor').get_by_role('button', name='Удалить вкладку').click()
             expect(page).to_have_url(url)
             expect(tabs.get_by_role('link', name='Приёмка и осмотр')).to_have_count(0)
+            expect(tabs.get_by_role('link', name='Проверка', exact=True)).to_be_visible()
+            saved = page.evaluate('''() => Object.keys(localStorage)
+                .filter(key => key.startsWith('fixture-preferences-'))
+                .map(key => JSON.parse(localStorage[key]).orderTable.views)[0]''')
+            assert saved == [{'id': 'hidden', 'name': 'п', 'columns': ['vehicle'],
+                              'sort': {'column': 'vehicle', 'direction': 'asc'}},
+                             {'id': 'preserved', 'name': 'Проверка', 'columns': ['date', 'vehicle'],
+                              'sort': {'column': 'date', 'direction': 'asc'}}], saved
 
             page.goto(url + '?week=2026-11-23&metric=works')
             works = page.get_by_role('region', name='Работы', exact=True)

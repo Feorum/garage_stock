@@ -15,7 +15,10 @@ const MAX_CSV_BYTES = 2 * 1024 * 1024;
 const MAX_SAVED_REVIEWS = 2000;
 const MAX_CELL_NOTES_BYTES = 512 * 1024;
 const MAX_CELL_NOTES_ROWS = 4998; // The 5000-row grid includes two header rows.
-const READER_KEYS = ['spreadsheet_id', 'sheet_gid', 'csv', 'protocol', 'cell_notes', 'notes_read_at'];
+const ALFORT_COMPLETE = 'alfort_complete_v1';
+const ALFORT_ROUNDTRIP = 'alfort_roundtrip_v1';
+const READER_PROTOCOLS = ['feedback_v1', ALFORT_PROFILE, ALFORT_COMPLETE, ALFORT_ROUNDTRIP];
+const READER_KEYS = ['spreadsheet_id', 'sheet_gid', 'csv', 'protocol', 'cell_notes', 'notes_read_at', 'date_displays', 'blocked_rows', 'grid_rows', 'csv_rows'];
 
 function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -51,6 +54,34 @@ function readAlfortCellNotes(input: { csv: string; cell_notes?: unknown; notes_r
     byRow.set(note[0], [note[1], note[2]]);
   }
   return { grid, byRow, readAt };
+}
+
+function readAlfortComplete(input: any, grid: string[][]) {
+  const identityError = /^#(?:REF!|N\/A|VALUE!|ERROR!|NAME\?|DIV\/0!|NUM!|NULL!)/i;
+  if (!Number.isInteger(input.grid_rows) || input.grid_rows < 2 || input.grid_rows > 5000
+      || input.csv_rows !== grid.length || grid.length < 2 || grid.length > input.grid_rows
+      || grid.slice(2).some(row => [0, 4].some(column => identityError.test((row[column] || '').trim())))) {
+    throw new Error('INCOMPLETE_ALFORT_GRID');
+  }
+  if (!Array.isArray(input.date_displays) || input.date_displays.length > MAX_CELL_NOTES_ROWS) throw new Error('INVALID_DATES');
+  const dateDisplays = new Map<number, string>();
+  for (const date of input.date_displays) {
+    if (!Array.isArray(date) || date.length !== 2 || !Number.isInteger(date[0]) || date[0] < 3 || date[0] > grid.length
+        || dateDisplays.has(date[0]) || typeof date[1] !== 'string' || date[1].length > 256
+        || /[\u0000\uD800-\uDFFF]/u.test(date[1]) || !/^\d{4}-\d{2}-\d{2}$/.test(grid[date[0] - 1][0])) {
+      throw new Error('INVALID_DATES');
+    }
+    dateDisplays.set(date[0], date[1]);
+  }
+  const blockedRows = new Set<number>();
+  if (input.protocol === ALFORT_ROUNDTRIP) {
+    if (!Array.isArray(input.blocked_rows) || input.blocked_rows.length > MAX_CELL_NOTES_ROWS) throw new Error('INVALID_WRITE_ROWS');
+    for (const row of input.blocked_rows) {
+      if (!Number.isInteger(row) || row < 3 || row > grid.length || blockedRows.has(row)) throw new Error('INVALID_WRITE_ROWS');
+      blockedRows.add(row);
+    }
+  } else if ('blocked_rows' in input) throw new Error('INVALID_WRITE_ROWS');
+  return { dateDisplays, blockedRows };
 }
 
 function mergedReviews(previous: any[], current: any[]) {
@@ -142,7 +173,8 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
     let body = '';
     let input: any = {};
     let cellNotes: ReturnType<typeof readAlfortCellNotes> | undefined;
-    const bodyLimit = readerRoute ? MAX_CSV_BYTES + MAX_CELL_NOTES_BYTES : 1024;
+    let completeSnapshot: ReturnType<typeof readAlfortComplete> | undefined;
+    const bodyLimit = readerRoute ? MAX_CSV_BYTES + MAX_CELL_NOTES_BYTES + 256 * 1024 : 1024;
     try {
       if (Number(request.headers.get('Content-Length') || 0) > bodyLimit) return reply({ status: 'invalid_request' }, 400);
       const reader = request.body?.getReader();
@@ -163,19 +195,22 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       input = body.trim() ? JSON.parse(body) : {};
       if (typeof input !== 'object' || input === null || Array.isArray(input)
           || (readerRoute ? Object.keys(input).some(key => !READER_KEYS.includes(key))
-            || ('protocol' in input && !['feedback_v1', ALFORT_PROFILE].includes(input.protocol))
+            || ('protocol' in input && !READER_PROTOCOLS.includes(input.protocol))
             || typeof input.spreadsheet_id !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(input.spreadsheet_id)
             || typeof input.csv !== 'string'
             || typeof input.sheet_gid !== 'string' || !/^\d{1,20}$/.test(input.sheet_gid)
             || new TextEncoder().encode(input.csv).length > MAX_CSV_BYTES : Object.keys(input).length !== 0)) {
         return reply({ status: 'invalid_request' }, 400);
       }
-      if ('cell_notes' in input || 'notes_read_at' in input) {
-        if (input.protocol !== ALFORT_PROFILE || sheetProfile(input.sheet_gid) !== ALFORT_PROFILE) {
+      const complete = input.protocol === ALFORT_COMPLETE || input.protocol === ALFORT_ROUNDTRIP;
+      if (complete || 'cell_notes' in input || 'notes_read_at' in input) {
+        if ((!complete && input.protocol !== ALFORT_PROFILE) || sheetProfile(input.sheet_gid) !== ALFORT_PROFILE) {
           return reply({ status: 'invalid_request' }, 400);
         }
         cellNotes = readAlfortCellNotes(input);
       }
+      if (complete) completeSnapshot = readAlfortComplete(input, cellNotes!.grid);
+      else if (['date_displays', 'blocked_rows', 'grid_rows', 'csv_rows'].some(field => field in input)) return reply({ status: 'invalid_request' }, 400);
     } catch { return reply({ status: 'invalid_request' }, 400); }
 
     let feeds: any[];
@@ -191,6 +226,8 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
 
     let checked = 0, failed = 0;
     let feedback: Awaited<ReturnType<typeof publicFeedback>> = [];
+    let alfortCommands: unknown[] = [];
+    const alfortWriteRequested = readerRoute && input.protocol === ALFORT_ROUNDTRIP;
     const feedbackRequested = readerRoute && input.protocol === 'feedback_v1';
     let readerDiagnostic: string | null = null;
     let readerProfileError: string | null = null;
@@ -215,7 +252,8 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         try { parsed = parseExistingSheetCsv(input.csv, ALFORT_PROFILE); }
         catch { profileError = 'ALFORT_FEEDBACK_DISABLED'; }
       }
-      const modeSummary = alfort ? { alfort_read_only: 1 } : {};
+      const alfortWrite = alfort && alfortWriteRequested && completeSnapshot;
+      const modeSummary = alfort ? { alfort_read_only: alfortWrite ? 0 : 1, ...(completeSnapshot ? { alfort_roundtrip: alfortWrite ? 1 : 0 } : {}) } : {};
       const previousSummary = { ...(feed.summary || {}), ...modeSummary };
       if (alfort) {
         delete previousSummary.feedback_confirmed;
@@ -240,16 +278,17 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
         }), version) : [];
         if (!parsed && csv !== null) {
           try {
-            parsed = cellNotes ? parseExistingSheetRows(cellNotes.grid, profile)
+            parsed = cellNotes ? parseExistingSheetRows(cellNotes.grid, profile, completeSnapshot && new Set(cellNotes.byRow.keys()))
               : feedbackEnabled ? normalizeFeedbackCsv(csv, issued) : parseExistingSheetCsv(csv, profile);
           } catch { errorCode = 'SHEET_FORMAT_CHANGED'; }
         }
         // Capture free writing privately before any new or replayed delivery.
         // These row bindings apply only to this exact parsed observation.
-        const capture = cellNotes ? 'garage_capture_alfort_notes' : 'garage_capture_manager_rows';
+        const capture = completeSnapshot ? 'garage_capture_alfort_complete'
+          : cellNotes ? 'garage_capture_alfort_notes' : 'garage_capture_manager_rows';
         const bindings = parsed ? ownerBindings(await rpc(capture, {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token,
-          p_expected_version: version, p_rows: intakeRows(parsed, cellNotes?.byRow),
+          p_expected_version: version, p_rows: intakeRows(parsed, cellNotes?.byRow, completeSnapshot?.dateDisplays),
           ...(cellNotes && { p_notes_read_at: cellNotes.readAt }),
         }), version, parsed) : {};
         const result = await runFeed(feed, parsed, {
@@ -284,7 +323,43 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
           feedbackHealth = feedbackSummary(csv!, feedback);
         }
         if (readerRoute && alfort) readerDiagnostic = errorCode;
-        const review = parsed ? result.review : mergedReviews(feed.review || [], result.review);
+        let review = parsed ? result.review : mergedReviews(feed.review || [], result.review);
+        const reportRows = new Set<number>();
+        if (parsed && alfortWrite) {
+          const issued = await rpc('garage_alfort_completion_commands', {
+            p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
+            p_rows: parsed.rows.map(row => ({ row_number: row.row_number, source_key: row.source_key,
+              vin: row.source_key ? row.source.vin : row.source.vin.normalize('NFKC').replace(/[\s\-‐‑‒–—−]/g, ''),
+              notes: row.raw.notes, checked: row.source.completed,
+              blocked: alfortWrite.blockedRows.has(row.row_number) })),
+          });
+          if (issued?.version !== version || !Array.isArray(issued.commands) || issued.commands.length > 20
+              || !Array.isArray(issued.review) || !Array.isArray(issued.confirmed_rows)
+              || issued.confirmed_rows.length !== issued.confirmed || !Number.isSafeInteger(issued.waiting)
+              || issued.confirmed_rows.some((row: number) => !parsed!.rows.some(item => item.row_number === row && item.source.completed === true))) {
+            throw new Error('Unconfirmed ALFORT feedback');
+          }
+          alfortCommands = issued.commands;
+          for (const row of issued.confirmed_rows) reportRows.add(row);
+          feedbackHealth = { alfort_reports_confirmed: issued.confirmed, alfort_reports_waiting: issued.waiting };
+          review = mergedReviews(issued.review, review);
+        } else if (parsed && alfort) {
+          // Day-to-day Manager access can resume after the exclusive window.
+          // Keep the most recent report review available during read-only polls.
+          const pendingReview = (feed.review || []).flatMap((item: any) => {
+            const codes = item.reason_codes.filter((code: string) => code.startsWith('ALFORT_REPORT_'));
+            const matching = item.source_key && parsed!.rows.filter(row => row.source_key === item.source_key);
+            return codes.length && matching?.length === 1
+              ? [{ ...item, row_number: matching[0].row_number, reason_codes: codes }] : [];
+          });
+          review = mergedReviews(pendingReview, review);
+          for (const key of ['alfort_reports_confirmed', 'alfort_reports_waiting']) {
+            if (Number.isSafeInteger(feed.summary?.[key])) feedbackHealth[key] = feed.summary[key];
+          }
+        }
+        if (reportRows.size) review = review.map(item => reportRows.has(item.row_number)
+          ? { ...item, reason_codes: item.reason_codes.filter((code: string) => code !== 'SOURCE_MARKED_COMPLETED') } : item)
+          .filter(item => item.reason_codes.length);
         const committed = await rpc('garage_commit_sheet_pull', {
           p_source_id: feed.source_id, p_lease_token: feed.lease_token, p_expected_version: version,
           p_state: durableState, p_summary: parsed ? { ...result.summary, ...feedbackHealth, ...modeSummary } : { ...previousSummary, ...result.summary },
@@ -307,8 +382,12 @@ export function createPullHandler({ supabaseUrl, serviceRoleKey, schedulerSecret
       ...(readerAlfort ? {
         // An empty array short-circuits the installed writer. Never attach
         // vehicle choices or derive this literal from database feedback.
-        ...(feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback: [] } : { protocol: ALFORT_PROFILE }),
-        mode: 'read_only', diagnostic: readerProfileError || readerDiagnostic || 'ALFORT_READ_ONLY' }
+        ...(alfortWriteRequested && !failed ? { protocol: ALFORT_ROUNDTRIP, mode: 'read_write',
+          diagnostic: 'ALFORT_WRITE_WINDOW', alfort_commands: alfortCommands } : {
+          ...(feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback: [] }
+            : { protocol: completeSnapshot ? input.protocol : ALFORT_PROFILE }),
+          mode: 'read_only', diagnostic: readerProfileError || readerDiagnostic || 'ALFORT_READ_ONLY',
+        }) }
         : readerProfileError ? { diagnostic: readerProfileError }
         : feedbackRequested && !failed ? { protocol: 'feedback_v1', feedback,
           vehicle_choices: managerVehicleChoices.map(model => model.label) } : {}) },

@@ -103,6 +103,10 @@ export function readOrderTableSettings(value: unknown): OrderTableSettings {
   return { main: readLayout(value.main), views, workSort: readSort(value.workSort, workColumnIds, 'date') };
 }
 
+export function isVisibleOrderView(view: OrderView) {
+  return view.name !== 'п';
+}
+
 export function withOrderColumns(layout: OrderLayout, columns: OrderColumn[]): OrderLayout {
   return { columns, sort: readSort(layout.sort, columns, columns.includes('date') ? 'date' : columns[0]) };
 }

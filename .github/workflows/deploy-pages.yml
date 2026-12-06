@@ -97,6 +97,7 @@ jobs:
           bash tests/run-feedback-tests.sh
           python tests/test-order-photos.py
           python tests/test-team-workflow.py --directory dist --chromium "$CHROMIUM"
+          python tests/test-alfort.py --directory dist --chromium "$CHROMIUM"
       - name: Identify the verified build manifest
         id: manifest
         run: echo "sha256=$(sha256sum dist/release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

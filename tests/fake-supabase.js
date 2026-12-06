@@ -247,7 +247,7 @@ export function createClient() {
     if (name === 'garage_owner_preferences' || name === 'garage_save_owner_preference') {
       if (!owner) return errorResult('Owner access required.', '42501');
       const key = 'fixture-preferences-' + user.id;
-      const values = JSON.parse(localStorage.getItem(key) || '{}');
+      const values = JSON.parse(localStorage.getItem(key) || JSON.stringify(fixture.ownerPreferences || {}));
       if (name === 'garage_owner_preferences') return { data: values, error: null };
       if (args.p_owner_id !== user.id) return errorResult('Owner access required.', '42501');
       values[args.p_key] = args.p_value;

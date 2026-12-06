@@ -6,7 +6,7 @@ import { installRussianValidation } from './locale.js';
 import type { Section as ShiftSection } from './shift-model';
 import { MechanicBoard } from './mechanic-board';
 import { OwnerOrderDialog, OwnerReviewCount, OwnerWorkspace, TabWidgets } from './owner-workspace';
-import { orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
+import { isVisibleOrderView, orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
 import { OwnerData } from './owner-data';
 import { OwnerQuickAccess } from './owner-quick-access';
@@ -130,11 +130,20 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
   const route = resolveRoute(profile.role, hash);
   const drawer = profile.role === 'admin' && isOwnerOrderDetail(route.id, route.record);
   const visibleRoute = drawer ? resolveRoute(profile.role, origin) : route;
-  const [savedTables] = useOwnerPreference('orderTable', orderTableDefaults);
-  const views = readOrderTableSettings(savedTables).views;
+  const [savedTables, , tablesReady] = useOwnerPreference('orderTable', orderTableDefaults);
+  const savedViews = readOrderTableSettings(savedTables).views;
+  const views = savedViews.filter(isVisibleOrderView);
   const view = visibleRoute.id === 'orders' && !visibleRoute.record
     ? views.find(v => v.id === new URLSearchParams(visibleRoute.query).get('view')) : undefined;
   const pageLabel = view?.name || visibleRoute.label;
+  useEffect(() => {
+    if (!tablesReady || profile.role !== 'admin' || route.id !== 'orders' || route.record) return;
+    const params = new URLSearchParams(route.query);
+    const requestedView = savedViews.find(tab => tab.id === params.get('view'));
+    if (!requestedView || isVisibleOrderView(requestedView)) return;
+    params.delete('view');
+    location.replace(orderViewHref() + (params.size ? '?' + params : ''));
+  }, [tablesReady, hash, savedTables]);
   useEffect(() => {
     const net = () => setOnline(navigator.onLine);
     const restored = (event: PageTransitionEvent) => { if (event.persisted) void auth.refresh(true); };

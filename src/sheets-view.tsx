@@ -31,6 +31,9 @@ export interface Source {
     feedback_confirmed?: number;
     feedback_pending?: number;
     alfort_read_only?: number;
+    alfort_roundtrip?: number;
+    alfort_reports_confirmed?: number;
+    alfort_reports_waiting?: number;
   };
 }
 interface Review {
@@ -93,11 +96,11 @@ function ReaderSetup({ setup, close }: { setup: Setup; close: () => void }) {
         моделей в столбец D и записывает результаты работ в столбцы I и J.
       </p>}
       <ol>
-        <li>Создайте отдельный закрытый проект Google Apps Script.</li>
+        <li>Откройте существующий закрытый проект Google Apps Script. Если его ещё нет, создайте новый.</li>
         <li>
           {alfort
             ? <>Скопируйте <code>Code.gs</code> загрузчика GPT ALFORT с поддержкой заметок G и H.
-              Используйте <code>appsscript.alfort.json</code> как манифест <code>appsscript.json</code>.</>
+              Используйте <code>appsscript.alfort.json</code> как манифест <code>appsscript.json</code>. Для обратной записи нужна отдельная настройка и проверка прав на тестовой копии.</>
             : 'Скопируйте файлы Code.gs, Feedback.gs и манифест из инструкции, затем добавьте функцию настройки ниже.'}
         </li>
         <li>
@@ -300,8 +303,11 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
             <article key={keyOf(source)} class="sheet-source-card" data-source-id={keyOf(source)}>
               <h3>{source.name}</h3>
               <span class="tag">{state}</span>
-              {alfort && <p data-alfort-read-only>
-                GPT ALFORT · только чтение A:L. Обратная запись отключена. Столбец J содержит место.
+              {alfort && (summary?.alfort_roundtrip === 1
+                ? <p>Последний обмен разрешал запись готовности в I и отчёта в L.</p>
+                : <p data-alfort-read-only>GPT ALFORT · только чтение A:L. При последнем обмене запись была отключена.</p>)}
+              {alfort && Number.isInteger(summary?.alfort_reports_confirmed) && <p>
+                Подтверждено отчётов в таблице {summary?.alfort_reports_confirmed}. Ожидают сверки {summary?.alfort_reports_waiting ?? 0}.
               </p>}
               {alfort && source.last_error_code === 'ALFORT_FEEDBACK_DISABLED' && <p role="status">
                 Установленная версия загрузчика запрашивает запись. Для импорта нужен загрузчик GPT ALFORT с чтением A:L.

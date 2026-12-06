@@ -3,7 +3,7 @@ import { ExecutorMarker } from './executor-marker';
 import { formatOrderDay, orderDay, weekdayClass } from './order-calendar';
 import { errorText, isConflict, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
-import { participants, taskName } from './shift-model';
+import { isWrappingOperation, participants, taskName } from './shift-model';
 import type { Client } from './workspace-types';
 import { uncertainWrite } from './workspace-rpc';
 import './owner-review.css';
@@ -187,7 +187,7 @@ export function ReviewJobs({ order, rates, loadingPrices }: {
                 : <small>{task.working_name || 'Исполнитель не указан'}</small>}
             </div>
           </div>
-          <span class="owner-review-amount">{displayPrice(amounts.get(task.id), loadingPrices)}</span>
+          {!isWrappingOperation(task.work_code) && <span class="owner-review-amount">{displayPrice(amounts.get(task.id), loadingPrices)}</span>}
         </li>;
       })}
     </ul> : <p class="owner-review-no-jobs">Выполненных работ пока нет.</p>}

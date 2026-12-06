@@ -5,7 +5,7 @@ import { PayHistory } from './pay';
 import { TaskPricing } from './owner-pricing';
 import { TaskManagement, type TaskManagementProps } from './owner-task-management';
 import { statusText, type Money, type TaskPrice } from './owner-model';
-import { participants, participantLabel, taskName, instantLabel, type GarageClient } from './shift-model';
+import { isWrappingOperation, participants, participantLabel, taskName, instantLabel, type GarageClient } from './shift-model';
 import { ExecutorMarker } from './executor-marker';
 
 type JobProps = TaskManagementProps & {
@@ -66,6 +66,7 @@ function OrderJob(props: JobProps) {
         setPanel(target);
       }}>{compact}</button>;
   }
+  const operational = isWrappingOperation(task.work_code);
   const unavailable = loaded ? 'Не указана' : '—';
   return <tbody data-task-id={task.id}>
     <tr class={'order-job' + (cancelled ? ' is-cancelled' : '')}>
@@ -83,14 +84,14 @@ function OrderJob(props: JobProps) {
       </th>
       <td data-column="catalogue" hidden={editingPayout}>
         <span class="job-column-label" aria-hidden="true">По прайсу</span>
-        <span class="job-amount">{catalogue == null ? cancelled ? '—' : unavailable : money(catalogue)}</span>
+        <span class="job-amount">{operational || cancelled ? '—' : catalogue == null ? unavailable : money(catalogue)}</span>
       </td>
       <td data-column="customer" hidden={editingPayout}>
         <span class="job-column-label" aria-hidden="true">Для клиента</span>
         {!cancelled && price?.private_version != null
           ? <TaskPricing inline client={client} taskId={task.id} value={price}
               reload={async () => { await refreshPrice(); }} />
-          : <span class="job-amount">{cancelled ? '—' : priceForCustomer == null ? unavailable : money(priceForCustomer)}</span>}
+          : <span class="job-amount">{operational || cancelled ? '—' : priceForCustomer == null ? unavailable : money(priceForCustomer)}</span>}
         {cancelled && <small>Исключена из итога</small>}
       </td>
       <td data-column="payout" colSpan={editingPayout ? 3 : undefined} class={editingPayout ? 'job-payout-edit' : undefined}>
@@ -114,7 +115,8 @@ function OrderJob(props: JobProps) {
             {payAmount == null ? 'Распределить' : money(payAmount)}
           </button> : <span class="job-amount">{payAmount == null ? payout?.order_payroll ? 'По заказу' : payout ? 'Нет ставки' : '—' : money(payAmount)}</span>}
           {payout && !allocated && payAmount != null && <small>По ставке</small>}
-          {!payout && !cancelled && <small>{task.status === 'completed' ? (loaded ? 'Нет расчёта' : '') : 'После выполнения'}</small>}
+          {!operational && !payout && !cancelled && <small>{task.status === 'completed' ? (loaded ? 'Нет расчёта' : '') : 'После выполнения'}</small>}
+          {operational && !cancelled && <small>В расчёте заказа</small>}
           {shares?.map(s => <small key={s.mechanic_id}>{s.name} · {money(s.kopeks)}</small>)}
           {payout?.order_payroll && <a class="job-link" href={'#orders/' + encodeURIComponent(order.id) + '/payroll'}>К расчёту заказа</a>}
           {allocated && payout?.version != null && control('history', 'История изменений', 'История')}

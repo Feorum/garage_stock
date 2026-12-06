@@ -134,7 +134,7 @@ select public.alfort_test_assert(
   and not has_function_privilege('anon','public.garage_capture_alfort_notes(uuid,uuid,integer,jsonb,timestamptz)','execute'),
   'Browser can access source projections only through the authorized public RPC');
 select order_id as order_id from public.garage_sheet_orders where source_id=:'alfort_source' \gset
-select id as order_task from public.garage_order_tasks where order_id=:'order_id' \gset
+select id as order_task from public.garage_order_tasks where work_code='W09' and order_id=:'order_id' \gset
 savepoint second_admin;
 update public.profiles set role='admin' where id=:'alfort_other';
 set local role authenticated;
@@ -186,7 +186,7 @@ select public.garage_check_work(:'order_task',gen_random_uuid()) as checked_work
 reset role;
 
 select public.garage_sheet_hash(jsonb_build_array(to_jsonb(o),to_jsonb(t),to_jsonb(f))::text) as work_before
-  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id
+  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id and t.work_code='W09'
   left join public.garage_task_financials f on f.task_id=t.id where o.id=:'order_id' \gset
 select count(*) as payroll_before from garage_payroll.revisions \gset
 
@@ -223,7 +223,7 @@ select id,version from public.garage_manager_intake where source_id=:'alfort_sou
   and original_source_key like '%0555' \gset duplicate_
 select public.alfort_test_assert((select count(*)=:'payroll_before' from garage_payroll.revisions)
   and (select public.garage_sheet_hash(jsonb_build_array(to_jsonb(o),to_jsonb(t),to_jsonb(f))::text)=:'work_before'
-  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id
+  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id and t.work_code='W09'
   left join public.garage_task_financials f on f.task_id=t.id where o.id=:'order_id'),
   'Reordering, I/J/K/L edits, historical rows and duplicates preserve app work, price and payouts');
 
@@ -299,7 +299,7 @@ select public.alfort_test_assert(exists(select from jsonb_array_elements(public.
 reset role;
 select public.alfort_test_assert((select count(*)=:'payroll_before' from garage_payroll.revisions)
   and (select public.garage_sheet_hash(jsonb_build_array(to_jsonb(o),to_jsonb(t),to_jsonb(f))::text)=:'work_before'
-  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id
+  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id and t.work_code='W09'
   left join public.garage_task_financials f on f.task_id=t.id where o.id=:'order_id'),
   'Capturing, clearing and reordering notes leaves the visit, work, price and payouts intact');
 

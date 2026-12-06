@@ -33,30 +33,87 @@ default Apps Script Cloud project. If you use a standard Cloud project, enable
 the Google Sheets API there too. Complete the settings shown in the Owner app
 for this tab before running `install()` in the authorized project.
 
-The reader requests `alfort_v1` and requires an `ALFORT_READ_ONLY` acknowledgement.
-This profile makes zero spreadsheet changes, including during setup. In
-particular, I remains the source checkbox and J:L remain Manager inputs. The
-legacy feedback response and vehicle dropdown updates apply only to the
-verified A:J profile. Already scheduled `feedback_v1` readers can deliver
-a verified A:L snapshot. The server responds with an empty command list,
-no vehicle choices and `ALFORT_READ_ONLY`. A layout mismatch is rejected
-with `ALFORT_FEEDBACK_DISABLED`. Never run the old installer on ALFORT.
+The reader normally requests `alfort_complete_v1` and requires an
+`ALFORT_READ_ONLY` acknowledgement. It reads the whole supported grid, preserves
+G/H cell notes and sends the observed and allocated row counts. If A is a
+native whole-day Sheets date, the reader uses its serial and DATE format for
+the visit date and also preserves the displayed A value. Text dates without a
+year require Owner review. An error in A or E prevents certification of a
+complete snapshot. B can contain an error.
 
-The ALFORT reader captures G/H cell notes and displayed A:L values in the same
-Google Sheets grid response. Its `alfort_v1` upload includes a UTC
-`notes_read_at` timestamp taken before that request and `cell_notes` entries
-of the form `[physical row number, wrapping note, tint note]`. An empty list
-records that the snapshot contains no G/H notes. Older uploads that omit both
-fields retain the previous notes. G/H notes are recorded as source details
-alongside the displayed cell values.
-Deploy the matching database migration and Edge Function before updating
-`Code.gs` in an existing reader project.
+The `alfort_v1` protocol still accepts compatible A:L readers. An older
+`feedback_v1` reader with a valid A:L layout receives `feedback: []` with no
+vehicle commands. Older or uncertified uploads never establish a missing VIN
+and do not receive ALFORT writes. Deploy the migrations and Edge Function
+before replacing the existing private reader script.
 
 The Owner can reconcile unrecognized work and historical rows. Automatic
 publication requires a unique source visit and exact, compatible catalogue
 selections. Source checkmarks are recorded separately from execution. Rows
 observed as historical cannot create new work. Edits to weekday, location,
 handover and note values refresh the recorded source independently of work.
+
+## Optional ALFORT completion feedback
+
+Only the existing, uniquely matched visit can receive feedback. The command
+applies to a closed app order with confirmed completed work. A checked imported
+row cannot start a report. A Google batch sets I to native `true` and appends
+or replaces the application's exact marked block in L. Manager text stays as
+entered. Commands are withheld for formula or non-plain L values, invalid
+checkbox validation, ambiguous visit identity, unfamiliar work attribution,
+and modified or duplicate report markers. Feedback review appears in the
+Owner's sheet connection. The next complete observation confirms the exact
+saved block and checkbox. No amounts, tint percentages, task instructions,
+private notes, cell notes or incomplete work enter the block.
+
+Sheets has no conditional update against cell contents. Use a short exclusive
+write window while the private project is the only writer. During the window
+managers can view the tab and resume editing after the protection is removed.
+The script does not add or remove any sheet protection itself.
+
+1. Test in an isolated app environment with a synthetic copy. Duplicate a test
+   workbook or use a workbook with only synthetic data. Verify its spreadsheet
+   ID differs from `1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U`, its tab
+   is `Оклейка` with gid `1349432906`, and the A:L layout and the native
+   checkboxes survived. Bind that copy to its own app source and credential.
+2. In Google Drive verify that a dedicated Google account is the sole owner of
+   the file in My Drive and controls the private Apps Script project. Close all
+   other owner sessions, remove overlapping automations and suspend other
+   credentials acting as the owner. The new script checks the effective Google
+   identity and Drive ownership. Access to the owner identity outside the
+   project would bypass spreadsheet protection.
+3. In the copy add a strict sheet-level protection on the entire `Оклейка`
+   tab. Use **Restrict who can edit this range** and choose only the owner.
+   There must be no excluded ranges, groups, or domain editors. Keep this
+   protection active across the entire execution, including the final batch.
+4. Copy `Code.gs` and `Feedback.gs` into the existing authorized reader project.
+   Use `appsscript.alfort-write.json` as `appsscript.json`. If using a standard
+   Google Cloud project, enable the Google Sheets and Drive APIs there. Set
+   script properties `ALFORT_WRITE_MODE=I_AND_L_V1` and `ALFORT_OWNER_EMAIL`
+   to the dedicated Google owner's email. Run `install()` as that owner and
+   grant the new Sheets editing, Drive metadata and email scopes. This replaces
+   the existing `syncManagerOrders` minute trigger for that account. Check
+   **Triggers** for one entry and check **Executions** for confirmation.
+5. Close a synthetic app order for an unchecked row, verify I and L on the copy
+   and verify all other cells and G/H notes. Repeat with 1, 2 and 3 confirmed
+   participants, an existing Manager comment, a checked historical row, a
+   formula in L, duplicate visits, a moved row and a repeated poll after write.
+6. End the exclusive window only after all script executions have finished.
+   Clear `ALFORT_WRITE_MODE` to switch immediately to read-only behavior, then
+   remove the temporary protection so managers can edit. Later write windows
+   require the same protection and ownership before opting in again. For a
+   permanent return to read-only, restore `appsscript.alfort.json` and reinstall
+   the reader using the read-only Google authorization.
+
+Only after the synthetic test and owner's authorization should the same setup
+be considered for GPT ALFORT. The existing read-only trigger continues with
+its existing OAuth scope until the owner updates and authorizes it. Database
+migration, Edge deployment and a script file update alone do not enable writes.
+
+See the Google documentation for [atomic Sheets batches](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate),
+[protected ranges](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/other#ProtectedRange),
+[installable triggers](https://developers.google.com/apps-script/guides/triggers/installable) and
+[authorization scopes](https://developers.google.com/apps-script/concepts/scopes).
 
 ## Legacy A:J profile
 

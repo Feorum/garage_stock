@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { decimal, hundredths, money } from './pay-model';
-import { errorText, isConflict, read } from './owner-model';
+import { useOwnerData } from './owner-data';
+import { WorkFields, WorkPayments, asWorkDraft, asWorks, ensureWorkSteps, wrappingPresent, type CustomWork } from './custom-order-works';
+import { errorText, isConflict, read, type Staff } from './owner-model';
 import { workshopDay, type Client, type Navigate } from './workspace-types';
 import { formatOrderDay } from './order-calendar';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
@@ -13,6 +15,7 @@ import type { CustomOrderSummary as Summary } from './dashboard-model';
 type Item = { name: string; kopeks: number };
 type CustomOrder = Summary & {
   services: string;
+  works?: CustomWork[];
   customer_kopeks: number | null;
   payments: Item[];
   allocations: Item[];
@@ -100,6 +103,18 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   const [status, setStatus] = useState<Summary['status']>(seed?.status ?? 'open');
   const [customer, setCustomer] = useState(seed?.customer_kopeks == null ? '' : decimal(seed.customer_kopeks));
   const [payments, setPayments] = useState<Line[]>(() => lines(seed?.payments ?? []));
+  const store = useOwnerData();
+  const [roster, setRoster] = useState<Staff[]>([]);
+  const [rosterError, setRosterError] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    store.staff.read(attempt > 0).then(people => {
+      if (!cancelled) { setRoster(people); setRosterError(false); }
+    }).catch(() => { if (!cancelled) setRosterError(true); });
+    return () => { cancelled = true; };
+  }, [store, attempt]);
+  const [rows, setRows] = useState(() => asWorkDraft(seed?.works ?? []));
   const [allocations, setAllocations] = useState<Line[]>(() => lines(seed?.allocations ?? []));
   const [savedOrder, setSavedOrder] = useState(seed);
   const [section, setSection] = useState<OrderSection>(seed ? 'overview' : 'create');
@@ -121,10 +136,18 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const price = customer.trim() ? hundredths(customer) : null;
   const pay = items(payments), expenses = items(allocations);
-  const balance = price !== null && pay && expenses
-    ? price - [...pay, ...expenses].reduce((sum, row) => sum + row.kopeks, 0) : null;
-  const draft = { vehicle: vehicle.trim(), visit_date: visitDate, services, status, customer_kopeks: price, payments: pay, allocations: expenses };
+  const works = asWorks(rows, roster);
+  const accrued = works?.flatMap(work => work.payments) ?? [];
+  const duplicate = pay?.some(p => accrued.some(a => {
+    const name = p.name.toLowerCase();
+    const currentName = roster.find(person => person.id === a.mechanic_id)?.name.trim().toLowerCase();
+    return name === a.name.trim().toLowerCase() || name === currentName;
+  }));
+  const balance = price !== null && pay && expenses && works && !duplicate
+    ? price - [...pay, ...expenses, ...accrued].reduce((sum, row) => sum + row.kopeks, 0) : null;
+  const draft = { vehicle: vehicle.trim(), visit_date: visitDate, services, status, customer_kopeks: price, payments: pay, allocations: expenses, works };
   const dirty = !savedOrder || vehicle.trim() !== savedOrder.vehicle || visitDate !== savedOrder.visit_date ||
+    JSON.stringify(works) !== JSON.stringify(asWorks(asWorkDraft(savedOrder.works ?? []), roster)) ||
     services !== savedOrder.services || status !== savedOrder.status || price !== savedOrder.customer_kopeks ||
     (customer.trim() !== '' && price === null) ||
     JSON.stringify(pay) !== JSON.stringify(savedOrder.payments.map(({name, kopeks}) => ({name, kopeks}))) ||
@@ -132,6 +155,14 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   async function save(nextStatus = status) {
     if (lock.current || conflict) return;
     setFailed(true);
+    if (!works || duplicate || (nextStatus === 'closed' && works.some(row => !row.payments.length))) {
+      const invalidName = rows.some(row => !row.name.trim() || row.kind === 'work' && /^(подготовка|загрев)$/iu.test(row.name.trim()));
+      setSection(invalidName ? editSection : 'payroll');
+      setMessage(duplicate ? 'Исполнитель указан и в начислениях, и в отдельных выплатах. Сверьте обе записи.' :
+        invalidName ? 'Введите название работы. Подготовка и загрев добавляются автоматически.' :
+        'Укажите фактических исполнителей и начисления по работам. Если начисления нет, введите 0.');
+      return;
+    }
     if (!vehicle.trim() || !visitDate || (customer.trim() && price === null) || !pay || !expenses) {
       if (!vehicle.trim() || !visitDate) {
         setSection(editSection);
@@ -155,10 +186,14 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
       if (!live.current) return;
       request.current = null;
       setFailed(false); setMessage(nextStatus === status ? 'Кастомный заказ сохранён.' : 'Заказ принят и закрыт.');
-      setSavedOrder(result); setStatus(result.status);
+      setRows(asWorkDraft(result.works ?? [])); setSavedOrder(result); setStatus(result.status);
       if (!seed) navigate('orders', 'custom-' + result.id);
     } catch (e) {
-      if (live.current) { setConflict(isConflict(e)); setMessage(errorText(e)); }
+      if (live.current) {
+        setConflict(isConflict(e));
+        setMessage((e as { code?: string })?.code === '22023'
+          ? 'Проверьте работы, исполнителей и суммы в заказе.' : errorText(e));
+      }
     } finally {
       lock.current = false;
       if (live.current) setSaving(false);
@@ -194,7 +229,10 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
     {seed && <div class="order-section-body" hidden={section !== 'overview'}>
       <dl class="order-facts"><div><dt>Дата заказа</dt><dd>{formatOrderDay(savedOrder!.visit_date)}</dd></div></dl>
       <section class="order-scope"><h3>Состав работ</h3>
-        <p class="order-detail-instructions">{savedOrder?.services || 'Работы пока не указаны.'}</p>
+        <p class="order-detail-instructions">{savedOrder?.services || (!savedOrder?.works?.length && 'Работы пока не указаны.')}</p>
+        {!!savedOrder?.works?.length && <ul>{savedOrder.works.map(row => <li key={row.id}>
+          <strong>{row.name}</strong>{row.payments.length > 0 && ' · ' + row.payments.map(p => p.name).join(', ')}
+        </li>)}</ul>}
       </section>
       <footer class="order-sheet-footer">
         {savedOrder?.status === 'open' && <div class="order-accept-row">
@@ -225,7 +263,11 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
             <option value="open">Открыт</option><option value="closed">Закрыт</option>
           </select></label>
         </div>
-        <label class="order-field">Работы<textarea rows={3} maxLength={12000} value={services} onInput={e => setServices(e.currentTarget.value)} /></label>
+        <label class="order-field">Работы<textarea rows={3} maxLength={12000} value={services} onInput={e => {
+          const value = e.currentTarget.value;
+          setServices(value); setRows(ensureWorkSteps(rows, value));
+        }} /></label>
+        <WorkFields rows={rows} fixedSteps={wrappingPresent(rows, services)} change={next => setRows(ensureWorkSteps(next, services))} />
       </fieldset>
       <fieldset disabled={saving} class="order-section-body custom-distribution" hidden={section !== 'prices'}>
         <legend>Цены и расходы</legend>
@@ -235,7 +277,9 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
       </fieldset>
       <fieldset disabled={saving} class="order-section-body custom-distribution" hidden={section !== 'payroll'}>
         <legend>Оплата механиков</legend>
-        <AmountLines title="Выплаты исполнителям" nameLabel="Имя исполнителя" addLabel="Добавить исполнителя" rows={payments} change={setPayments} />
+        {rosterError && <p role="alert">Не удалось загрузить механиков. <button type="button" onClick={() => retry(n => n + 1)}>Повторить</button></p>}
+        <WorkPayments rows={rows} roster={roster} change={setRows} />
+        <AmountLines title="Отдельные выплаты исполнителям" nameLabel="Имя исполнителя" addLabel="Добавить отдельную выплату" rows={payments} change={setPayments} />
       </fieldset>
       {message && <p role={failed ? 'alert' : 'status'}>{message}</p>}
       {conflict && <button class="button" type="button" onClick={() => window.location.reload()}>Загрузить сохранённую версию</button>}

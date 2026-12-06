@@ -3,7 +3,7 @@
 ## GPT ALFORT
 
 The authenticated reader must match the registered workbook ID and tab gid.
-The reserved gid `1349432906` selects the read-only profile. The Google
+The reserved gid `1349432906` selects the ALFORT profile. Reading is the default. The Google
 reader also checks the title «Оклейка». Row 1 must contain «Столбец 1»
 through «Столбец 12». Row 2 must match the labels below. Data starts at row 3.
 Literal whitespace beyond L is ignored. A changed layout stops the import. The shared database adapter name alone
@@ -48,17 +48,30 @@ change, the sheet provides no immutable row ID to prove continuity.
 ### Feedback and rollout boundary
 
 Use the separate [read-only Google manifest](../integrations/existing-google-sheet/appsscript.alfort.json).
-The reader, Edge handler and database disable feedback for this gid, including
-legacy requests. Existing scheduled readers sending `feedback_v1` receive
-an empty command list and no vehicle choices after A:L validation. J:L always belong to the source. No column, protection or
-dropdown is installed. Successful reads report `ALFORT_READ_ONLY`.
-An old header note cannot authorize writes. A future I-only mode would require
-explicit opt-in, a confirmed unique order binding and a way to prevent a row
-move between verification and writing. This version keeps I read-only.
+Older readers never receive ALFORT completion commands or vehicle choices.
+The complete reader submits the bounded grid extent, G/H notes and typed DATE
+values with the original display text. Errors in visit identity prevent removal
+decisions. A text date with no year remains unresolved.
 
-The migration `20261205102000_alfort_source_profile.sql`, Edge handler,
-standalone script and app are a coordinated change. A local build does not
-change an installed script, its permissions, protections or triggers.
+Apply migrations 20261206110001 through 20261206110004 in order on a checked
+backup before updating the Edge handler and app. Keep the installed reader in
+read-only mode until those versions are compatible. Test the complete reader in
+isolation. After two successful reads, open **Все заказы → Переход на GPT
+ALFORT → Проверить переход**. Compare the original source against checked,
+pending, ambiguous and unmatched visits. Review numbered orders with work,
+settlements, documents or ledger links before explicitly confirming the switch.
+
+The manifest hides only the unmatched existing set. A unique returning linked
+visit can resume work. New manual orders remain possible. **Вернуть предыдущий
+список** disables the filter without removing work saved since activation.
+Rollback does not undo new work or restore deleted Google rows. Preserve a
+database and storage backup before rollout. Never use bulk deletion to switch
+lists. A historical source checkbox has no inferred completion time or payroll.
+
+The optional [I/L writer](../integrations/existing-google-sheet/README.md#optional-alfort-completion-feedback)
+requires a sole writer and strict protection during the entire operation.
+Regular manager editing continues outside those windows. A local build does
+not change the installed project, its permissions, protections or triggers.
 Before a separately authorized rollout, verify the deployed reader and its
 manifest. Never run legacy setup on this tab.
 

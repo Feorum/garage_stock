@@ -9,6 +9,7 @@ export interface BoardTask extends Task {
   can_uncheck_work?: boolean;
 }
 export interface BoardOrder extends Order {
+  alfort_sheet_history?: boolean;
   tasks: BoardTask[];
   vehicle_workflow?: VehicleWorkflow & { can_submit?: boolean; has_unfinished_work?: boolean };
 }

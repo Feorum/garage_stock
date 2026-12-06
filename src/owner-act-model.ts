@@ -1,7 +1,7 @@
 import type { Money, OwnerOrder } from './owner-model';
 import { customerPrice } from './pay-model';
 import { actTintName } from './act-amounts.js';
-import { taskName } from './shift-model';
+import { isWrappingOperation, taskName } from './shift-model';
 import type { ActDocumentData } from './act-document';
 
 export type ActFormat = NonNullable<ActDocumentData['mode']>;
@@ -37,7 +37,7 @@ export function fieldsFrom(record: ActRecord): ActFields {
 export function actQuote(order: OwnerOrder, financials: Money): ActQuote {
   const amounts = new Map((financials.tasks ?? financials.items ?? []).map(row => [row.task_id, row]));
   const allocated: ActQuote['allocated'] = {}, listed: ActQuote['listed'] = {};
-  for (const task of order.tasks.filter(task => task.status === 'completed')) {
+  for (const task of order.tasks.filter(task => task.status === 'completed' && !isWrappingOperation(task.work_code))) {
     const row = amounts.get(task.id);
     const amount = row ? customerPrice(row) : null;
     allocated[task.id] = amount;

@@ -122,8 +122,8 @@ def exercise(db, directory=None, chromium=None):
     read(2)
     record = order(WORKER)
     oid = record['id']
-    assert len(record['tasks']) == 1
-    tid = record['tasks'][0]['id']
+    assert {t['work_code'] for t in record['tasks']} == {'OPS_PREP','OPS_HEAT','W01'}
+    tid = next(t['id'] for t in record['tasks'] if t['work_code']=='W01')
     intake = intakes()
     assert len(intake) == 15 and intake[old[4]]['status'] == 'history'
     assert intake[ambiguous[4]]['status'] == 'pending' and not intake[ambiguous[4]]['order_id']
@@ -140,6 +140,9 @@ def exercise(db, directory=None, chromium=None):
     db.rpc(OWNER, 'garage_save_task_pricing', p_task_id=tid, p_expected_version=0,
            p_override_kopeks=12345, p_private_comment='private-fixture', p_request_id=str(uuid4()))
     db.rpc(WORKER, 'garage_check_work', p_task_id=tid, p_request_id=str(uuid4()))
+    for t in record['tasks']:
+        if t['id'] != tid:
+            db.rpc(WORKER, 'garage_check_work', p_task_id=t['id'], p_request_id=str(uuid4()))
     before = order(OWNER)
     price = db.rpc(OWNER, 'garage_order_financials', p_order_id=oid)
     rows.append(active[:9] + ['Виталик', '', 'Спорная строка'])
@@ -177,7 +180,7 @@ def exercise(db, directory=None, chromium=None):
            p_expected_token=review['token'], p_request_id=str(uuid4()), p_acknowledge_missing=True)
     active[6:9] = ['Уточнить кромку', 'Задние стёкла · уточнить', 'FALSE']
     read(8)
-    assert len(order(WORKER)['tasks']) == 1
+    assert len(order(WORKER)['tasks']) == 3
     assert order(WORKER)['status'] == 'closed'
     if directory:
         browser(db, directory, chromium, oid, intake, old[4], duplicate[4], closed=True)
@@ -276,5 +279,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with team.Database() as database:
         database.setup()
-        database.sql(Path(__file__).with_name("alfort.sql").read_text())
+        for suite in ("alfort.sql","completion-acts.sql","task-pricing.sql"):
+            database.sql(Path(__file__).with_name(suite).read_text())
         exercise(database, args.directory, args.chromium)

@@ -5,6 +5,7 @@ import { subscribeBoardUpdates } from './board-updates';
 import { accountRequest } from './mechanic-accounts';
 import { dashboardOrders, type CustomOrderSummary } from './dashboard-model';
 import { readRpc } from './workspace-rpc';
+import type { AlfortMirrorData } from './owner-alfort-mirror';
 import type { Client } from './workspace-types';
 import type { OwnerOrder, OwnerIntake, Staff } from './owner-model';
 import type { GiftOffer } from './owner-gift';
@@ -79,6 +80,10 @@ function ownerResources(client: Client, signal: AbortSignal) {
     return rows;
   });
   const orders = list<OwnerOrder>('garage_list_orders');
+  const mirror = resource(async () => {
+    const data = await rpc<AlfortMirrorData | null>('garage_alfort_mirror');
+    return data && Array.isArray(data.rows) ? data : null;
+  });
   const intakes = list<OwnerIntake>('garage_manager_intakes');
   const custom = list<CustomOrderSummary>('garage_custom_orders');
   const staff = list<Staff>('garage_staff');
@@ -132,6 +137,13 @@ function ownerResources(client: Client, signal: AbortSignal) {
   }
   let updating: Promise<void> | null = null;
   let repeat = false;
+  // Raw A:L is large and private. Fetch it only while All orders is open.
+  let mirrorViewers = 0;
+  function watchMirror() {
+    mirrorViewers++;
+    void mirror.read(true).catch(() => {});
+    return () => { mirrorViewers--; };
+  }
   function refreshBoard(force = true): Promise<void> {
     if (updating) {
       repeat ||= force;
@@ -140,7 +152,7 @@ function ownerResources(client: Client, signal: AbortSignal) {
     updating = (async () => {
       do {
         repeat = false;
-        await Promise.allSettled([orders.read(force), intakes.read(force), custom.read(force), prices.read(force)]);
+        await Promise.allSettled([orders.read(force), intakes.read(force), custom.read(force), prices.read(force), ...(mirrorViewers ? [mirror.read(force)] : [])]);
         force = true;
       } while (repeat && !signal.aborted);
     })().finally(() => { updating = null; });
@@ -167,7 +179,7 @@ function ownerResources(client: Client, signal: AbortSignal) {
     void refreshBoard(false);
     refreshTools(false);
   }
-  return { orders, intakes, custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, invalidateLedgerBook, preload, refreshTools, refreshBoard, orderChanged };
+  return { orders, intakes, mirror, watchMirror, custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, invalidateLedgerBook, preload, refreshTools, refreshBoard, orderChanged };
 }
 
 const Context = createContext<ReturnType<typeof ownerResources> | null>(null);

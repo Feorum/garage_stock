@@ -44,6 +44,7 @@ alter default privileges in schema public grant usage, select on sequences to an
 """
 # Only these fixture operations can be issued from the mocked browser transport.
 RPC = {
+    'garage_alfort_mirror','garage_alfort_cutover_audit','garage_apply_alfort_cutover','garage_rollback_alfort_cutover',
     'garage_list_orders', 'garage_manager_intakes', 'garage_staff',
     'garage_owner_preferences', 'garage_save_owner_preference', 'garage_sheet_pull_sources',
     'garage_ledger_imports', 'garage_ledger_sheet', 'garage_ledger_context',
@@ -59,6 +60,7 @@ RPC = {
     'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
 }
 PARAM_TYPES = {
+    'p_source_id':'uuid', 'p_fingerprint':'text',
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
     'p_mechanic_id': 'uuid', 'p_replacement_id': 'uuid', 'p_assignee': 'uuid',
     'p_order': 'jsonb', 'p_tasks': 'jsonb', 'p_options': 'jsonb', 'p_mechanic_ids': 'uuid[]',
@@ -121,7 +123,7 @@ class Database:
         return self.docker('exec', '-i', self.container, 'psql', '-XqAt', '-U', 'postgres',
                            '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', *options, data=statement)
 
-    def setup(self):
+    def setup(self, before=None):
         self.sql(BOOTSTRAP + (ROOT / 'schema.sql').read_text() + GRANTS)
         for user_id, name in PEOPLE.items():
             self.sql("insert into auth.users values (:'id', :'email', jsonb_build_object('name', :'name'));",
@@ -131,6 +133,8 @@ class Database:
                      {'id': user_id, 'color': color})
         self.sql("update profiles set role='admin' where id=:'owner';", {'owner': OWNER})
         migrations = sorted((ROOT / 'supabase/migrations').glob('*.sql'))
+        if before:
+            migrations = [p for p in migrations if p.name < before]
         historical = [p for p in migrations if p.name.split('_')[0] < '20261118000001']
         team_pay_release = [p for p in migrations if '20261118000001' <= p.name.split('_')[0] <= '20261118174234']
         vehicle_price_release = [p for p in migrations if '20261118174234' < p.name.split('_')[0] < '20261118223856']
@@ -562,7 +566,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         with Database() as database:
-            database.setup()
+            # The pre-stage fixtures confirm one commercial task and use manual
+            # prep/heat splits. Carry their real acts and settlements through upgrade.
+            boundary = '20261206110001'
+            database.setup(before=boundary)
             for suite in ('vehicle-workflow.sql', 'task-pricing.sql', 'gift-pricing.sql', 'undo-work.sql', 'pay-amounts.sql', 'completion-acts.sql', 'commercial-terms.sql', 'custom-orders.sql', 'standard-payroll.sql', 'order-film.sql', 'owner-order-notes.sql', 'profile-login-names.sql', 'mechanic-registration-and-removal.sql', 'permanent-order-deletion.sql', 'owner-workspace-preferences.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             database.sql("""
@@ -586,12 +593,28 @@ if __name__ == '__main__':
                 from order_pay_browser import exercise_order_pay
                 exercise_browser(database, args.directory, args.chromium, OWNER, A, B, C)
                 exercise_owner_order(database, args.directory, args.chromium, OWNER, A, B)
-                exercise_custom_order(database, args.directory, args.chromium, OWNER)
                 database.sql("insert into garage_pay.gift_offer(gift_work_code, qualifying_count) values ('W09', 2);")
                 exercise_owner_pricing(database, args.directory, args.chromium, OWNER, A, B)
                 exercise_order_pay(database, args.directory, args.chromium, OWNER, A, B)
             from act_issuance import check_act_issuance
             check_act_issuance(database, OWNER, A)
             check_stale_reviews(database)
+            def retained():
+                return [database.sql(f"select md5(coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text)::text,'')) from {table} t")
+                        for table in ('garage_act.documents','garage_payroll.revisions','garage_pay.revisions',
+                                      'garage_task_completions','garage_ledger.rows','garage_ledger.revisions')]
+            snapshots = retained()
+            for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
+                if migration.name >= boundary:
+                    database.sql(migration.read_text())
+            assert retained() == snapshots, 'The upgrade changed existing work or financial records.'
+            for suite in ('custom-orders.sql','commercial-terms.sql',
+                          'pay-amounts.sql','permanent-order-deletion.sql','owner-workspace-preferences.sql',
+                          'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql'):
+                database.sql((ROOT / 'tests' / suite).read_text())
+            if not args.sql_only:
+                exercise_custom_order(database, args.directory, args.chromium, OWNER)
+            from alfort_roundtrip import exercise_roundtrip
+            exercise_roundtrip(database, None if args.sql_only else args.directory, args.chromium)
     except subprocess.CalledProcessError as failure:
         raise SystemExit(failure.stderr or str(failure)) from failure

@@ -1,7 +1,7 @@
 import './owner-detail.css';
 import { qualifies, type GiftOffer } from './owner-gift';
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks';
-import { dayLabel, taskName } from './shift-model';
+import { dayLabel, isWrappingOperation, taskName } from './shift-model';
 import type { Client } from './workspace-types';
 import { TaskPricing } from './owner-pricing';
 import { OrderPhotos } from './order-photos';
@@ -42,9 +42,10 @@ function JobPriceList({ order, prices, client, reload }: {
   order: OwnerOrder; prices: Money | null; client: Client; reload(): Promise<Money>;
 }) {
   const byJob = new Map((prices?.tasks ?? prices?.items ?? []).map(item => [item.task_id, item]));
-  if (!order.tasks.length) return <p class="muted">Работы пока не добавлены.</p>;
+  const services = order.tasks.filter(task => !isWrappingOperation(task.work_code));
+  if (!services.length) return <p class="muted">Работы пока не добавлены.</p>;
   return <ul class="owner-price-rows" aria-label="Работы и цены" role="list">
-    {order.tasks.map(task => {
+    {services.map(task => {
       const price = byJob.get(task.id);
       const amount = price ? customerPrice(price) : null;
       const cancelled = task.status === 'cancelled';
@@ -118,7 +119,7 @@ export function OwnerDetail({
     }
   }
   async function remove() {
-    if (sending.current || !confirmOrderDeletion(order.vehicle)) return;
+    if (sending.current || !confirmOrderDeletion(order.vehicle, !!alfort)) return;
     sending.current = true;
     setBusy(true);
     setError('');
@@ -126,7 +127,7 @@ export function OwnerDetail({
       if (deleteRequest.current?.version !== order.version) {
         deleteRequest.current = { version: order.version, id: crypto.randomUUID() };
       }
-      await deleteOrder(client, order.id, false, order.version, deleteRequest.current.id);
+      await deleteOrder(client, order.id, false, order.version, deleteRequest.current.id, !!alfort);
       window.dispatchEvent(new Event('garage-orders-changed'));
       if (mounted.current) deleted();
     } catch (failure) {
@@ -147,7 +148,7 @@ export function OwnerDetail({
   const canOfferGift = published && offer && qualifies(
     offer,
     order.vehicle_group_code,
-    order.tasks.filter((task) => task.status !== 'cancelled').map((task) => task.work_code || ''),
+    order.tasks.filter((task) => task.status !== 'cancelled' && !isWrappingOperation(task.work_code)).map((task) => task.work_code || ''),
   ) && price && !price.tasks?.some((item) => item.work_code === offer.work_code && item.override_kopeks === 0);
   const payrollLink = location.hash === '#orders/' + encodeURIComponent(order.id) + '/payroll';
   const [section, setSection] = useState<OrderSection>(payrollLink ? 'payroll' : 'overview');

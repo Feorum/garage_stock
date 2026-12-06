@@ -1,8 +1,8 @@
 import { useRef, useState } from 'preact/hooks';
-import { orderColumnIds, orderColumns, orderViewHref, type OrderColumn, type OrderLayout,
+import { isVisibleOrderView, orderColumnIds, orderColumns, orderViewHref, type OrderColumn, type OrderLayout,
   type OrderTableSettings, type OrderView } from './dashboard-order-table';
 
-type EditMode = 'create' | 'rename' | 'delete';
+type EditMode = 'rename' | 'delete';
 
 export function OrderViewControls({ settings, view, layout, ready, changeColumns, saveSettings }: {
   settings: OrderTableSettings;
@@ -15,7 +15,6 @@ export function OrderViewControls({ settings, view, layout, ready, changeColumns
   const [showColumns, setShowColumns] = useState(false);
   const [mode, setMode] = useState<EditMode | null>(null);
   const [name, setName] = useState('');
-  const createButton = useRef<HTMLButtonElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -28,16 +27,12 @@ export function OrderViewControls({ settings, view, layout, ready, changeColumns
 
   function cancelEdit() {
     setMode(null);
-    (mode === 'create' ? createButton : mode === 'rename' ? renameButton : deleteButton).current?.focus();
+    (mode === 'rename' ? renameButton : deleteButton).current?.focus();
   }
 
   function applyEdit() {
     const title = name.trim();
-    if (mode === 'create' && title) {
-      const newView = { ...layout, id: crypto.randomUUID(), name: title };
-      saveSettings({ ...settings, views: [...settings.views, newView] });
-      location.hash = orderViewHref(newView.id);
-    } else if (mode === 'rename' && title && view) {
+    if (mode === 'rename' && title && view) {
       saveSettings({ ...settings, views: settings.views.map(item => item.id === view.id ? { ...item, name: title } : item) });
     } else if (mode === 'delete' && view) {
       saveSettings({ ...settings, views: settings.views.filter(item => item.id !== view.id) });
@@ -63,16 +58,14 @@ export function OrderViewControls({ settings, view, layout, ready, changeColumns
     <div class="od-views">
       <nav class="od-view-links" aria-label="Вкладки заказов">
         <a href={orderViewHref()} aria-current={view ? undefined : 'page'}>Основная</a>
-        {settings.views.map(tab => <a key={tab.id} href={orderViewHref(tab.id)}
+        {settings.views.filter(isVisibleOrderView).map(tab => <a key={tab.id} href={orderViewHref(tab.id)}
           aria-current={tab.id === view?.id ? 'page' : undefined}>{tab.name}</a>)}
       </nav>
       <div class="od-view-actions">
-        <button type="button" ref={createButton} disabled={!ready} aria-expanded={mode === 'create'}
-          onClick={() => mode === 'create' ? cancelEdit() : startEdit('create')}>Создать вкладку</button>
         <button type="button" disabled={!ready} aria-expanded={showColumns}
           aria-controls={showColumns ? 'od-column-settings' : undefined}
           onClick={() => {
-            if (mode === 'rename' || mode === 'delete') setMode(null);
+            setMode(null);
             setShowColumns(!showColumns);
           }}>Столбцы</button>
       </div>
@@ -85,7 +78,7 @@ export function OrderViewControls({ settings, view, layout, ready, changeColumns
       </> : mode && <form onSubmit={event => { event.preventDefault(); applyEdit(); }}>
         <label>Название вкладки <input value={name} required maxLength={60}
           onInput={event => setName(event.currentTarget.value)} /></label>
-        <button type="submit" disabled={!name.trim()}>{mode === 'create' ? 'Создать' : 'Сохранить'}</button>
+        <button type="submit" disabled={!name.trim()}>Сохранить</button>
         <button type="button" class="od-cancel" onClick={cancelEdit}>Отмена</button>
       </form>}
     </div>

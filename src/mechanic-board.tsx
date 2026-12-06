@@ -65,6 +65,7 @@ function listOrders(orders: BoardOrder[], profileId: string, history: boolean) {
 }
 
 function cardStatus(order: BoardOrder, returned: boolean) {
+  if (order.alfort_sheet_history) return 'Завершён по таблице';
   if (order.status === 'closed') return 'Закрыт';
   if (order.status === 'cancelled') return 'Отменён';
   if (returned) return 'Возвращён владельцем';
@@ -277,6 +278,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
               >
                 <span class="mb-order-heading" id={headingId}>
                   <strong>{order.vehicle}</strong>
+                  {order.alfort_sheet_history && order.vin && <span class="mb-reference">{order.vin}</span>}
                   {order.order_number && <span class="mb-reference">{order.order_number}</span>}
                   <span class="mb-order-meta">
                     {day ? <time dateTime={day}>{dateLabel(order, day, historyDate?.timestamp)}</time>
@@ -302,8 +304,9 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 )}
               </button>
               <div id={panelId} hidden={!expanded}>
-                {expanded && (
-                  <div class="mb-panel">
+                {expanded && (order.alfort_sheet_history
+                  ? <div class="mb-panel"><p class="mb-history-note">Готовность отмечена в GPT ALFORT.</p></div>
+                  : <div class="mb-panel">
                     {feedback(true)}
                     {order.alfort_source_ambiguous && <p class="mb-history-note">
                       Показана последняя подтверждённая строка GPT ALFORT. Владельцу доступны совпадающие строки.

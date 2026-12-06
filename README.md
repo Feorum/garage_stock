@@ -20,11 +20,13 @@ Mechanics open the Owner’s orders (B), switch to Manager orders (G), or review
 - On standard wrapping orders, preparation and heating appear under **Оплата механиков**. Each uses the existing 3% rule on completed wrapping work once an executor is assigned.
 - In a closed order, the Owner can download an editable Word act using the workshop’s private form. The act prints the brand before a catalogue model and groups completed customer work into ordinary services followed by window tinting. The first export saves the number, VIN and contract details. The number combines a cumulative order serial with the act’s two-digit month. The next order continues the count across months and years.
 
-GPT ALFORT uses a read-only integration for the two-header Оклейка tab.
+GPT ALFORT defaults to read-only access for the two-header Оклейка tab.
 Managers work in Google Sheets. The Owner can inspect the original and latest
 A:L observations, resolve uncertain work and search source history in Reports.
 Mechanics see operational fields on the orders they can already access.
-The source checkbox never closes work or authorizes payment. See the
+The Owner can preview a reversible switch to the sheet as the working list.
+Checked source rows represent history and never authorize payment. Optional
+I/L feedback requires a separate exclusive write window. See the
 [profile, safety limits and local checks](docs/spreadsheet-contract.md#gpt-alfort).
 
 The separate legacy A:J integration reads an approved complete copy of the existing

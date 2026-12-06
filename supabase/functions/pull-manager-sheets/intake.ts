@@ -22,11 +22,13 @@ export function rawSource(row: unknown[], profile: SheetProfile): RawSource {
     ...(profile === ALFORT_PROFILE ? { profile, day: cell(1), location: cell(9), handover: cell(10) } : {}) };
 }
 
-export function intakeRows(parsed: ParsedSheet, cellNotes?: ReadonlyMap<number, readonly [string, string]>) {
+export function intakeRows(parsed: ParsedSheet, cellNotes?: ReadonlyMap<number, readonly [string, string]>,
+  dateDisplays?: ReadonlyMap<number, string>) {
   return parsed.rows.map(row => {
     const [wrapping_note, tint_note] = cellNotes?.get(row.row_number) ?? ['', ''];
+    const display = dateDisplays?.get(row.row_number);
     return { row_number: row.row_number, source_key: row.source_key,
-      raw: cellNotes ? { ...row.raw, wrapping_note, tint_note } : row.raw,
+      raw: { ...row.raw, ...(cellNotes && { wrapping_note, tint_note }), ...(display !== undefined && { date_display: display }) },
       suggested_order: row.suggested_order, suggested_tasks: row.tasks, issues: row.issues };
   });
 }

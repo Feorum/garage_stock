@@ -1,16 +1,20 @@
 /* Private standalone Owner project for the configured operational workbook.
- * The ALFORT tab is read-only. The legacy A:J copy supports I/J feedback. */
+ * ALFORT completion writes require a separate Owner opt-in and exclusive window. */
 function install() {
   var config = readerConfig_();
   var snapshot = readerSnapshotData_(config);
   if (!readerIsAlfort_(config)) feedbackPrepare_(config, snapshot);
+  if (config.alfortWrite && !(snapshot.complete && alfortWindow_(config, snapshot) && alfortOwner_(config))) {
+    throw new Error('ALFORT feedback requires the confirmed workbook owner and whole-tab protection.');
+  }
   syncManagerOrders();
-  ScriptApp.getProjectTriggers().forEach(function(trigger) {
-    if (trigger.getHandlerFunction() === 'syncManagerOrders') ScriptApp.deleteTrigger(trigger);
+  var previous = ScriptApp.getProjectTriggers().filter(function(trigger) {
+    return trigger.getHandlerFunction() === 'syncManagerOrders';
   });
   ScriptApp.newTrigger('syncManagerOrders').timeBased().everyMinutes(1).create();
+  previous.forEach(function(trigger) { ScriptApp.deleteTrigger(trigger); });
   return { installed: true, note: readerIsAlfort_(config)
-    ? 'ALFORT is connected read-only; the source checkbox and notes stay in Google Sheets.'
+    ? (config.alfortWrite ? 'ALFORT feedback has an authorized write window.' : 'ALFORT is connected read-only.')
     : 'The working copy and completion feedback have been checked.' };
 }
 
@@ -20,11 +24,20 @@ function syncManagerOrders() {
   try {
     var config = readerConfig_();
     var alfort = readerIsAlfort_(config), snapshot = readerSnapshotData_(config);
+    var complete = alfort && snapshot.complete;
+    var writeWindow = Boolean(complete && config.alfortWrite && alfortWindow_(config, snapshot) && alfortOwner_(config));
+    var protocol = alfort ? (writeWindow ? 'alfort_roundtrip_v1' : complete ? 'alfort_complete_v1' : 'alfort_v1') : 'feedback_v1';
     var payload = { spreadsheet_id: config.spreadsheetId, sheet_gid: config.sheetGid,
-      csv: snapshot.csv, protocol: alfort ? 'alfort_v1' : 'feedback_v1' };
+      csv: snapshot.csv, protocol: protocol };
     if (alfort) {
       payload.cell_notes = snapshot.cellNotes;
       payload.notes_read_at = snapshot.notesReadAt;
+      if (complete) {
+        payload.date_displays = snapshot.dateDisplays;
+        payload.grid_rows = snapshot.sheet.gridProperties.rowCount;
+        payload.csv_rows = snapshot.values.length;
+      }
+      if (writeWindow) payload.blocked_rows = alfortBlockedRows_(snapshot);
     }
     var response = UrlFetchApp.fetch(config.apiUrl, {
       method: 'post', contentType: 'application/json', followRedirects: false,
@@ -36,8 +49,9 @@ function syncManagerOrders() {
     var result = JSON.parse(response.getContentText());
     if (['checked', 'busy'].indexOf(result.status) < 0) throw new Error('READ_NOT_CONFIRMED');
     if (alfort) {
-      if (result.status === 'checked' && (result.protocol !== 'alfort_v1' || result.mode !== 'read_only'
-          || result.diagnostic !== 'ALFORT_READ_ONLY' || 'feedback' in result || 'vehicle_choices' in result)) {
+      if (writeWindow && result.status === 'checked') return alfortApply_(config, snapshot, result);
+      if (result.status === 'checked' && (result.protocol !== protocol || result.mode !== 'read_only'
+          || result.diagnostic !== 'ALFORT_READ_ONLY' || 'feedback' in result || 'vehicle_choices' in result || 'alfort_commands' in result)) {
         throw new Error('ALFORT_READ_ONLY');
       }
       return { status: result.status, mode: 'read_only', diagnostic: 'ALFORT_READ_ONLY', updated: 0, deferred: 0 };
@@ -86,7 +100,9 @@ function readerConfig_() {
     sheetGid: String(properties.getProperty('SHEET_GID') || '').trim(),
     sourceId: String(properties.getProperty('INTEGRATION_ID') || '').trim(),
     secret: String(properties.getProperty('INTEGRATION_SECRET') || '').trim(),
-    apiUrl: String(properties.getProperty('API_URL') || '').trim()
+    apiUrl: String(properties.getProperty('API_URL') || '').trim(),
+    alfortOwner: String(properties.getProperty('ALFORT_OWNER_EMAIL') || '').trim().toLowerCase(),
+    alfortWrite: false
   };
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(config.spreadsheetId) || !/^\d{1,20}$/.test(config.sheetGid)
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(config.sourceId)
@@ -94,6 +110,7 @@ function readerConfig_() {
       || !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/pull-manager-sheets\/source$/.test(config.apiUrl)) {
     throw new Error('Complete the private reader settings from the Owner application.');
   }
+  config.alfortWrite = readerIsAlfort_(config) && properties.getProperty('ALFORT_WRITE_MODE') === 'I_AND_L_V1';
   return config;
 }
 
@@ -138,24 +155,38 @@ function readerSnapshotData_(config) {
     + String.fromCharCode(64 + grid.columnCount) + grid.rowCount;
   // One grid read keeps notes aligned with the CSV even when rows are sorted.
   var notesReadAt = alfort ? new Date().toISOString() : null;
+  var properties = alfort ? 'sheetId,title,gridProperties(rowCount,columnCount)' : 'sheetId';
+  var writeFields = config.alfortWrite
+    ? ',merges,protectedRanges(protectedRangeId,range,namedRangeId,warningOnly,editors,requestingUserCanEdit,unprotectedRanges)' : '';
   var snapshot = readerGoogleRead_(config, {
     ranges: range,
-    fields: 'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue'
-      + (alfort ? ',note' : '') + '))))'
+    fields: 'sheets(properties(' + properties + ')' + writeFields + ',data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue'
+      + (alfort ? ',note,effectiveFormat(numberFormat)' : '')
+      + (config.alfortWrite ? ',dataValidation,textFormatRuns,chipRuns,hyperlink' : '') + '))))'
   });
   var selected = (snapshot.sheets || []).filter(function(item) { return String(item.properties.sheetId) === config.sheetGid; });
   if (selected.length !== 1) throw new Error('The configured copy tab is unavailable.');
+  if (alfort && (selected[0].properties.title !== sheet.title || !selected[0].properties.gridProperties
+      || selected[0].properties.gridProperties.rowCount !== grid.rowCount
+      || selected[0].properties.gridProperties.columnCount !== grid.columnCount)) {
+    throw new Error('ALFORT_SHEET_FORMAT_CHANGED');
+  }
   var blocks = selected[0].data || [];
   if (blocks.length > 1 || (blocks[0] && (blocks[0].startRow || blocks[0].startColumn))) {
     throw new Error('The configured copy tab could not be read.');
   }
   var data = blocks.length ? blocks[0].rowData || [] : [], rows = 0, columns = alfort ? 12 : 10;
-  var cellNotes = [];
+  var cellNotes = [], dateDisplays = [], identityError = false;
   if (data.length > grid.rowCount) throw new Error('The operational copy has an unsupported size.');
   data.forEach(function(row, rowIndex) {
     var cells = row.values || [];
     if (cells.length > grid.columnCount) throw new Error('The operational copy has an unsupported size.');
     if (alfort && rowIndex >= 2) {
+      identityError = identityError || [0, 4].some(function(column) {
+        var identity = cells[column] || {};
+        return Boolean((identity.effectiveValue || {}).errorValue)
+          || /^#(?:REF!|N\/A|VALUE!|ERROR!|NAME\?|DIV\/0!|NUM!|NULL!)/i.test(String(identity.formattedValue || '').trim());
+      });
       var wrappingNote = readerCellNote_(cells[6]), tintNote = readerCellNote_(cells[7]);
       if (wrappingNote || tintNote) {
         cellNotes.push([rowIndex + 1, wrappingNote, tintNote]);
@@ -189,6 +220,13 @@ function readerSnapshotData_(config) {
       if (rowIndex >= (alfort ? 2 : 1) && columnIndex === 8 && typeof (cell.effectiveValue || {}).boolValue === 'boolean') {
         value = cell.effectiveValue.boolValue ? 'TRUE' : 'FALSE';
       }
+      if (alfort && rowIndex >= 2 && columnIndex === 0) {
+        var nativeDate = readerNativeDate_(cell);
+        if (nativeDate && nativeDate !== value) {
+          dateDisplays.push([rowIndex + 1, value]);
+          value = nativeDate;
+        }
+      }
       valuesRow.push(value);
     }
     values.push(valuesRow);
@@ -200,6 +238,11 @@ function readerSnapshotData_(config) {
       throw new Error('ALFORT_SHEET_FORMAT_CHANGED');
     }
   }
+  if (identityError) {
+    // Ordinary intake can still see the source. It must not infer that a VIN
+    // disappeared from a complete observation when A/E returned an error.
+    dateDisplays.forEach(function(entry) { values[entry[0] - 1][0] = entry[1]; });
+  }
   var csv = values.map(function(row) {
     return row.map(function(value) {
       var text = String(value);
@@ -207,7 +250,17 @@ function readerSnapshotData_(config) {
     }).join(',');
   }).join('\r\n');
   return { csv: csv, values: values, sheet: sheet, columns: columns,
-    cellNotes: cellNotes, notesReadAt: notesReadAt };
+    cellNotes: cellNotes, notesReadAt: notesReadAt, dateDisplays: dateDisplays, complete: !identityError,
+    data: data, protections: selected[0].protectedRanges || [], merges: selected[0].merges || [] };
+}
+
+function readerNativeDate_(cell) {
+  var format = cell.effectiveFormat && cell.effectiveFormat.numberFormat;
+  var serial = (cell.effectiveValue || {}).numberValue;
+  if (!format || format.type !== 'DATE' || !Number.isFinite(serial)) return null;
+  var date = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000);
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1000 || date.getUTCFullYear() > 9999) return null;
+  return date.toISOString().slice(0, 10);
 }
 
 function readerCellNote_(cell) {

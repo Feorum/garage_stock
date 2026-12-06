@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { dashboardCatalogueTotal, dashboardMetricOrders, dashboardWorkRows, lastDayOfWeek, matchesOrder, ordersInWeek, parseDashboardScope,
   shiftDate, type DashboardMetric, type DashboardOrder, type DashboardScope } from './dashboard-model';
-import { nextTableSort, orderColumns, orderTableCsv, orderTableDefaults, orderViewHref, readOrderTableSettings,
+import { isVisibleOrderView, nextTableSort, orderColumns, orderTableCsv, orderTableDefaults, orderViewHref, readOrderTableSettings,
   sortTableRows, withOrderColumns, workColumnIds, workColumns, workTableCsv, type OrderColumn,
   type OrderLayout, type OrderTableSettings, type OrderWorkRow, type TableSort, type WorkColumn } from './dashboard-order-table';
 import { OrderViewControls } from './dashboard-order-views';
@@ -218,7 +218,7 @@ function OrderJournal({ orders, scope, viewId }: { orders: DashboardOrder[]; sco
   const [status, setStatus] = useState<StatusFilter>('all');
   const scoped = Boolean(scope.week || scope.day || scope.metric !== 'orders');
   const showAmount = scope.metric === 'amount';
-  const view = settings.views.find(tab => tab.id === viewId);
+  const view = settings.views.find(tab => tab.id === viewId && isVisibleOrderView(tab));
   const layout = view ?? settings.main;
   function changeLayout(next: OrderLayout) {
     saveSettings(view ? { ...settings, views: settings.views.map(tab => tab.id === view.id ? { ...tab, ...next } : tab) }

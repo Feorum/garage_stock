@@ -10,7 +10,7 @@ interface Person { mechanic_id: string; name: string }
 interface Worker extends Person { automatic_kopeks: Amount; override_kopeks: Amount; kopeks: Amount }
 interface Line { task_id: string; work_date: string; basis_kopeks: Amount; manual_shares?: {mechanic_id: string}[] | null; people: (Person & { rate_bp: Amount })[] }
 export interface Payroll {
-  applicable: boolean; historical?: boolean; wrapping_steps?: boolean; closed: boolean; version: number; token: string;
+  applicable: boolean; historical?: boolean; wrapping_steps?: boolean; confirmed_wrapping_steps?: boolean; closed: boolean; version: number; token: string;
   prep_ids: string[]; heat_ids: string[]; people: Worker[]; lines: Line[];
   basis_kopeks: Amount; cap_kopeks: Amount; total_kopeks: Amount; excess_kopeks: Amount;
   reserve_kopeks: Amount; automatic_reserve_kopeks: Amount; override_reserve_kopeks: Amount;
@@ -199,7 +199,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
         <div><dt>Подготовка</dt><dd>{names(model.prep_ids)}</dd></div>
         <div><dt>Загрев</dt><dd>{names(model.heat_ids)}</dd></div>
       </dl>
-      {!editor && <button type="button" class="button" disabled={!editable}
+      {!editor && !model.confirmed_wrapping_steps && <button type="button" class="button" disabled={!editable}
         onClick={() => begin('roles')}>Выбрать исполнителей подготовки и загрева</button>}
     </>}
     {editor?.key === 'roles' && <form class="payroll-editor" onSubmit={e => { e.preventDefault(); void save(); }}>
