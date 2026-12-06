@@ -36,6 +36,10 @@ create function public.alfort_test_row(p_row int,p_vin text,p_checkbox text,p_lo
     'issues','[]'::jsonb)
 $$;
 
+create function public.alfort_test_note(p_row jsonb,p_wrapping text default '',p_tint text default '') returns jsonb language sql as $$
+  select jsonb_set(p_row,'{raw}',(p_row->'raw')||jsonb_build_object('wrapping_note',p_wrapping,'tint_note',p_tint))
+$$;
+
 create function public.alfort_test_payload(p_vin text) returns jsonb language sql as $$
   select jsonb_build_object('schema_version',1,'spreadsheet_id','synthetic-alfort-tab','submission_id',gen_random_uuid(),
     'external_order_id',gen_random_uuid(),'revision',1,'expected_order_version',null,'action','submit',
@@ -85,8 +89,28 @@ select public.alfort_test_row(3,'TEST0000000000111','FALSE','Альфорт','О
   public.alfort_test_row(4,'TEST0000000000222','TRUE','','10.12.2026','Синтетическая история') as history,
   public.alfort_test_row(5,'','TRUE','','','История без VIN') as incomplete,
   public.alfort_test_row(6,'TEST0000000000333','FALSE','','','Прежняя обработанная строка') as prior_history \gset
-select public.garage_capture_manager_rows(:'alfort_source',:'alfort_lease',1,jsonb_build_array(
-  :'ready'::jsonb,:'history'::jsonb,:'incomplete'::jsonb,:'prior_history'::jsonb)) as captured \gset
+select public.alfort_test_note(:'ready',
+  'Антиманикюр; Ант.Маник; ЗМ в подарок; зона маникюра в подарок; антиманик подарок; Резервный код «щит»; 120; Капот 40×60 см; Плёнка на порогах',
+  E'До сверки с каталогом · 10.12.2026\nБоковые стёкла 35%; Задняя полусфера до люка 15 проц.; Оплата 425 BYN') as ready_noted,
+  public.alfort_test_note(:'history','Двери') as history_noted,
+  clock_timestamp() as notes_time \gset
+select public.alfort_test_reject(format('select public.garage_capture_alfort_notes(%L,%L,1,%L,%L)',
+  :'alfort_source',:'alfort_lease',jsonb_build_array(:'ready'::jsonb),:'notes_time'),'P0001',
+  'The note protocol requires both strings, including explicit empty notes');
+select public.alfort_test_reject(format('select public.garage_capture_alfort_notes(%L,%L,1,%L,%L)',
+  :'alfort_source',:'alfort_lease',jsonb_build_array(:'ready_noted'::jsonb,jsonb_set(:'ready_noted'::jsonb,'{row_number}','"003"')),:'notes_time'),
+  'P0001','Numeric and zero-padded row positions collide');
+select public.alfort_test_reject(format('select public.garage_capture_alfort_notes(%L,%L,1,%L,%L)',
+  :'alfort_source',:'alfort_lease','[]',:'notes_time'::timestamptz+interval '1 day'),'22023',
+  'A future read cannot prevent later genuine notes from being captured');
+select public.alfort_test_reject(format('select public.garage_capture_alfort_notes(%L,%L,1,%L,%L)',
+  :'legacy_source',:'legacy_lease','[]',:'notes_time'),'22023','Legacy feed cannot use the ALFORT note protocol');
+select public.garage_capture_alfort_notes(:'alfort_source',:'alfort_lease',1,jsonb_build_array(
+  :'ready_noted'::jsonb,:'history_noted'::jsonb,public.alfort_test_note(:'incomplete'),public.alfort_test_note(:'prior_history')),
+  :'notes_time') as captured \gset
+select public.alfort_test_reject(format('select public.garage_capture_alfort_notes(%L,%L,1,%L,%L)',
+  :'alfort_source',:'alfort_lease','[]',:'notes_time'::timestamptz-interval '1 second'),'40001',
+  'An older read cannot clear note evidence or mark captured rows missing');
 select public.alfort_test_assert(:'captured'::jsonb->'alfort_historical_rows' @> '[4,5,6]',
   'Current TRUE, incomplete TRUE and previously processed history are all reserved');
 
@@ -105,7 +129,9 @@ select public.alfort_test_assert(
   not has_function_privilege('authenticated','garage_board.ingest_sheet_before_alfort(uuid,text,jsonb)','execute')
   and not has_function_privilege('authenticated','garage_board.garage_sheet_feedback(uuid,uuid,integer)','execute')
   and not has_function_privilege('authenticated','garage_board.garage_list_orders()','execute')
-  and not has_function_privilege('authenticated','garage_board.alfort_operational_source(jsonb)','execute'),
+  and not has_function_privilege('authenticated','garage_board.alfort_operational_source(jsonb)','execute')
+  and not has_function_privilege('authenticated','public.garage_capture_alfort_notes(uuid,uuid,integer,jsonb,timestamptz)','execute')
+  and not has_function_privilege('anon','public.garage_capture_alfort_notes(uuid,uuid,integer,jsonb,timestamptz)','execute'),
   'Browser can access source projections only through the authorized public RPC');
 select order_id as order_id from public.garage_sheet_orders where source_id=:'alfort_source' \gset
 select id as order_task from public.garage_order_tasks where order_id=:'order_id' \gset
@@ -114,7 +140,7 @@ update public.profiles set role='admin' where id=:'alfort_other';
 set local role authenticated;
 select set_config('request.jwt.claim.sub',:'alfort_other',true) as claim \gset
 select public.alfort_test_assert(not exists(select from jsonb_array_elements(public.garage_list_orders()) o
-  where o->>'id'=:'order_id' and o#>>'{alfort_source,notes}' like '%Оплата%'),
+  where o->>'id'=:'order_id' and o#>>'{alfort_source,tint_note}' like '%425 BYN%'),
   'Another admin does not own this source and cannot read its private snapshot');
 rollback to second_admin;
 -- Simulate instructions already present from a previous integration or editor.
@@ -127,7 +153,10 @@ select set_config('request.jwt.claim.sub',:'alfort_owner',true) as claim \gset
 select public.alfort_test_assert((select count(*)=3 from jsonb_array_elements(public.garage_manager_intakes()) i
   where i->>'status'='history' and i->>'order_id' is null),'Owner history contains only private unlinked rows');
 select (o->'alfort_source') as owner_raw from jsonb_array_elements(public.garage_list_orders()) o where o->>'id'=:'order_id' \gset
-select public.alfort_test_assert(:'owner_raw'::jsonb=:'ready'::jsonb->'raw','Owner gets the complete A:L row exactly');
+select public.alfort_test_assert(:'owner_raw'::jsonb=:'ready_noted'::jsonb->'raw','Owner gets the complete A:L row and both exact cell notes');
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_manager_intakes()) i
+  where i->>'status'='history' and i#>>'{original,wrapping_note}'='Двери' and i#>>'{latest,wrapping_note}'='Двери'),
+  'Historical cell notes are visible to the source owner without a linked visit');
 select public.garage_create_order('Synthetic private visit','VG02','owner',
   jsonb_build_array(jsonb_build_object('work_code','W09','assigned_to',:'alfort_other')),gen_random_uuid())->>'order_id' as private_id \gset
 
@@ -148,6 +177,11 @@ select public.alfort_test_assert(:'mechanic_order'::jsonb#>>'{alfort_source,hand
   and :'mechanic_order'::text not like all(array['%85 при выдаче%','%Оплата%','%1200%','%gotówką%','%€25%','%EUR 81%','%650%','%70 р%'])
   and :'mechanic_order'::text like '%Скрыто%',
   'Mechanic sees original operating fields and safe portions with commercial clauses masked');
+select public.alfort_test_assert(:'mechanic_order'::jsonb#>>'{alfort_source,wrapping_note}'=
+  E'Антиманикюр\nАнт.Маник\nЗМ в подарок\nзона маникюра в подарок\nантиманик подарок\nСкрыто\nСкрыто\nКапот 40×60 см\nПлёнка на порогах'
+  and :'mechanic_order'::jsonb#>>'{alfort_source,tint_note}'=
+  E'До сверки с каталогом · 10.12.2026\nБоковые стёкла 35%\nЗадняя полусфера до люка 15 проц.\nСкрыто',
+  'Mechanic sees operational fragments, date, abbreviation, size and gift context with ambiguous or financial clauses hidden');
 select public.garage_check_work(:'order_task',gen_random_uuid()) as checked_work \gset
 reset role;
 
@@ -234,7 +268,88 @@ select public.alfort_test_assert(exists(select from jsonb_array_elements(public.
 select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_list_orders()) o where o->>'id'=:'order_id'
   and o->>'status'='published' and o->>'alfort_source_ambiguous'='true'
   and o#>>'{alfort_source,completion}'='TRUE' and o#>>'{alfort_source,location}'='Виталик'
-  and o#>>'{alfort_source,handover}'='12.12.2026'),
+  and o#>>'{alfort_source,handover}'='12.12.2026'
+  and o#>>'{alfort_source,wrapping_note}' like '%ЗМ в подарок%'),
   'Linked duplicate keeps the last unique A:L without treating I as app closure');
+
+reset role;
+set local role service_role;
+select public.garage_capture_alfort_notes(:'alfort_source',:'alfort_lease',:'alfort_version',jsonb_build_array(
+  public.alfort_test_note(:'next_visit'),public.alfort_test_note(:'reopened','Фары'),
+  public.alfort_test_note(:'changed'),public.alfort_test_note(:'duplicate_one','Бампер'),
+  public.alfort_test_note(:'duplicate_two','Капот')),clock_timestamp()) as cleared \gset
+select public.garage_capture_manager_rows(:'alfort_source',:'alfort_lease',:'alfort_version',jsonb_build_array(
+  jsonb_set(:'duplicate_two','{row_number}','23'),jsonb_set(:'duplicate_one','{row_number}','24'),
+  :'next_visit'::jsonb,:'reopened'::jsonb,:'changed'::jsonb)) as resorted \gset
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'alfort_owner',true) as claim \gset
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_manager_intakes()) i
+  where i->>'id'=:'duplicate_id' and i#>>'{observations,0,raw,wrapping_note}'='Капот'
+    and i#>>'{observations,1,raw,wrapping_note}'='Бампер'),
+  'After a value-only sort, note evidence follows exact observations rather than physical row numbers');
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_manager_intakes()) i
+  where i->>'order_id'=:'order_id' and i#>>'{original,wrapping_note}' like '%ЗМ в подарок%'
+    and i#>>'{latest,wrapping_note}'='' and i#>>'{latest,tint_note}'=''),
+  'Owner retains the original note evidence after an explicit clear and a value-only read');
+select set_config('request.jwt.claim.sub',:'alfort_worker',true) as claim \gset
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_list_orders()) o where o->>'id'=:'order_id'
+  and o#>>'{alfort_source,wrapping_note}'='' and o#>>'{alfort_source,tint_note}'=''),
+  'Explicit blanks clear the notes of the confirmed visit');
+reset role;
+select public.alfort_test_assert((select count(*)=:'payroll_before' from garage_payroll.revisions)
+  and (select public.garage_sheet_hash(jsonb_build_array(to_jsonb(o),to_jsonb(t),to_jsonb(f))::text)=:'work_before'
+  from public.garage_orders o join public.garage_order_tasks t on t.order_id=o.id
+  left join public.garage_task_financials f on f.task_id=t.id where o.id=:'order_id'),
+  'Capturing, clearing and reordering notes leaves the visit, work, price and payouts intact');
+
+select public.alfort_test_row(31,'','FALSE','','','Удалённый пример без VIN') as removed_raw,
+  jsonb_set(:'duplicate_one','{row_number}','24') as identical_duplicate \gset
+insert into garage_board.removed_source_keys(source_id,key_hash) values
+  (:'alfort_source',public.garage_sheet_hash('observation:'||public.garage_sheet_hash((:'removed_raw'::jsonb->'raw')::text)));
+
+set local role service_role;
+select public.garage_capture_alfort_notes(:'alfort_source',:'alfort_lease',:'alfort_version',jsonb_build_array(
+  public.alfort_test_note(:'changed'),public.alfort_test_note(:'duplicate_one','Бампер'),
+  public.alfort_test_note(:'identical_duplicate','Капот'),public.alfort_test_note(:'removed_raw','Крыша')),clock_timestamp()) as filtered \gset
+select public.alfort_test_assert(:'filtered'::jsonb->'owner_managed_rows' @> '[31]',
+  'Cell notes cannot bypass an existing value-only removal marker');
+select public.garage_capture_manager_rows(:'alfort_source',:'alfort_lease',:'alfort_version',jsonb_build_array(
+  :'changed'::jsonb,:'duplicate_one'::jsonb,:'identical_duplicate'::jsonb)) as legacy_duplicates \gset
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'alfort_owner',true) as claim \gset
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_manager_intakes()) i
+  where i->>'id'=:'duplicate_id' and i#>'{observations,0,raw,wrapping_note}' is null
+    and i#>'{observations,1,raw,wrapping_note}' is null
+    and i#>>'{last_noted_observations,0,raw,wrapping_note}'='Бампер'
+    and i#>>'{last_noted_observations,1,raw,wrapping_note}'='Капот'),
+  'Notes from indistinguishable duplicate values stay available without assigning them by stale row positions');
+
+reset role;
+set local role service_role;
+select public.garage_capture_alfort_notes(:'alfort_source',:'alfort_lease',:'alfort_version',
+  jsonb_build_array(public.alfort_test_note(:'changed','Зона маникюра в подарок')),clock_timestamp()) as one \gset
+select public.garage_capture_manager_rows(:'alfort_source',:'alfort_lease',:'alfort_version',
+  jsonb_build_array(jsonb_set(:'changed','{raw,wrapping}','"Крыша"'))) as different_scope \gset
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'alfort_worker',true) as claim \gset
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_list_orders()) o
+  where o->>'id'=:'order_id' and o#>'{alfort_source,wrapping_note}' is null),
+  'A value-only scope edit cannot transfer an older gift to different work');
+reset role;
+set local role service_role;
+select public.garage_capture_alfort_notes(:'alfort_source',:'alfort_lease',:'alfort_version',jsonb_build_array(
+  public.alfort_test_note(:'changed','Зона маникюра в подарок'),
+  public.alfort_test_note(jsonb_set(:'changed','{row_number}','26'))),clock_timestamp()) as two \gset
+select public.garage_capture_manager_rows(:'alfort_source',:'alfort_lease',:'alfort_version',
+  jsonb_build_array(:'changed'::jsonb)) as one_again \gset
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'alfort_worker',true) as claim \gset
+select public.alfort_test_assert(exists(select from jsonb_array_elements(public.garage_list_orders()) o
+  where o->>'id'=:'order_id' and o#>'{alfort_source,wrapping_note}' is null),
+  'A collapsed duplicate cannot inherit an uncertain gift');
 
 rollback;

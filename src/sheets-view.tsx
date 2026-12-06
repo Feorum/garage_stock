@@ -96,7 +96,7 @@ function ReaderSetup({ setup, close }: { setup: Setup; close: () => void }) {
         <li>Создайте отдельный закрытый проект Google Apps Script.</li>
         <li>
           {alfort
-            ? <>Скопируйте <code>Code.gs</code> и <code>Feedback.gs</code> загрузчика GPT ALFORT.
+            ? <>Скопируйте <code>Code.gs</code> загрузчика GPT ALFORT с поддержкой заметок G и H.
               Используйте <code>appsscript.alfort.json</code> как манифест <code>appsscript.json</code>.</>
             : 'Скопируйте файлы Code.gs, Feedback.gs и манифест из инструкции, затем добавьте функцию настройки ниже.'}
         </li>

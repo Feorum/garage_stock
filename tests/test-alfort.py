@@ -1,6 +1,7 @@
 """Synthetic reader and webhook requests, real PostgreSQL roles, built mobile app."""
 import argparse
 import csv
+from datetime import datetime, timezone
 import importlib.util
 import io
 import json
@@ -99,8 +100,12 @@ def exercise(db, directory=None, chromium=None):
     def read(minute):
         stream = io.StringIO()
         csv.writer(stream).writerows(HEADERS + rows)
+        note = 'До сверки с каталогом · 01.01.2026\nЗона маникюра в подарок'
+        tint_note = ('Тонировка 15%' if minute >= 4 else 'Тонировка 5%') + '; выплата 81 BYN'
+        notes = [[rows.index(active) + 3, note, tint_note]]
+        read_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         result = edge(db, source, dict(spreadsheet_id=SHEET, sheet_gid=GID, protocol='alfort_v1',
-                                      csv=stream.getvalue()), minute)
+                                      csv=stream.getvalue(), cell_notes=notes, notes_read_at=read_at), minute)
         assert result['status'] == 200 and result['result']['failed'] == 0, result
         assert not result['result'].get('feedback') and 'ALFORT_READ_ONLY' in str(result)
     def orders(actor):
@@ -128,6 +133,8 @@ def exercise(db, directory=None, chromium=None):
     assert db.transport(WORKER, 'garage_pay_history', {'p_task_id': tid})['error']
     assert record['alfort_source']['day'] == '#REF!'
     assert record['alfort_source']['notes'] == active[11]
+    assert 'в подарок' in record['alfort_source']['wrapping_note']
+    assert '81 BYN' not in str(record)
     if directory:
         browser(db, directory, chromium, oid, intake, old[4], duplicate[4])
     db.rpc(OWNER, 'garage_save_task_pricing', p_task_id=tid, p_expected_version=0,
@@ -203,7 +210,7 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
         with sync_playwright() as pw:
             app = pw.chromium.launch(executable_path=chromium, headless=True)
             try:
-                for width in (320, 390):
+                for width in (320, 390, 1280):
                     for actor, role in [(WORKER, 'mechanic'), (OWNER, 'admin')]:
                         ctx, page, errors, live = smoke.new_page(app, {
                             'userId': actor, 'profile': dict(id=actor, name='Тест', role=role, active=True)
@@ -221,6 +228,14 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
                             open_visit(page, oid)
                         else:
                             visit('orders/' + oid)
+                        conditions = page.get_by_role('region', name='Условия из таблицы')
+                        expect(conditions).to_be_visible()
+                        expect(conditions.locator('dt')).to_have_text(['G · Оклейка', 'H · Тонировка'])
+                        expect(conditions.locator('mark')).to_have_text('в подарок')
+                        expect(conditions).to_contain_text('Зона маникюра в подарок')
+                        expect(conditions).to_contain_text('Тонировка 15%' if closed else 'Тонировка 5%')
+                        expect(conditions).to_contain_text('81 BYN' if actor == OWNER else 'Скрыто')
+                        assert 'До сверки' not in conditions.inner_text()
                         panel = details(page)
                         expect(panel).to_contain_text('#REF!')
                         expect(panel).to_contain_text('Пусто')
@@ -251,7 +266,7 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
     finally:
         server.shutdown()
         server.server_close()
-    print('PASS mobile 320/390 owner and mechanic', 'closed' if closed else 'active')
+    print('PASS 320/390/1280 owner and mechanic', 'closed' if closed else 'active')
 
 
 if __name__ == '__main__':

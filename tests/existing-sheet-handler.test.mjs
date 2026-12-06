@@ -27,7 +27,7 @@ function setup(options = {}) {
       if (String(url).startsWith('https://docs.google.com/')) return new Response(options.csv ?? HEADER, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
       if (name === 'garage_acquire_sheet_pulls') return json(options.feeds ?? [feed()]);
       if (name === 'garage_acquire_sheet_reader') return options.authError ? json({ code: '42501', message: 'PRIVATE_DATABASE_TRACE' }, 403) : json(options.readerFeed === null ? null : options.readerFeed || feed());
-      if (name === 'garage_capture_manager_rows') {
+      if (['garage_capture_manager_rows', 'garage_capture_alfort_notes'].includes(name)) {
         const args = JSON.parse(init.body);
         return options.captureError ? json({ message: 'PRIVATE_DATABASE_TRACE' }, 500)
           : json({ version: args.p_expected_version, owner_managed_rows: [], owner_managed_keys: [],
@@ -108,10 +108,103 @@ test('bound ALFORT returns only the read-only acknowledgement and saves the sepa
   const captured = JSON.parse(calls.find(call => call.url.endsWith('garage_capture_manager_rows')).init.body).p_rows[0];
   assert.equal(captured.row_number, 3);
   assert.equal(captured.raw.profile, 'alfort_v1');
+  assert.equal(Object.hasOwn(captured.raw, 'wrapping_note'), false);
+  assert.equal(Object.hasOwn(captured.raw, 'tint_note'), false);
   assert.deepEqual([captured.raw.completion, captured.raw.location, captured.raw.handover, captured.raw.notes],
     ['TRUE', 'Альфорт', 'Ожидается после обеда', 'Synthetic note']);
   const committed = JSON.parse(calls.find(call => call.url.endsWith('garage_commit_sheet_pull')).init.body);
   assert.equal(committed.p_summary.alfort_read_only, 1);
+});
+
+const ALFORT_NOTE_TIME = '2026-12-06T10:00:00.123Z';
+const ALFORT_NOTE_CSV = ALFORT_HEADER
+  + '\r\n21.02.2040,,Synthetic dispatcher,S50,TEST0000000000001,,W01,,TRUE,Альфорт,,"First\nrow"'
+  + '\r\n,,,,,,,,FALSE,,,'
+  + '\r\n22.02.2040,,Synthetic dispatcher,S50,TEST0000000000002,,,,FALSE,Виталик,,';
+const ALFORT_NOTE_REQUEST = {
+  spreadsheet_id: SHEET, sheet_gid: ALFORT_GID, csv: ALFORT_NOTE_CSV,
+  protocol: 'alfort_v1', notes_read_at: ALFORT_NOTE_TIME,
+};
+const noteRequest = overrides => request({ ...ALFORT_NOTE_REQUEST, ...overrides }, '/source', `${SOURCE}.${READER}`);
+
+test('bound ALFORT captures exact G/H notes by physical CSV row, including a note on a blank value', async () => {
+  const gift = 'в подарок\n"Синтетическая заметка"';
+  const wrapping = ' Синтетическая заметка ';
+  const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+  const result = await handler(noteRequest({ cell_notes: [[5, wrapping, gift], [4, '', 'No order'], [3, gift, '']] }));
+  assert.equal(result.status, 200);
+  assert.deepEqual(await safe(result), { status: 'checked', checked: 1, failed: 0, protocol: 'alfort_v1',
+    mode: 'read_only', diagnostic: 'ALFORT_READ_ONLY' });
+  assert.ok(calls.every(call => !/garage_(?:capture_manager_rows|sheet_feedback|sync_manager_comments|ingest_sheet)$/.test(call.url)));
+  const capture = JSON.parse(calls.find(call => call.url.endsWith('garage_capture_alfort_notes')).init.body);
+  assert.equal(capture.p_notes_read_at, ALFORT_NOTE_TIME);
+  assert.equal(capture.p_source_id, SOURCE);
+  assert.equal(capture.p_lease_token, LEASE);
+  assert.equal(capture.p_expected_version, 1);
+  assert.deepEqual(capture.p_rows.map(row => [row.row_number, row.raw.wrapping, row.raw.tint, row.raw.wrapping_note, row.raw.tint_note]),
+    [[3, 'W01', '', gift, ''], [5, '', '', wrapping, gift]]);
+  assert.ok(capture.p_rows.every(row => row.suggested_tasks.length === 0));
+  assert.ok(capture.p_rows[1].issues.includes('NO_APPROVED_TASKS'));
+  for (const call of calls.filter(call => !call.url.endsWith('garage_capture_alfort_notes'))) {
+    assert.ok(!call.init.body.includes('в подарок'));
+  }
+});
+
+test('ALFORT changes in cell notes do not change the order fingerprint or suggested tasks', async () => {
+  const csv = ALFORT_HEADER + '\r\n21.02.2040,,Synthetic dispatcher,S50,TEST0000000000001,,W01,,FALSE,Альфорт,,';
+  const results = [];
+  for (const cell_notes of [undefined, [[3, 'W05 100 USD', 'в подарок']], []]) {
+    const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+    const result = await handler(noteRequest({ csv, cell_notes, notes_read_at: cell_notes ? ALFORT_NOTE_TIME : undefined }));
+    assert.equal(result.status, 200);
+    assert.ok(calls.every(call => !/garage_(?:sheet_feedback|sync_manager_comments|ingest_sheet)$/.test(call.url)));
+    const capture = JSON.parse(calls.find(call => /garage_capture_(?:manager_rows|alfort_notes)$/.test(call.url)).init.body);
+    const checkpoint = JSON.parse(calls.find(call => call.url.endsWith('garage_checkpoint_sheet_pull')).init.body);
+    const saved = checkpoint.p_state.entries['2040-02-21|TEST0000000000001'];
+    const [row] = capture.p_rows;
+    results.push({ inputHash: saved.candidate.input_hash, order: row.suggested_order, tasks: row.suggested_tasks, issues: row.issues });
+    if (cell_notes?.length === 0) {
+      assert.deepEqual([row.raw.wrapping_note, row.raw.tint_note], ['', '']);
+    }
+    assert.ok(!JSON.stringify(checkpoint).includes('в подарок'));
+  }
+  assert.deepEqual(results[0], results[1]);
+  assert.deepEqual(results[0], results[2]);
+});
+
+test('ALFORT rejects malformed, misplaced, unpaired and oversized cell note observations', async () => {
+  for (const invalid of [
+    {},
+    { cell_notes: [], notes_read_at: undefined },
+    { cell_notes: [], notes_read_at: '2026-02-30T00:00:00.000Z' },
+    { cell_notes: [], notes_read_at: 'unknown' },
+    { cell_notes: [], protocol: undefined },
+    { cell_notes: [], protocol: 'feedback_v1' },
+    { cell_notes: [], sheet_gid: '12345' },
+    { cell_notes: null },
+    { cell_notes: [[2, 'header', '']] },
+    { cell_notes: [[6, 'outside snapshot', '']] },
+    { cell_notes: [['3', 'not an integer row', '']] },
+    { cell_notes: [[3, '', ''], [3, '', 'duplicate']] },
+    { cell_notes: [[3, 'missing field']] },
+    { cell_notes: [[3, '', '', 'extra']] },
+    { cell_notes: [[3, '', false]] },
+    { cell_notes: [[3, '\u0000', '']] },
+    { cell_notes: [[3, '\ud800', '']] },
+    { cell_notes: [[3, 'я'.repeat(262145), '']] },
+  ]) {
+    const { handler, calls } = setup({ readerFeed: feed({ sheet_gid: ALFORT_GID }) });
+    const result = await handler(noteRequest(invalid));
+    assert.equal(result.status, 400);
+    assert.deepEqual(await safe(result), { status: 'invalid_request' });
+    assert.equal(calls.length, 0);
+  }
+  for (const readerFeed of [feed({ sheet_gid: '12345' }), feed({ sheet_gid: ALFORT_GID, spreadsheet_id: 'OtherSyntheticWorkbook' })]) {
+    const { handler, calls } = setup({ readerFeed });
+    const result = await handler(noteRequest({ cell_notes: [] }));
+    assert.equal(result.status, 503);
+    assert.deepEqual(calls.map(call => call.url.split('/').pop()), ['garage_acquire_sheet_reader']);
+  }
 });
 
 test('installed feedback_v1 reader delivers A:L with zero write commands or dropdown updates', async () => {

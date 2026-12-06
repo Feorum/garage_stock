@@ -14,7 +14,11 @@ export const alfortColumns = [
 ] as const;
 
 type AlfortKey = typeof alfortColumns[number][1];
-export type AlfortSource = { profile: 'alfort_v1' } & Partial<Record<AlfortKey, string | boolean | null>>;
+export type AlfortSource = {
+  profile: 'alfort_v1';
+  wrapping_note?: string;
+  tint_note?: string;
+} & Partial<Record<AlfortKey, string | boolean | null>>;
 
 export function isAlfortSource(value: unknown): value is AlfortSource {
   return !!value && typeof value === 'object' && 'profile' in value && value.profile === 'alfort_v1';
@@ -26,7 +30,8 @@ export function sourceText(value: AlfortSource[AlfortKey]) {
 }
 
 export function matchingAlfortFields(source?: AlfortSource) {
-  return source ? alfortColumns.map(([, key]) => sourceText(source[key])) : [];
+  return source ? [...alfortColumns.map(([, key]) => sourceText(source[key])),
+    sourceText(source.wrapping_note), sourceText(source.tint_note)] : [];
 }
 
 export function alfortCompletion(value: AlfortSource['completion']) {
