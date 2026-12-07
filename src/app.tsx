@@ -15,6 +15,7 @@ import { ExecutorMarker } from './executor-marker';
 import { MechanicSettings } from './mechanic-settings';
 import { accountRequest } from './mechanic-accounts';
 import { PayView } from './pay';
+import { OwnerActPayments } from './owner-act-payments';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
 import type { Client, Profile } from './workspace-types';
@@ -191,6 +192,9 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
         break;
       case 'sheets':
         screen = <SheetsView client={client} navigate={navigate} />;
+        break;
+      case 'act-payments':
+        screen = <OwnerActPayments client={client} />;
         break;
       case 'pay':
         screen = <PayView client={client} profile={profile} recordId={visibleRoute.record} />;

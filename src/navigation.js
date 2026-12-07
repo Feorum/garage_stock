@@ -10,6 +10,7 @@ const MECHANIC = [
   { id: 'history', label: 'История', icon: 'history' },
 ];
 const OWNER_TOOLS = {
+  'act-payments': { tab: 'reports', label: 'Оплата актов' },
   pay: { tab: 'reports', label: 'Распределение оплаты' },
   ledger: { tab: 'reports', label: 'Учёт бизнеса' },
   sheets: { tab: 'orders', label: 'Подключения таблиц' },

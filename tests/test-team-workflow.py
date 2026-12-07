@@ -611,7 +611,7 @@ if __name__ == '__main__':
             for suite in ('custom-orders.sql','commercial-terms.sql',
                           'pay-amounts.sql','permanent-order-deletion.sql','owner-workspace-preferences.sql',
                           'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql',
-                          'alfort-direct.sql'):
+                          'alfort-direct.sql','act-payments.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             if not args.sql_only:
                 exercise_custom_order(database, args.directory, args.chromium, OWNER)

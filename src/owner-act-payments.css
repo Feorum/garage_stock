@@ -1,0 +1,29 @@
+.owner-act-payments .act-payment-filters,
+.owner-act-payments .act-payment-row fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  align-items: end;
+}
+.owner-act-payments label {
+  display: grid;
+  gap: .3rem;
+}
+.owner-act-payments select { min-height: 2.75rem; }
+.owner-act-payments .act-payment-summary,
+.owner-act-payments .act-payment-list {
+  display: grid;
+  gap: .5rem;
+  margin: 1rem 0;
+}
+.owner-act-payments .act-payment-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.owner-act-payments .act-payment-row h2 { margin: 0 0 .25rem; }
+.owner-act-payments .act-payment-row form,
+.owner-act-payments .act-payment-row > p { flex: 0 0 100%; }
+.owner-act-payments .act-payment-row fieldset { border: 0; padding: 0; margin: 0; }
