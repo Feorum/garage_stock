@@ -32,7 +32,10 @@ select pg_temp.ops_assert((select count(*)=1 and min(work_code)='W19' from garag
 
 select garage_save_task_pricing(:'film',0,112500,'',gen_random_uuid());
 select garage_save_commercial(:'shared',0,null,'agreed');
-select garage_save_mechanic_rate('00000000-0000-4000-8000-000000000002','1900-01-01',2500,null,gen_random_uuid());
+select garage_save_mechanic_rate('00000000-0000-4000-8000-000000000002',(now() at time zone 'Europe/Minsk')::date,2500,
+  (select (existing->>'rate_bp')::integer from jsonb_array_elements(garage_mechanic_rates()) existing
+    where existing->>'mechanic_id'='00000000-0000-4000-8000-000000000002'
+      and (existing->>'effective_date')::date=(now() at time zone 'Europe/Minsk')::date),gen_random_uuid());
 
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000002';
 select pg_temp.ops_assert((select jsonb_array_length(o->'tasks')=3 from jsonb_array_elements(garage_list_orders()) o
@@ -50,16 +53,20 @@ select pg_temp.ops_assert((select not exists(select from jsonb_array_elements(ga
 select pg_temp.ops_assert(garage_order_payroll(:'shared')->'prep_ids'='["00000000-0000-4000-8000-000000000003"]'
   and garage_order_payroll(:'shared')->'heat_ids'='["00000000-0000-4000-8000-000000000004"]'
   and garage_order_payroll(:'shared')->'people' @> '[
-    {"mechanic_id":"00000000-0000-4000-8000-000000000002","kopeks":17100},
-    {"mechanic_id":"00000000-0000-4000-8000-000000000003","kopeks":2700},
-    {"mechanic_id":"00000000-0000-4000-8000-000000000004","kopeks":2700}]','pay from two existing three-percent pools');
+    {"mechanic_id":"00000000-0000-4000-8000-000000000002","direct_kopeks":400,"stage_kopeks":0,
+      "automatic_kopeks":400,"kopeks":400,"rounding_kopeks":0},
+    {"mechanic_id":"00000000-0000-4000-8000-000000000003","direct_kopeks":0,"stage_kopeks":48,
+      "automatic_kopeks":0,"kopeks":0,"rounding_kopeks":-48},
+    {"mechanic_id":"00000000-0000-4000-8000-000000000004","direct_kopeks":0,"stage_kopeks":48,
+      "automatic_kopeks":0,"kopeks":0,"rounding_kopeks":-48}]',
+    'standalone stage earnings on the captured 20.01 BYN catalogue price round down to zero');
 
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000002';
 select garage_submit_work(:'shared',(select version from garage_orders where id=:'shared'),gen_random_uuid(),'');
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000001';
 select garage_review_snapshot(:'shared') as review \gset
 select garage_close_review(:'shared',(:'review'::jsonb->>'order_version')::integer,:'review'::jsonb->>'token',false,gen_random_uuid(),'');
-select pg_temp.ops_assert(garage_order_payroll(:'shared')->>'total_kopeks'='22500'
+select pg_temp.ops_assert(garage_order_payroll(:'shared') @> '{"total_kopeks":400,"rounding_kopeks":-96}'
   and garage_order_payroll(:'shared')#>>'{history,0,operation}'='close','closure freezes one payroll calculation');
 reset role;
 select pg_temp.ops_assert(garage_act.price_quote(:'shared')->'allocated'=jsonb_build_object(:'film',112500),

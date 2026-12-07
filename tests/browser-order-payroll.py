@@ -141,6 +141,100 @@ def check_wrapping_steps(browser, base):
             context.close()
 
 
+def check_separate_stage_budget(browser, base):
+    fixture = Fixture()
+    fixture.pay.update(formula_version=2, wrapping_steps=True, basis_kopeks=82400, wrapping_basis_kopeks=82400,
+                       stage_budget_kopeks=2472, budget_basis_kopeks=77456, cap_kopeks=19364,
+                       prep_ids=['a'], heat_ids=['m'], direct_kopeks=12360, total_kopeks=17300, rounding_kopeks=-4,
+                       reserve_basis_kopeks=100000, reserve_kopeks=5000, automatic_reserve_kopeks=5000)
+    fixture.pay['people'][0].update(automatic_kopeks=14800, kopeks=14800, direct_kopeks=12360,
+                                    stage_kopeks=2472, automatic_stage_kopeks=2472, rounding_kopeks=-32)
+    fixture.pay['people'].append({'mechanic_id': 'm', 'name': 'Миша', 'override_kopeks': None,
+                                  'automatic_kopeks': 2500, 'kopeks': 2500, 'direct_kopeks': 0,
+                                  'stage_kopeks': 2472, 'automatic_stage_kopeks': 2472, 'rounding_kopeks': 28})
+    fixture.pay['lines'][0]['basis_kopeks'] = 82400
+    fixture.pay['lines'][0]['people'][0].update(rate_bp=1500, payout_kopeks=12360)
+    financials = {'status': 'priced', 'effective_total_kopeks': 125000,
+                  'tasks': [{'task_id': 'task', 'effective_kopeks': 125000}]}
+
+    def rpc(method, params):
+        if method == 'garage_review_snapshot':
+            missing = bool(fixture.pay['missing_prices'])
+            return {'data': {'order_id': 'visit', 'order_version': 1, 'token': 'reviewed',
+                             'financials': financials, 'requires_acknowledgement': missing,
+                             'payroll': {**fixture.pay, 'additional_kopeks': None if missing else 7004}}, 'error': None}
+        return fixture.rpc(method, params)
+
+    context, page, errors, live = smoke.new_page(browser, {}, viewport={'width': 390, 'height': 844})
+    try:
+        page.expose_function('__garageRpcFixture', rpc)
+        page.goto(base + '/index.html#orders/visit')
+        closing = page.get_by_role('region', name='Сверка заказа')
+        expect(closing.get_by_text('К начислению механикам').locator('..')).to_contain_text('173,00')
+        expect(closing.get_by_text('Андрей', exact=True).locator('..')).to_contain_text('148,00')
+        expect(closing.get_by_text('Миша', exact=True).locator('..')).to_contain_text('25,00')
+        expect(closing.get_by_text('Начислено за основные работы').locator('..')).to_contain_text('123,60')
+        expect(closing.get_by_text('Подготовка и загрев', exact=True).locator('..')).to_contain_text('49,44')
+        expect(closing.get_by_text('Округление до рубля', exact=True).locator('..')).to_contain_text('-0,04')
+        expect(closing.get_by_text('Доп прем', exact=True).locator('..')).to_contain_text('70,04')
+
+        page.get_by_role('button', name='Расчёт механиков', exact=True).click()
+        section = page.locator('.order-payroll')
+        expect(section.get_by_text('Подготовка и загрев · по 3% «Цены» оклейки').locator('..')).to_contain_text('24,72')
+        expect(section.get_by_text('«Цена» оклейки', exact=True)).to_have_count(0)
+        expect(section.get_by_text('«Цена» за вычетом подготовки и загрева').locator('..')).to_contain_text('774,56')
+        expect(section.get_by_text('Лимит основных работ · 25%').locator('..')).to_contain_text('193,64')
+        person = section.get_by_role('button', name='Изменить сумму · Андрей')
+        expect(person).to_contain_text('148,00')
+        expect(person.locator('..')).to_contain_text('округление до рубля · -0,32')
+        misha = section.get_by_role('button', name='Изменить сумму · Миша')
+        expect(misha).to_contain_text('25,00')
+        expect(misha.locator('..')).to_contain_text('округление до рубля · +0,28')
+        rounding = section.get_by_text('Округление до рубля', exact=True).locator('..')
+        expect(rounding).to_contain_text('-0,04')
+        additional = section.get_by_role('button', name='Изменить сумму · доп прем')
+        expect(additional).to_contain_text('70,04')
+        section.get_by_text('Работы и ставки на дату выполнения').click()
+        expect(section.get_by_text(re.compile(r'Андрей · 15% · 123,60\sBYN'))).to_be_visible()
+
+        fixture.pay['people'][0].update(kopeks=1003, override_kopeks=1003, direct_kopeks=0, stage_kopeks=1003,
+                                        rounding_kopeks=0)
+        fixture.pay.update(direct_kopeks=0, total_kopeks=3503, rounding_kopeks=28, token='manual')
+        page.evaluate("window.dispatchEvent(new CustomEvent('garage-order-finance-updated', {detail:'visit'}))")
+        expect(person).to_contain_text('10,03')
+        expect(person.locator('..')).not_to_contain_text('округление до рубля')
+        expect(rounding).to_contain_text('+0,28')
+        person.click()
+        field = section.get_by_label('Андрей, BYN')
+        expect(field).to_be_focused()
+        field.fill('218,36')
+        warning = section.get_by_text(re.compile(r'После сохранения начисления за основные работы превысят лимит на'))
+        expect(warning).to_have_count(0)
+        field.fill('219,86')
+        expect(warning).to_contain_text('1,50')
+        field.press('Escape')
+
+        fixture.pay['people'][0].update(automatic_kopeks=None, kopeks=None, override_kopeks=None, direct_kopeks=None,
+                                        stage_kopeks=2472, rounding_kopeks=None)
+        fixture.pay.update(direct_kopeks=None, total_kopeks=None, rounding_kopeks=None, token='missing-rate')
+        page.evaluate("window.dispatchEvent(new CustomEvent('garage-order-finance-updated', {detail:'visit'}))")
+        expect(additional).to_contain_text('Уточняется')
+        person.click()
+        field.fill('219,86')
+        expect(warning).to_contain_text('1,50')
+        field.press('Escape')
+        assert not fixture.saves
+
+        fixture.pay.update(missing_prices=['task'], stage_budget_kopeks=None, cap_kopeks=None)
+        page.get_by_role('button', name='Обзор', exact=True).click()
+        expect(closing.get_by_text('Нет цен в прайсе Б/н BYN · Оклейка капота')).to_be_visible()
+        expect(closing.get_by_text('Доп прем', exact=True).locator('..')).to_contain_text('Не определено')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
 def run(browser, base):
     fixture = Fixture()
     context, page, errors, live = smoke.new_page(browser, {'profile': {'role': 'admin', 'name': 'Виталий'}},
@@ -236,6 +330,7 @@ if __name__ == '__main__':
                 run(browser, base)
                 check_legacy_payout_row(browser, base)
                 check_wrapping_steps(browser, base)
+                check_separate_stage_budget(browser, base)
             finally:
                 browser.close()
     finally:
