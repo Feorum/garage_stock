@@ -4,7 +4,7 @@ import { useOwnerData, useResource } from './owner-data';
 import { type Money, type OwnerOrder } from './owner-model';
 import { ReviewActions, ReviewJobs } from './owner-review';
 import { Price } from './owner-summary';
-import type { Payroll } from './order-payroll';
+import { payrollRounding, type Payroll } from './order-payroll';
 import { money } from './pay-model';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
@@ -29,22 +29,44 @@ function validAmounts(snapshot: Snapshot, order: OwnerOrder) {
     && amount(payroll.total_kopeks) && amount(payroll.reserve_kopeks) && amount(payroll.additional_kopeks));
 }
 
-function ClosingPayroll({ model }: { model: Payroll }) {
+function ClosingPayroll({ model, order }: { model: Payroll; order: OwnerOrder }) {
   if (model.historical) return <p>Расчёт по отдельным работам.</p>;
   if (!model.applicable) return <p>Начисления по заказу не предусмотрены.</p>;
-  const amount = (value: number | null) => value === null ? 'Не определено' : money(value);
+  const amount = (value: number | null | undefined) => value == null ? 'Не определено' : money(value);
+  const separateStageBudget = model.formula_version === 2;
   const fund = model.reserve_kopeks === null || model.additional_kopeks === null
     ? null : model.reserve_kopeks + model.additional_kopeks;
+  const stages = model.total_kopeks == null || model.direct_kopeks == null ? null
+    : model.total_kopeks - model.direct_kopeks - (model.rounding_kopeks ?? 0);
+  const missingPrices = separateStageBudget && model.missing_prices?.length ? model.missing_prices.map(id => {
+    const task = order.tasks.find(task => task.id === id);
+    return task ? taskName(task) : 'Работа';
+  }) : [];
   return <>
     <dl class="closing-amounts">
       <div><dt>К начислению механикам</dt><dd>{amount(model.total_kopeks)}</dd></div>
       {model.people.map(person => <div class="closing-person" key={person.mechanic_id}>
         <dt>{person.name}</dt><dd>{amount(person.kopeks)}</dd>
       </div>)}
+      {separateStageBudget && <>
+        <div><dt>Начислено за основные работы</dt><dd>{amount(model.direct_kopeks)}</dd></div>
+        {(model.prep_ids.length > 0 || model.heat_ids.length > 0) &&
+          <div><dt>Подготовка и загрев</dt><dd>{amount(stages)}</dd></div>}
+        {!!model.rounding_kopeks &&
+          <div><dt>Округление до рубля</dt><dd>{payrollRounding(model.rounding_kopeks)}</dd></div>}
+        <div><dt>Лимит основных работ · 25%</dt><dd>{amount(model.cap_kopeks)}</dd></div>
+      </>}
       <div><dt>В премиальный фонд</dt><dd>{amount(fund)}</dd></div>
+      {separateStageBudget && <>
+        <div class="closing-person"><dt>Основной взнос · 5%</dt><dd>{amount(model.reserve_kopeks)}</dd></div>
+        <div class="closing-person"><dt>Доп прем</dt><dd>{amount(model.additional_kopeks)}</dd></div>
+      </>}
     </dl>
+    {missingPrices.length > 0 && <p class="notice">Нет цен в прайсе Б/н BYN · {missingPrices.join(', ')}</p>}
     {model.missing_rates?.length > 0 && <p class="notice">Нет ставки · {model.missing_rates.map(p => p.name).join(', ')}</p>}
-    {!!model.excess_kopeks && <p class="notice">Превышение лимита начислений на {money(model.excess_kopeks)}.</p>}
+    {!!model.excess_kopeks && <p class="notice">{separateStageBudget
+      ? 'Начисления за основные работы выше лимита на '
+      : 'Превышение лимита начислений на '}{money(model.excess_kopeks)}.</p>}
     <p class="field-hint">При закрытии сохраняется расчёт. Выплата учитывается отдельно.</p>
   </>;
 }
@@ -103,7 +125,7 @@ export function OwnerReviewPanel({ client, order, active, notify }: {
       }}>Обновить сверку</button>
     </div> : ready ? <>
       <Price value={snapshot.financials} />
-      <ClosingPayroll model={snapshot.payroll} />
+      <ClosingPayroll model={snapshot.payroll} order={order} />
       {snapshot.requires_acknowledgement && <label class="closing-acknowledgement">
         <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} />
         Закрыть заказ с неуказанными ценами или ставками

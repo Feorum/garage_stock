@@ -606,13 +606,28 @@ if __name__ == '__main__':
             snapshots = retained()
             for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
                 if migration.name >= boundary:
+                    if migration.name.startswith('20261207181430_'):
+                        closed_id = order(database, OWNER, 'Повторная сверка работ и ставки')['id']
+                        open_id = order(database, OWNER, 'Конкурентный расчёт выплат')['id']
+                        closed_payroll = database.rpc(OWNER, 'garage_order_payroll', p_order_id=closed_id)
+                        open_payroll = database.rpc(OWNER, 'garage_order_payroll', p_order_id=open_id)
+                        assert closed_payroll['closed'] and closed_payroll['people'], closed_payroll
+                        assert open_payroll['version'] == 1 and 'formula_version' not in open_payroll, open_payroll
                     database.sql(migration.read_text())
+                    if migration.name.startswith('20261207181430_'):
+                        updated_closed = database.rpc(OWNER, 'garage_order_payroll', p_order_id=closed_id)
+                        for field in ('basis_kopeks', 'cap_kopeks', 'reserve_kopeks', 'additional_kopeks',
+                                      'total_kopeks', 'people', 'lines', 'history'):
+                            assert updated_closed[field] == closed_payroll[field], (field, updated_closed, closed_payroll)
+                        updated_open = database.rpc(OWNER, 'garage_order_payroll', p_order_id=open_id)
+                        assert updated_open['formula_version'] == 2 and updated_open['cap_kopeks'] == 376, updated_open
+                        assert updated_open['reserve_kopeks'] == open_payroll['reserve_kopeks'], updated_open
             assert retained() == snapshots, 'The upgrade changed existing work or financial records.'
             for suite in ('custom-orders.sql','commercial-terms.sql',
                           'pay-amounts.sql','permanent-order-deletion.sql','owner-workspace-preferences.sql',
                           'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql',
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
-                          'workbook-export.sql'):
+                          'workbook-export.sql','mechanic-payroll-formula.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             if not args.sql_only:
                 exercise_custom_order(database, args.directory, args.chromium, OWNER)

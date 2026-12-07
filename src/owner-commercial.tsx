@@ -54,6 +54,7 @@ export function OwnerCommercial({ client, orderId, terms, refresh, summary }: {
         <option value="catalogue">Прайс б/н BYN</option>
         <option value="agreed">Согласованная цена для клиента</option>
       </select></label>
+      <p class="field-hint">Эта база применяется к расходникам и взносу 5% в премиальный фонд.</p>
       {terms.version !== version && <p role="alert">Условия изменились.
         {' '}<button type="button" class="button" onClick={edit}>Загрузить текущие условия</button></p>}
       <div class="button-row"><button class="button button-primary" type="submit" disabled={terms.version !== version}>Сохранить условия</button>
@@ -61,9 +62,9 @@ export function OwnerCommercial({ client, orderId, terms, refresh, summary }: {
     </fieldset></form> : <>
       {!summary && <button class="button" type="button" onClick={edit}>Договорная сумма · {terms.agreed_total_kopeks == null ? 'по ценам работ' : money(terms.agreed_total_kopeks)}</button>}
       <dl class="act-parties">
-        <div><dt>Основа расчёта</dt><dd>{terms.basis === 'catalogue' ? 'Прайс б/н BYN' : 'Согласованная цена'}{base != null && ' · ' + money(base)}</dd></div>
+        <div><dt>Коммерческая база расчёта</dt><dd>{terms.basis === 'catalogue' ? 'Прайс б/н BYN' : 'Согласованная цена'}{base != null && ' · ' + money(base)}</dd></div>
         <div><dt>Первые 20%</dt><dd>{base != null && internal != null ? money(base - internal) : 'Уточните цены'}</dd></div>
-        <div><dt>Цена для расходников и зарплаты</dt><dd>{internal != null ? money(internal) : 'Уточните цены'}</dd></div>
+        <div><dt>«Цена» для расходников и взноса 5%</dt><dd>{internal != null ? money(internal) : 'Уточните цены'}</dd></div>
       </dl>
     </>}
     {message && <p role="status">{message}</p>}
