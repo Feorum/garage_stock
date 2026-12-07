@@ -27,3 +27,13 @@
 .owner-act-payments .act-payment-row form,
 .owner-act-payments .act-payment-row > p { flex: 0 0 100%; }
 .owner-act-payments .act-payment-row fieldset { border: 0; padding: 0; margin: 0; }
+.owner-act-payments .alfort-receipts { display: grid; gap: .75rem; margin-block: 1rem; }
+.owner-act-payments .alfort-receipts h2,
+.owner-act-payments .alfort-receipts h3 { margin: 0; }
+.owner-act-payments .alfort-receipts > button { justify-self: start; }
+.owner-act-payments .alfort-receipts form > fieldset { display: grid; gap: .85rem; border: 0; padding: 0; margin: 0; }
+.owner-act-payments .alfort-receipt-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
+.owner-act-payments .alfort-receipt-choices { max-height: 18rem; overflow: auto; }
+.owner-act-payments .alfort-receipt-choices label { display: flex; gap: .55rem; align-items: start; padding: .35rem 0; }
+.owner-act-payments .alfort-receipt-choices small { display: block; }
+.owner-act-payments .alfort-receipt-history > article { padding-top: .75rem; }

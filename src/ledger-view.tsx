@@ -1,3 +1,4 @@
+import { LedgerBookTotal } from './ledger-book-total';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   ledgerHeaders,
@@ -269,6 +270,7 @@ export function LedgerView({ client }: { client: Client }) {
           Добавить запись
         </button>
       </div>
+      {data && calc && !busy && !stale && <LedgerBookTotal data={data} calc={calc} />}
       <div role="status">
         <strong>{feedback.title}</strong>
         {feedback.text && <p>{feedback.text}</p>}

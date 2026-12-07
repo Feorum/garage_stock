@@ -15,6 +15,9 @@ import { ExecutorMarker } from './executor-marker';
 import { MechanicSettings } from './mechanic-settings';
 import { accountRequest } from './mechanic-accounts';
 import { PayView } from './pay';
+import { MyEarnings } from './my-earnings';
+import { OwnerOrderResults } from './owner-order-results';
+import { OwnerCashFlow } from './owner-cash-flow';
 import { OwnerActPayments } from './owner-act-payments';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
@@ -193,6 +196,12 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
       case 'sheets':
         screen = <SheetsView client={client} navigate={navigate} />;
         break;
+      case 'order-results':
+        screen = <OwnerOrderResults client={client} />;
+        break;
+      case 'cash-flow':
+        screen = <OwnerCashFlow client={client} />;
+        break;
       case 'act-payments':
         screen = <OwnerActPayments client={client} />;
         break;
@@ -202,7 +211,8 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
       default:
         screen = <OwnerWorkspace {...props} title={view?.name} viewId={view?.id} query={visibleRoute.query} />;
     }
-  } else screen = <MechanicBoard {...props} section={route.id as ShiftSection} />;
+  } else if (route.id === 'my-pay') screen = <MyEarnings client={client} profileId={profile.id} />;
+  else screen = <MechanicBoard {...props} section={route.id as ShiftSection} />;
   const roleName = profile.role === 'admin' ? 'Владелец' : 'Механик';
   const cabinet = profile.role === 'admin' ? 'Кабинет владельца' : 'Кабинет механика';
   const name = profile.name || roleName;
@@ -239,6 +249,10 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
                   : name}
               </summary>
               <div>
+                {profile.role === 'mechanic' && <a class="account-link" href="#my-pay" onClick={e => {
+                  const menu = e.currentTarget.closest('details');
+                  if (menu) menu.open = false;
+                }}>Мои выплаты</a>}
                 <a class="account-link" href="account.html">Учётная запись</a>
                 <button class="button button-small" type="button" onClick={() => auth.signOut()}>Выйти</button>
               </div>

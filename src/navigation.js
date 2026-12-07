@@ -10,6 +10,8 @@ const MECHANIC = [
   { id: 'history', label: 'История', icon: 'history' },
 ];
 const OWNER_TOOLS = {
+  'order-results': { tab: 'reports', label: 'Результат по заказам' },
+  'cash-flow': { tab: 'reports', label: 'Движение денег' },
   'act-payments': { tab: 'reports', label: 'Оплата актов' },
   pay: { tab: 'reports', label: 'Распределение оплаты' },
   ledger: { tab: 'reports', label: 'Учёт бизнеса' },
@@ -38,10 +40,11 @@ export function resolveRoute(role, hash = '') {
   if (role === 'mechanic' && ['shift', 'assigned', 'manager-orders'].includes(id)) id = 'my-work';
   const sections = getSections(role);
   const tool = role === 'admin' && Object.hasOwn(OWNER_TOOLS, id) ? OWNER_TOOLS[id] : undefined;
-  const match = sections.find(item => item.id === (tool?.tab || id));
+  const personalPay = role === 'mechanic' && id === 'my-pay';
+  const match = sections.find(item => item.id === (personalPay ? 'history' : tool?.tab || id));
   const section = match || sections[0];
   const record = !['home', 'mechanics'].includes(match?.id) && match && /^[A-Za-z0-9_-]{1,100}$/.test(rawRecord || '') ? rawRecord : undefined;
-  const routeId = tool ? id : section?.id;
-  return { section, id: routeId, record, view, query, label: tool?.label || section?.label };
+  const routeId = tool || personalPay ? id : section?.id;
+  return { section, id: routeId, record, view, query, label: personalPay ? 'Мои выплаты' : tool?.label || section?.label };
 }
 export function resolveSection(role, hash = '') { return resolveRoute(role, hash).section; }

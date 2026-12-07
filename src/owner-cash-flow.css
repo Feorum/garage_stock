@@ -1,0 +1,72 @@
+.owner-cash-flow .cash-toolbar,
+.owner-cash-flow .cash-activity-row,
+.owner-cash-flow .cash-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  align-items: end;
+}
+
+.owner-cash-flow label {
+  display: grid;
+  gap: .3rem;
+}
+
+.owner-cash-flow .cash-check {
+  display: flex;
+  align-items: center;
+}
+
+.owner-cash-flow .cash-check input {
+  flex: 0 0 auto;
+}
+
+.owner-cash-flow .cash-form {
+  margin-block: 1rem;
+}
+
+.owner-cash-flow .cash-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  border: 0;
+  padding: 0;
+  margin: 0 0 .75rem;
+  gap: .75rem;
+  align-items: end;
+}
+
+.owner-cash-flow .cash-form p {
+  grid-column: 1 / -1;
+}
+
+.owner-cash-flow .cash-totals {
+  align-items: start;
+  gap: .65rem 2rem;
+  margin: 1rem 0;
+}
+
+.owner-cash-flow .cash-totals dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.owner-cash-flow .cash-activity-list {
+  display: grid;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+}
+
+.owner-cash-flow .cash-activity-row {
+  align-items: start;
+  justify-content: space-between;
+}
+
+.owner-cash-flow .cash-activity-row details,
+.owner-cash-flow .cash-activity-row form {
+  flex: 0 0 100%;
+}
+
+.owner-cash-flow summary {
+  cursor: pointer;
+}

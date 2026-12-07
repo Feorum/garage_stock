@@ -1,0 +1,87 @@
+.owner-order-results {
+  --result-gap: .85rem;
+}
+.owner-order-results .order-result-card {
+  margin-block: 1rem;
+  padding: clamp(.85rem, 3vw, 1.25rem);
+}
+.owner-order-results .order-result-card h2,
+.owner-order-results .order-result-monthly-list h3 {
+  margin: 0 0 .4rem;
+}
+.owner-order-results .order-result-picker,
+.owner-order-results label,
+.owner-order-results .order-result-totals,
+.owner-order-results .order-result-monthly-list {
+  display: grid;
+  gap: var(--result-gap);
+}
+.owner-order-results label {
+  min-width: 0;
+  gap: .3rem;
+}
+.owner-order-results input,
+.owner-order-results select {
+  min-width: 0;
+  min-height: 2.75rem;
+  width: 100%;
+}
+.owner-order-results .order-result-month {
+  max-width: 16rem;
+}
+.owner-order-results fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.owner-order-results .order-result-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--result-gap);
+}
+.owner-order-results .order-result-actions {
+  align-items: center;
+}
+.owner-order-results .order-result-notes {
+  padding-inline-start: 1.2rem;
+  line-height: 1.45;
+}
+.owner-order-results .order-result-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  padding: .8rem 0;
+}
+.owner-order-results dd {
+  margin-inline-start: 0;
+  font-weight: 650;
+}
+.owner-order-results .order-result-missing {
+  font-size: .9rem;
+  font-weight: 400;
+}
+.owner-order-results .order-result-monthly-list {
+  list-style: none;
+  padding: 0;
+  margin-block: .8rem 0;
+}
+.owner-order-results .order-result-monthly-list li {
+  border-top: 1px solid var(--line);
+  padding-top: var(--result-gap);
+}
+.owner-order-results .order-result-monthly-list dl {
+  display: grid;
+  gap: .4rem;
+  margin-block: .55rem;
+}
+
+.owner-order-results .order-result-tint {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-top: .8rem;
+}
+.owner-order-results .order-result-tint input {
+  flex: 0 0 1.15rem;
+  width: 1.15rem;
+  min-height: 1.15rem;
+}

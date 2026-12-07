@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { paymentChannels, paymentStatuses, summarizeActPayments } from './act-payment-model.js';
 import { formatOrderDay } from './order-calendar';
+import { OwnerAlfortReceipts, type AlfortReceipt } from './owner-alfort-receipts';
 import { money } from './pay-model';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
@@ -11,8 +12,8 @@ type Channel = Row['channel'];
 type Status = Row['status'];
 type Mark = Pick<Row, 'version' | 'channel' | 'status'>;
 
-function ActPaymentRow({ row, client, update, reload }: {
-  row: Row; client: Client; update(mark: Mark): void; reload(): Promise<void>;
+function ActPaymentRow({ row, hasAlfortReceipt, client, update, reload }: {
+  row: Row; hasAlfortReceipt: boolean; client: Client; update(mark: Mark): void; reload(): Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Mark>(row);
@@ -27,7 +28,7 @@ function ActPaymentRow({ row, client, update, reload }: {
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (guard.current || draft.version !== row.version) return;
+    if (guard.current || hasAlfortReceipt || draft.version !== row.version) return;
     guard.current = true;
     setBusy(true);
     setMessage('');
@@ -39,7 +40,12 @@ function ActPaymentRow({ row, client, update, reload }: {
       setEditing(false);
       setMessage('Сохранено.');
     } catch (error) {
-      if ((error as { code?: string }).code === '40001') {
+      const code = (error as { code?: string }).code;
+      if (code === '55000') {
+        setMessage('Акт входит в проведённое поступление ALFORT. Отмените всё поступление через историю.');
+        await reload();
+        setEditing(false);
+      } else if (code === '40001') {
         setMessage('Отметка уже изменилась. Загружаем текущие данные.');
         await reload();
         setEditing(false);
@@ -57,7 +63,7 @@ function ActPaymentRow({ row, client, update, reload }: {
     <div><strong>{row.amount_kopeks == null ? 'Сумма акта неизвестна' : money(row.amount_kopeks)}</strong>
       <div>{paymentChannels[row.channel]} · {paymentStatuses[row.status]}</div>
     </div>
-    {editing ? <form onSubmit={save} aria-label={'Оплата акта № ' + row.number}>
+    {hasAlfortReceipt ? <span>В поступлении ALFORT</span> : editing ? <form onSubmit={save} aria-label={'Оплата акта № ' + row.number}>
       <fieldset disabled={busy}>
         <label>Способ оплаты<select value={draft.channel} onChange={e => setDraft({ ...draft, channel: e.currentTarget.value as Channel })}>
           {Object.entries(paymentChannels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -77,6 +83,7 @@ function ActPaymentRow({ row, client, update, reload }: {
 
 export function OwnerActPayments({ client }: { client: Client }) {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [receipts, setReceipts] = useState<AlfortReceipt[]>([]);
   const [failed, setFailed] = useState(false);
   const [channel, setChannel] = useState<Channel | 'all'>('all');
   const [status, setStatus] = useState<Status | 'all'>('all');
@@ -87,8 +94,11 @@ export function OwnerActPayments({ client }: { client: Client }) {
     const current = ++epoch.current;
     setFailed(false);
     try {
-      const fresh = await readRpc<Row[]>(client, 'garage_act_payments', {}, signal);
-      if (current === epoch.current) setRows(fresh);
+      const [fresh, deposits] = await Promise.all([
+        readRpc<Row[]>(client, 'garage_act_payments', {}, signal),
+        readRpc<AlfortReceipt[]>(client, 'garage_alfort_receipts', {}, signal),
+      ]);
+      if (current === epoch.current) { setRows(fresh); setReceipts(deposits); }
     } catch {
       if (current === epoch.current && !signal?.aborted) setFailed(true);
     }
@@ -104,6 +114,8 @@ export function OwnerActPayments({ client }: { client: Client }) {
   const outsideChannel = channel === 'all' || channel === 'unknown' ? 0
     : (rows ?? []).filter(row => row.channel === 'unknown').length;
   const visible = status === 'all' ? summary.relevant : summary.relevant.filter(row => row.status === status);
+  const settledByAlfort = new Set(receipts.filter(receipt => !receipt.cancelled)
+    .flatMap(receipt => receipt.lines.map(line => line.order_id)));
 
   return <section class="owner-board owner-act-payments">
     <h1 data-route-heading tabIndex={-1}>Оплата актов</h1>
@@ -120,6 +132,7 @@ export function OwnerActPayments({ client }: { client: Client }) {
     </div>
     {failed ? <p role="alert">Не удалось загрузить оплаты. <button class="button" type="button" onClick={() => void load()}>Повторить</button></p>
       : rows == null ? <p role="status">Загружаем акты…</p> : <>
+        <OwnerAlfortReceipts client={client} rows={rows} receipts={receipts} reload={load} />
         <div class="owner-board-card act-payment-summary" aria-live="polite">
           <strong>Неоплаченные по выбранному способу: {summary.unpaidCount}</strong>
           <span>{summary.unpaidMissing && summary.unpaidMissing === summary.unpaidCount
@@ -130,7 +143,8 @@ export function OwnerActPayments({ client }: { client: Client }) {
           {summary.unmarked > 0 && <span>Статус не отмечен: {summary.unmarked}. Не входят в итог.</span>}
         </div>
         <p class="sr-only" role="status">{announcement}</p>
-        <div class="act-payment-list">{visible.map(row => <ActPaymentRow key={row.order_id} row={row} client={client} reload={load}
+        <div class="act-payment-list">{visible.map(row => <ActPaymentRow key={row.order_id} row={row}
+          hasAlfortReceipt={settledByAlfort.has(row.order_id)} client={client} reload={load}
           update={mark => {
             setRows(current => current?.map(old => old.order_id === row.order_id && old.version <= mark.version ? { ...old, ...mark } : old) ?? null);
             setAnnouncement('Отметка по акту № ' + row.number + ' сохранена.');
