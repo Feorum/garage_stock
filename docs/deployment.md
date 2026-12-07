@@ -83,6 +83,14 @@ If the work is unpriced, fix the prices in the Owner workspace before issuing.
 Previously issued act numbers retain their original format. This migration
 does not edit existing documents or consume an act number.
 
+## Owner finance and the private workbook
+
+The four finance migrations from `20261207153000` through `20261207161835` precede the matching web release. The first captures provable prices from issued documents. Compare the original document, allocation and payroll records before and after the upgrade. Issuance alone leaves payment status unmarked.
+
+Migration `20261207172642` and the `garage-workbook-export` Edge Function support one private December 2026 workbook. The Mac worker uses a dedicated machine credential for this export. The function verifies the credential against a private registration bound to the project, installation, month and active owner. The database projection can be called only by the server. Keep the token, registration, agreed rates and workbook outside the repository and browser bundle.
+
+Verify the published commit and the workbook independently. Compare source record IDs, amounts and dates on the protected monthly tab against the same snapshot. A repeated unchanged read must preserve the workbook checksum. To stop the data transfer, deactivate its private registration and stop the corresponding Mac job. The previous website can still use the additive schema. Retain the new accounting history if a frontend release is rolled back.
+
 ## Cache and release identity
 
 The builder's `--release` option takes a full 40-character commit SHA. The workflow

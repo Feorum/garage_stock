@@ -14,3 +14,8 @@ entrypoint = "./functions/pull-manager-sheets/index.ts"
 # The password grant is public. Owner actions validate a live Auth user and profile.
 verify_jwt = false
 entrypoint = "./functions/garage-accounts/index.ts"
+
+[functions.garage-workbook-export]
+# This endpoint accepts only the dedicated workbook read token.
+verify_jwt = false
+entrypoint = "./functions/garage-workbook-export/index.ts"
