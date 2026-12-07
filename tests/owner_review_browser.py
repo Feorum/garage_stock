@@ -283,7 +283,16 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(nav.get_by_role('link', name='Отчёты и история', exact=True)).to_have_attribute('aria-current', 'page')
             expect(page.get_by_role('heading', name='Отчёты и история', exact=True)).to_be_visible()
             tools = page.get_by_role('navigation', name='Инструменты отчётов')
-            expect(tools.get_by_role('link')).to_have_count(4)
+            for label, href in (
+                ('Отчёт по работам', '#reports/activity'),
+                ('Результат по заказам', '#order-results'),
+                ('Движение денег', '#cash-flow'),
+                ('Оплата актов', '#act-payments'),
+                ('Распределение оплаты', '#pay'),
+                ('Учёт бизнеса', '#ledger'),
+                ('Подключения таблиц', '#sheets'),
+            ):
+                expect(tools.get_by_role('link', name=label, exact=True)).to_have_attribute('href', href)
             bounds = page.get_by_role('heading', name='История заказов', exact=True).bounding_box()
             assert tools.bounding_box()['y'] < bounds['y']
             expect(order_card(page, previous).locator('time')).to_have_attribute('datetime', '2026-10-31')
