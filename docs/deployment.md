@@ -91,6 +91,19 @@ Migration `20261207172642` and the `garage-workbook-export` Edge Function suppor
 
 Verify the published commit and the workbook independently. Compare source record IDs, amounts and dates on the protected monthly tab against the same snapshot. A repeated unchanged read must preserve the workbook checksum. To stop the data transfer, deactivate its private registration and stop the corresponding Mac job. The previous website can still use the additive schema. Retain the new accounting history if a frontend release is rolled back.
 
+## Custom work pricing
+
+Apply `20261217171432_custom_work_prices.sql` before publishing the updated
+custom order editor. The migration adds an owner-only pricing mode and
+preserves prior customer totals as manual. Verify the migration ledger and
+the existing save RPC's owner checks. Run `npm run check:garage -- finance`
+and the browser-backed PostgreSQL suite to check automatic totals, manual
+zero, legacy edits and reloads. No reader or Edge Function update is needed.
+
+If the frontend needs to roll back, keep this additive migration in place.
+Old clients can update unrelated fields on priced orders. A conflicting
+price or work-list change requires the price-aware editor.
+
 ## Owner settlement profiles
 
 The settlement editor depends on `20261127100624_business_ledger_settlement.sql`.

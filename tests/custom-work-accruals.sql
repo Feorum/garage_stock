@@ -104,6 +104,131 @@ begin
   perform set_config('test.custom_work_order',id::text,true);
 end $$;
 
+do $$
+declare legacy_payload jsonb := '{"vehicle":"Pricing fixture","services":"","visit_date":"2026-12-05",
+    "status":"open","customer_kopeks":0,"payments":[],"allocations":[]}';
+  base_payload jsonb := legacy_payload || '{"customer_price_mode":"works","customer_kopeks":98765}';
+  wrap_work jsonb := '{"id":"d1000000-0000-4000-8000-000000000021","name":"Крыша","kind":"work","wrapping":true,
+    "payments":[],"price_kopeks":12599}';
+  other_work jsonb := '{"id":"d1000000-0000-4000-8000-000000000022","name":"Кромка","kind":"work","wrapping":false,
+    "payments":[],"price_kopeks":0}';
+  payload jsonb := base_payload || jsonb_build_object('works',jsonb_build_array(wrap_work,other_work));
+  req uuid := gen_random_uuid(); legacy_req uuid := gen_random_uuid(); legacy_update jsonb;
+  id uuid; result jsonb; valid_order jsonb; price jsonb;
+begin
+  result := public.garage_save_custom_order(null,0,legacy_payload,gen_random_uuid());
+  if result->>'customer_price_mode' is distinct from 'manual' or result->>'customer_kopeks' is distinct from '0' then
+    raise exception 'An old client lost a manual zero amount without structured work.';
+  end if;
+  result := public.garage_save_custom_order(null,0,base_payload || '{"services":"Оклейка"}',gen_random_uuid());
+  if result->'customer_kopeks' is distinct from 'null'::jsonb or jsonb_array_length(result->'works')<>2 then
+    raise exception 'Wrapping operations without regular priced work produced a total.';
+  end if;
+
+  valid_order := public.garage_save_custom_order(null,0,payload,req);
+  id := (valid_order->>'id')::uuid;
+  if valid_order->>'customer_kopeks' is distinct from '12599' or valid_order->>'customer_price_mode' is distinct from 'works'
+    or valid_order#>>'{works,1,price_kopeks}' is distinct from '0'
+    or valid_order#>'{works,2}' ? 'price_kopeks' or valid_order#>'{works,3}' ? 'price_kopeks'
+    or valid_order is distinct from public.garage_custom_orders(id)
+    or valid_order is distinct from public.garage_save_custom_order(null,0,payload,req)
+    or exists(select from jsonb_array_elements(public.garage_custom_orders()) item
+        where item->>'id'=id::text and item ?| array['customer_price_mode','customer_kopeks','works']) then
+    raise exception 'Price, effective total, read privacy, wrapping stages or retry mismatch.';
+  end if;
+  begin
+    perform public.garage_save_custom_order(id,1,legacy_payload,gen_random_uuid());
+    raise exception 'A write omitting pricing mode could overwrite the automatic total.';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.garage_save_custom_order(id,1,legacy_payload || '{"customer_kopeks":12599}' ||
+      jsonb_build_object('works',jsonb_build_array(wrap_work-'price_kopeks')),gen_random_uuid());
+    raise exception 'An old client dropped a zero-price work with no change to the total.';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.garage_save_custom_order(id,1,legacy_payload || '{"customer_kopeks":12599}' ||
+      jsonb_build_object('works',jsonb_build_array((wrap_work-'price_kopeks') || '{"name":"Другая крыша"}',
+        other_work-'price_kopeks')),gen_random_uuid());
+    raise exception 'An old client renamed a priced work without explicitly confirming pricing mode.';
+  exception when serialization_failure then null; end;
+  foreach price in array array['-1'::jsonb,'1000000000000','1.25','"40"','false'] loop
+    begin
+      perform public.garage_save_custom_order(id,1,jsonb_set(payload,'{works,0,price_kopeks}',price),gen_random_uuid());
+      raise exception 'Invalid work price accepted: %',price;
+    exception when invalid_parameter_value then null; end;
+  end loop;
+  begin
+    perform public.garage_save_custom_order(id,1,base_payload || jsonb_build_object('works',jsonb_build_array(
+      valid_order#>'{works,2}' || '{"price_kopeks":1}')),gen_random_uuid());
+    raise exception 'A wrapping stage could be charged.';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.garage_save_custom_order(id,1,jsonb_set(jsonb_set(payload,'{works,0,price_kopeks}','999999999999'),
+      '{works,1,price_kopeks}','1'),gen_random_uuid());
+    raise exception 'A combined work amount beyond the order bound was accepted.';
+  exception when invalid_parameter_value then null; end;
+  if public.garage_custom_orders(id) is distinct from valid_order then
+    raise exception 'A rejected write modified the saved order.';
+  end if;
+
+  -- An old client can reorder rows and edit an accrual without changing the pricing.
+  legacy_update := legacy_payload || '{"vehicle":"Pricing fixture revised","customer_kopeks":12599}' ||
+    jsonb_build_object('works',jsonb_build_array(other_work-'price_kopeks', (wrap_work-'price_kopeks') ||
+      '{"payments":[{"mechanic_id":"d1000000-0000-4000-8000-000000000002","kopeks":321}]}'));
+  result := public.garage_save_custom_order(id,1,legacy_update,legacy_req);
+  if result#>>'{works,0,price_kopeks}' is distinct from '0'
+    or result#>>'{works,1,price_kopeks}' is distinct from '12599'
+    or result#>>'{works,1,payments,0,kopeks}' is distinct from '321'
+    or result->>'vehicle' is distinct from 'Pricing fixture revised'
+    or result->>'customer_price_mode' is distinct from 'works'
+    or result is distinct from public.garage_save_custom_order(id,1,legacy_update,legacy_req) then
+    raise exception 'An unambiguous legacy row edit or retry lost a price, mode or accrued amount.';
+  end if;
+  result := public.garage_save_custom_order(id,2,legacy_payload ||
+    '{"visit_date":"2026-12-06","customer_kopeks":12599}',gen_random_uuid());
+  if result->>'visit_date' is distinct from '2026-12-06'
+    or result->>'customer_price_mode' is distinct from 'works'
+    or result->>'customer_kopeks' is distinct from '12599'
+    or result#>>'{works,1,price_kopeks}' is distinct from '12599' then
+    raise exception 'A legacy update that omitted works lost the calculated pricing.';
+  end if;
+  result := public.garage_save_custom_order(id,3,jsonb_set(payload,'{works,0,price_kopeks}','null'),gen_random_uuid());
+  if result#>'{works,0,price_kopeks}' is distinct from 'null'::jsonb or result->'customer_kopeks' is distinct from 'null'::jsonb then
+    raise exception 'An explicitly cleared price should make the automatic total unknown.';
+  end if;
+  result := public.garage_save_custom_order(id,4,payload || '{"customer_price_mode":"manual","customer_kopeks":0}',gen_random_uuid());
+  if result->>'customer_kopeks' is distinct from '0' or result#>>'{works,0,price_kopeks}' is distinct from '12599' then
+    raise exception 'Manual zero changed a work price or was replaced by the automatic total.';
+  end if;
+  result := public.garage_save_custom_order(id,5,legacy_payload || '{"vehicle":"Agreed zero revised"}',gen_random_uuid());
+  if result->>'vehicle' is distinct from 'Agreed zero revised' or result->>'customer_price_mode' is distinct from 'manual'
+    or result->>'customer_kopeks' is distinct from '0' or result#>>'{works,0,price_kopeks}' is distinct from '12599' then
+    raise exception 'An unambiguous legacy edit lost the manual zero or a work price.';
+  end if;
+  begin
+    perform public.garage_save_custom_order(id,6,legacy_payload || '{"works":[]}',gen_random_uuid());
+    raise exception 'A legacy client could wipe saved line prices from a manual order.';
+  exception when serialization_failure then null; end;
+  result := public.garage_save_custom_order(id,6,base_payload || jsonb_build_object('works',jsonb_build_array(other_work)),gen_random_uuid());
+  if result->>'customer_kopeks' is distinct from '0' or jsonb_array_length(result->'works')<>1 then
+    raise exception 'Removing a wrapping work failed to remove its charge and unassigned stages.';
+  end if;
+  begin
+    perform public.garage_save_custom_order(id,6,legacy_update,gen_random_uuid());
+    raise exception 'A stale legacy version could replace the pricing.';
+  exception when serialization_failure then null; end;
+  perform set_config('request.jwt.claim.sub','d1000000-0000-4000-8000-000000000003',true);
+  begin
+    perform public.garage_save_custom_order(id,7,payload,gen_random_uuid());
+    raise exception 'A mechanic could modify owner prices.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_custom_orders(id);
+    raise exception 'A mechanic could view owner prices.';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','d1000000-0000-4000-8000-000000000001',true);
+end $$;
+
 reset role;
 update public.profiles set name='Фёдор после переименования',active=false
   where id='d1000000-0000-4000-8000-000000000002';

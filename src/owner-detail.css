@@ -171,8 +171,39 @@
 .custom-order-editor > fieldset { margin: 0; min-width: 0; }
 .custom-work-group { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .custom-work-group select, .custom-work-group input { min-width: 0; max-width: 100%; }
-.custom-order-form .form-grid .custom-wrap-choice { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.custom-order-form .custom-wrap-choice { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
 .custom-wrap-choice input { width: auto; }
+.custom-work-fields > .button { margin-top: .75rem; }
+.custom-work-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 26%);
+  gap: .25rem .75rem;
+  align-items: end;
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.custom-order-form .custom-work-line label, .custom-order-form .custom-price-summary label { margin: 0; }
+.custom-work-line > .button { justify-self: end; }
+.custom-work-stage { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.custom-price-summary { display: grid; gap: .5rem; }
+.custom-price-summary > .button { justify-self: start; }
+.custom-price-summary > .order-field { max-width: 15rem; }
+.custom-client-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  padding: .7rem .85rem;
+  background: var(--surface-raised);
+  border-radius: 6px;
+}
+.custom-client-total small, .custom-work-people { display: block; }
+.custom-client-total strong, .custom-work-price, .custom-work-overview li > strong { font-variant-numeric: tabular-nums; }
+.custom-client-total small, .custom-work-stage small, .custom-work-people, .custom-price-summary small { color: var(--muted); }
+.custom-work-people { font-size: .85rem; }
+.custom-order-form .custom-work-overview li { grid-template-columns: minmax(0, 1fr) auto; }
+.custom-work-overview li > :last-child { text-align: end; }
 .order-sheet .owner-price-section { gap: .75rem; }
 @media (max-width: 600px) {
   .order-section-bar button, .order-photo-shortcut, .order-cancel-link { min-height: 44px; }

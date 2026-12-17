@@ -3,8 +3,8 @@ import { decimal, money } from './pay-model';
 import { useOwnerData } from './owner-data';
 import { WorkFields, WorkPayments } from './custom-order-works';
 import {
-  asWorkDraft, customOrderDraft, customOrderIssue, ensureWorkSteps, wrappingPresent,
-  type CustomOrder, type AmountLine, type NamedAmount,
+  asWorkDraft, customOrderDraft, customOrderIssue, ensureWorkSteps, workPriceSummary, wrappingPresent,
+  type CustomOrder, type CustomerPriceMode, type AmountLine, type NamedAmount,
 } from './custom-order-model';
 import { errorText, isConflict, read, type Staff } from './owner-model';
 import { workshopDay, type Client, type Navigate } from './workspace-types';
@@ -39,6 +39,19 @@ function AmountLines({ title, nameLabel, rows, change, addLabel }: {
     </div>)}
     <button class="button" type="button" onClick={() => change([...rows, { key: crypto.randomUUID(), name: '', amount: '' }])}>{addLabel}</button>
   </fieldset>;
+}
+
+function CustomerTotal({ total, mode, workPrices }: {
+  total: number | null; mode: CustomerPriceMode; workPrices: ReturnType<typeof workPriceSummary>;
+}) {
+  return <div class="custom-client-total" aria-live="polite" aria-atomic="true">
+    <span>Итого для клиента <small>{mode === 'works' ? 'По ценам работ' : 'Указано вручную'}</small>
+      {mode === 'manual' && workPrices.count > 0 && <small>
+        {workPrices.total === null ? 'Не все работы оценены' : 'По ценам работ — ' + money(workPrices.total)}
+      </small>}
+    </span>
+    <strong>{total === null ? 'Сумма неизвестна' : money(total)}</strong>
+  </div>;
 }
 
 function BackToList({ href, close }: { href: string; close(): void }) {
@@ -79,7 +92,8 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   const [visitDate, setDate] = useState(firstDate);
   const [services, setServices] = useState(seed?.services ?? '');
   const [status, setStatus] = useState<CustomOrder['status']>(seed?.status ?? 'open');
-  const [customer, setCustomer] = useState(seed?.customer_kopeks == null ? '' : decimal(seed.customer_kopeks));
+  const [priceMode, setPriceMode] = useState<CustomerPriceMode>(seed?.customer_price_mode ?? (seed ? 'manual' : 'works'));
+  const [customer, setCustomer] = useState(seed?.customer_kopeks == null || priceMode === 'works' ? '' : decimal(seed.customer_kopeks));
   const [separatePayments, setSeparatePayments] = useState<AmountLine[]>(() => amountLines(seed?.payments ?? []));
   const store = useOwnerData();
   const [roster, setRoster] = useState<Staff[]>([]);
@@ -98,6 +112,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   const [section, setSection] = useState<OrderSection>(seed ? 'overview' : 'create');
   const [photosVisited, setPhotosVisited] = useState(false);
   const photoPanel = useRef<HTMLDivElement>(null);
+  const manualPricing = useRef<HTMLInputElement>(null);
   function choose(next: OrderSection) {
     if (next === 'photos') setPhotosVisited(true);
     setSection(next);
@@ -113,7 +128,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   const deleteRequest = useRef<{ version: number; id: string } | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const draft = customOrderDraft({
-    vehicle, visitDate, services, status, customer, separatePayments, allocations, rows,
+    vehicle, visitDate, services, status, customer, priceMode, separatePayments, allocations, rows,
   }, roster, savedOrder);
   const { dirty, balance } = draft;
 
@@ -136,6 +151,8 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
       if (!live.current) return;
       request.current = null;
       setFailed(false); setMessage(nextStatus === status ? 'Кастомный заказ сохранён.' : 'Заказ принят и закрыт.');
+      setPriceMode(result.customer_price_mode ?? 'manual');
+      setCustomer(result.customer_price_mode === 'works' || result.customer_kopeks == null ? '' : decimal(result.customer_kopeks));
       setRows(asWorkDraft(result.works ?? [])); setSavedOrder(result); setStatus(result.status);
       if (!seed) navigate('orders', 'custom-' + result.id);
     } catch (e) {
@@ -169,7 +186,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
     {seed && <BackToList href={returnHash} close={close} />}
     {seed ? <div class="order-sheet-title"><span>Кастомный заказ</span></div> :
       <OrderType custom disabled={saving} change={() => navigate('orders', 'new')}
-        dirty={!!(vehicle || services || customer || separatePayments.length || allocations.length || rows.length ||
+        dirty={!!(vehicle || services || customer || priceMode !== 'works' || separatePayments.length || allocations.length || rows.length ||
           status !== 'open' || visitDate !== firstDate)} />}
     <OrderSectionBar selected={section} change={choose}
       sections={seed ? ['overview', 'prices', 'payroll', 'edit', 'photos'] : ['create', 'prices', 'payroll']} />
@@ -180,12 +197,21 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
     </header>}
     {seed && <div class="order-section-body" hidden={section !== 'overview'}>
       <dl class="order-facts"><div><dt>Дата заказа</dt><dd>{formatOrderDay(savedOrder!.visit_date)}</dd></div></dl>
-      <section class="order-scope"><h3>Состав работ</h3>
-        <p class="order-detail-instructions">{savedOrder?.services || (!savedOrder?.works?.length && 'Работы пока не указаны.')}</p>
+      <section class="order-scope custom-work-overview"><h3>Состав работ</h3>
         {!!savedOrder?.works?.length && <ul>{savedOrder.works.map(row => <li key={row.id}>
-          <strong>{row.name}</strong>{row.payments.length > 0 && ' · ' + row.payments.map(p => p.name).join(', ')}
+          <div>
+            <strong>{row.name}</strong>
+            {row.payments.length > 0 && <span class="custom-work-people">{row.payments.map(p => p.name).join(', ')}</span>}
+          </div>
+          {row.kind === 'work' && row.price_kopeks != null
+            ? <strong>{money(row.price_kopeks)}</strong>
+            : <small>{row.kind === 'work' ? 'Цена не указана' : 'Этап оклейки'}</small>}
         </li>)}</ul>}
+        {(savedOrder?.services || !savedOrder?.works?.length) &&
+          <p class="order-detail-instructions">{savedOrder?.services || 'Работы пока не указаны.'}</p>}
       </section>
+      {savedOrder && <CustomerTotal total={savedOrder.customer_kopeks} mode={savedOrder.customer_price_mode ?? 'manual'}
+        workPrices={workPriceSummary(asWorkDraft(savedOrder.works ?? []))} />}
       <footer class="order-sheet-footer">
         {savedOrder?.status === 'open' && <div class="order-accept-row">
           <button class="button button-primary" type="button" disabled={saving || conflict || dirty} onClick={() => void save('closed')}>
@@ -215,15 +241,37 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
             <option value="open">Открыт</option><option value="closed">Закрыт</option>
           </select></label>
         </div>
-        <label class="order-field">Работы<textarea rows={3} maxLength={12000} value={services} onInput={e => {
+        <WorkFields rows={rows} fixedSteps={wrappingPresent(rows, services)} change={next => setRows(ensureWorkSteps(next, services))} />
+        <div class="custom-price-summary">
+          <CustomerTotal total={draft.order.customer_kopeks} mode={priceMode} workPrices={draft.workPrices} />
+          {priceMode === 'works' && draft.order.customer_kopeks === null && !draft.workPrices.invalid && !draft.workPrices.overflow &&
+            <small>Итог появится, когда у каждой работы будет цена.</small>}
+          <button type="button" class="button" onClick={() => {
+            choose('prices');
+            requestAnimationFrame(() => manualPricing.current?.focus());
+          }}>Настроить сумму для клиента</button>
+        </div>
+        <label class="order-field">Дополнительное описание работ<textarea rows={3} maxLength={12000} value={services} onInput={e => {
           const value = e.currentTarget.value;
           setServices(value); setRows(ensureWorkSteps(rows, value));
         }} /></label>
-        <WorkFields rows={rows} fixedSteps={wrappingPresent(rows, services)} change={next => setRows(ensureWorkSteps(next, services))} />
       </fieldset>
       <fieldset disabled={saving} class="order-section-body custom-distribution" hidden={section !== 'prices'}>
         <legend>Цены и расходы</legend>
-        <label class="order-field">Сумма для клиента, BYN<input inputMode="decimal" value={customer} onInput={e => setCustomer(e.currentTarget.value)} /></label>
+        <div class="custom-price-summary">
+          <CustomerTotal total={draft.order.customer_kopeks} mode={priceMode} workPrices={draft.workPrices} />
+          <label class="custom-wrap-choice">
+            <input type="checkbox" ref={manualPricing} checked={priceMode === 'manual'} onChange={e => {
+              const manual = e.currentTarget.checked;
+              if (manual && customer === '' && draft.workPrices.total !== null) setCustomer(decimal(draft.workPrices.total));
+              setPriceMode(manual ? 'manual' : 'works');
+            }} />
+            Указать общую сумму вручную
+          </label>
+          {priceMode === 'manual' &&
+            <label class="order-field">Сумма для клиента, BYN<input class="custom-work-price" inputMode="decimal"
+              value={customer} onInput={e => setCustomer(e.currentTarget.value)} /></label>}
+        </div>
         <AmountLines title="Расходы и прочее распределение" nameLabel="Назначение (например, плёнка)" addLabel="Добавить расход или распределение" rows={allocations} change={setAllocations} />
         {balance !== null && <p>Свободный остаток <strong>{money(balance)}</strong></p>}
       </fieldset>

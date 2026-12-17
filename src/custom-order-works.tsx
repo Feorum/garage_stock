@@ -6,24 +6,30 @@ export function WorkFields({ rows, change, fixedSteps }: {
   rows: WorkDraft[]; change(rows: WorkDraft[]): void; fixedSteps: boolean;
 }) {
   const edit = (id: string, patch: Partial<WorkDraft>) => change(rows.map(row => row.id === id ? { ...row, ...patch } : row));
-  return <fieldset class="custom-work-group">
-    <legend>Отдельные работы в этом заказе</legend>
-    {rows.map((row, i) => <div key={row.id} class="form-grid">
-      {row.kind === 'work' ? <>
-        <label>Название работы {i + 1}<input required maxLength={240} value={row.name}
-          onInput={event => edit(row.id, { name: event.currentTarget.value })} /></label>
-        <label class="custom-wrap-choice"><input type="checkbox" checked={row.wrapping}
-          onChange={event => edit(row.id, { wrapping: event.currentTarget.checked })} /> Работа по оклейке</label>
-      </> : <strong>{row.name} <small>• этап оклейки</small></strong>}
-      {(row.kind === 'work' || !fixedSteps) && <button class="button" type="button" aria-label={'Убрать работу ' + (row.name || i + 1)}
-        onClick={() => {
-          if (!row.payments.length || window.confirm('Убрать работу вместе с указанными начислениями?')) {
-            change(rows.filter(line => line.id !== row.id));
-          }
-        }}>Убрать</button>}
-    </div>)}
+  let number = 0;
+  return <fieldset class="custom-work-group custom-work-fields">
+    <legend>Работы и цены</legend>
+    {rows.map(row => {
+      if (row.kind === 'work') number++;
+      return <div key={row.id} class="custom-work-line">
+        {row.kind === 'work' ? <>
+          <label>Название работы<input aria-label={'Название работы ' + number} required maxLength={240} value={row.name}
+            onInput={event => edit(row.id, { name: event.currentTarget.value })} /></label>
+          <label>Цена, BYN<input class="custom-work-price" aria-label={'Цена, BYN · Работа ' + number} inputMode="decimal"
+            value={row.price} onInput={event => edit(row.id, { price: event.currentTarget.value })} /></label>
+          <label class="custom-wrap-choice"><input type="checkbox" checked={row.wrapping}
+            onChange={event => edit(row.id, { wrapping: event.currentTarget.checked })} /> Работа по оклейке</label>
+        </> : <div class="custom-work-stage"><strong>{row.name}</strong> <small>Этап оклейки</small></div>}
+        {(row.kind === 'work' || !fixedSteps) && <button class="button" type="button"
+          aria-label={'Убрать работу ' + (row.name || number)} onClick={() => {
+            if (!row.payments.length || window.confirm('Убрать работу вместе с указанными начислениями?')) {
+              change(rows.filter(line => line.id !== row.id));
+            }
+          }}>Убрать</button>}
+      </div>;
+    })}
     <button class="button" type="button" disabled={rows.filter(row => row.kind === 'work').length >= 100}
-      onClick={() => change([...rows, { id: crypto.randomUUID(), kind: 'work', name: '', wrapping: false, payments: [] }])}>
+      onClick={() => change([...rows, { id: crypto.randomUUID(), kind: 'work', name: '', wrapping: false, price: '', payments: [] }])}>
       Добавить работу
     </button>
   </fieldset>;

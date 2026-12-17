@@ -290,6 +290,21 @@ follows the existing order permissions. Uploads are available until the order
 closes, including during review. The browser uses authenticated Storage
 downloads. An order ID distinguishes separate visits by the same vehicle.
 
+### Custom work prices
+
+Migration `20261217171432_custom_work_prices.sql` extends the owner-only
+`garage_save_custom_order` payload. Each regular work accepts a nullable
+`price_kopeks`. A missing field preserves a saved price by work ID. An explicit
+JSON null clears it. The wrapping stages have no customer price.
+
+With `customer_price_mode = 'works'`, the server calculates `customer_kopeks`
+from the regular works in the same version-checked save. An empty list or a
+missing price yields null. Zero counts as a known amount. With `'manual'`, the
+client supplies an agreed total while the work prices remain available for
+comparison. Existing orders keep their manual amounts. A legacy update that
+would change a priced scope or silently override the total returns `40001`.
+Recording a price creates no receipt, accrual or payout.
+
 ### Film expenses
 
 `garage_order_film` returns the latest Owner entries and the current internal
