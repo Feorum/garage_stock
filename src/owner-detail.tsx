@@ -1,7 +1,8 @@
 import './owner-detail.css';
 import { qualifies, type GiftOffer } from './owner-gift';
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks';
-import { dayLabel, isWrappingOperation, taskName } from './shift-model';
+import { ExecutorMarker } from './executor-marker';
+import { dayLabel, isWrappingOperation, participants, taskName, wasReturned } from './shift-model';
 import type { Client } from './workspace-types';
 import { TaskPricing } from './owner-pricing';
 import { OrderPhotos } from './order-photos';
@@ -14,8 +15,12 @@ import { Price, SourceReference } from './owner-summary';
 import { isAlfortSource } from './alfort-source';
 import { AlfortConditions } from './alfort-source-view';
 import { OrderPayroll } from './order-payroll';
+import { Progress, Status } from './interface';
+import { CircleAlert, CircleCheck, CircleDashed, Undo2 } from 'lucide-preact';
 import { OwnerHandoff } from './owner-handoff';
-import { canVerify, ReviewActions } from './owner-review';
+import { useOwnerData, useResource } from './owner-data';
+import { ReviewActions } from './owner-review';
+import { canVerify, missingReviewPrices } from './owner-review-model';
 import { OwnerReviewPanel } from './owner-review-panel';
 import { OrderTimeline } from './order-timeline';
 import { OwnerAct } from './owner-act';
@@ -33,7 +38,6 @@ interface DetailProps {
   edit: (promptGift?: boolean) => void;
   offer: GiftOffer | null;
   omit: () => void;
-  back: () => void;
   deleted: () => void;
   notify: (s: string) => void;
 }
@@ -71,7 +75,6 @@ export function OwnerDetail({
   reload: refreshOrder,
   edit,
   omit,
-  back,
   deleted,
   notify,
 }: DetailProps) {
@@ -142,8 +145,26 @@ export function OwnerDetail({
   }
   const canEdit = published || order.status === 'closed' || order.tasks.some(task => task.status === 'completed');
   const state = orderPhase(order);
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const refresh = () => setOnline(navigator.onLine);
+    window.addEventListener('offline', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.removeEventListener('offline', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, []);
+  const currentTasks = order.tasks.filter(task => task.status !== 'cancelled');
+  const completed = currentTasks.filter(task => task.status === 'completed').length;
   const workflow = order.vehicle_workflow;
   const verifying = canVerify(order);
+  const rates = useResource(useOwnerData().prices);
+  const missingPrice = verifying && !!missingReviewPrices(order, rates.data?.get(order.id)?.tasks).length;
+  const returned = wasReturned(order);
+  const managerComment = order.manager_comment && <section class="order-manager-comment" aria-label="Комментарий менеджера">
+    <h3>Комментарий менеджера</h3><p>{order.manager_comment}</p>
+  </section>;
   const handoff = <OwnerHandoff order={order} />;
   const canOfferGift = published && offer && qualifies(
     offer,
@@ -187,17 +208,19 @@ export function OwnerDetail({
   const alfort = isAlfortSource(order.alfort_source) ? order.alfort_source : undefined;
   const alfortIntake = intakeAlfortSource(intake) ? intake : undefined;
   return <>
-    <button class="order-back" type="button" aria-label="К списку заказов" onClick={back}>
-      <span aria-hidden="true">‹ </span>К списку
-    </button>
     <article class="owner-order-detail order-sheet" aria-label={'Заказ ' + order.vehicle} ref={sheet}>
       <div class="order-sheet-title"><span>Заказ {order.order_number}</span></div>
-      <OrderSectionBar sections={sections} selected={section} change={choose} payrollLabel="Расчёт механиков" />
       <header class="order-detail-head">
         <h2>{order.vehicle}</h2>
-        <span class={'owner-board-phase phase-' + state.tone}>{state.label}</span>
+        {workflow?.state === 'review' && missingPrice
+          ? <Status tone="attention" icon={CircleAlert}>Уточнить цену</Status>
+          : workflow?.state === 'review' && published
+          ? <Status tone={verifying ? 'ready' : 'attention'} icon={verifying ? CircleCheck : CircleDashed}>
+              {verifying ? 'К сверке' : workflow.unfinished_count ? 'С остатком' : 'На проверке'}
+            </Status>
+          : returned ? <Status tone="returned" icon={Undo2}>Возврат</Status>
+          : <span class={'owner-board-phase phase-' + state.tone}>{state.label}</span>}
       </header>
-      <div class="order-section-body" hidden={section !== 'overview'}>
         <dl class={'order-facts' + (verifying ? ' review-facts' : '')}>
           {[
             ['Источник', alfort || alfortIntake ? 'GPT ALFORT' : order.manager_label || orderAuthor(order)],
@@ -209,9 +232,12 @@ export function OwnerDetail({
             ['Приоритет', order.priority === 'urgent' ? 'Срочный' : order.priority === 'high' ? 'Высокий' : null],
           ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>
-        {order.manager_comment && <section class="order-manager-comment" aria-label="Комментарий менеджера">
-          <h3>Комментарий менеджера</h3><p>{order.manager_comment}</p>
+      <OrderSectionBar sections={sections} selected={section} change={choose} payrollLabel="Расчёт механиков" />
+      <div class={'order-section-body order-overview' + (verifying ? ' with-closure' : '')} hidden={section !== 'overview'}>
+        {returned && workflow?.return_note && <section class="order-return-note">
+          <h3>Причина возврата</h3><p>{workflow.return_note}</p>
         </section>}
+        {!verifying && managerComment}
         {order.instructions && order.instructions !== order.manager_comment &&
           !(order.instructions_from_manager && order.manager_comment_updated_at) &&
           <p class="order-detail-instructions">{order.instructions}</p>}
@@ -225,11 +251,21 @@ export function OwnerDetail({
         </p>}
         {(alfort || alfortIntake) && <SourceReference intake={alfortIntake} alfortSource={alfort} />}
         {alfort && <AlfortConditions source={alfort} />}
-        {verifying && <OwnerReviewPanel client={client} order={order} active={section === 'overview'} notify={notify} />}
+        {verifying && <>
+          <button type="button" class="button button-small jump-to-closure"
+            onClick={() => document.getElementById('closure-decision')?.focus()}>Перейти к сверке</button>
+          <OwnerReviewPanel client={client} order={order} active={section === 'overview'} online={online}
+            showPrices={() => choose('prices')} notify={notify}>{managerComment}</OwnerReviewPanel>
+        </>}
         <section class="order-scope" aria-label="Состав заказа">
-          {!verifying && <h3>Состав работ</h3>}
+          {!verifying && <div class="order-scope-heading"><h3>Состав работ</h3>
+            <Progress done={completed} total={currentTasks.length} />
+          </div>}
           {!verifying && (order.tasks.length ? <ul>{order.tasks.map(task => <li key={task.id}>
-            <span>{taskName(task)}</span><small>{statusText[task.status] || task.status}</small>
+            <span>{taskName(task)}</span>
+            <span class="order-work-people">{participants(task).filter(person => person.status === 'confirmed')
+              .map(person => <ExecutorMarker key={person.mechanic_id} name={person.name} id={person.mechanic_id} color={person.color} />)}</span>
+            <small>{statusText[task.status] || task.status}</small>
           </li>)}</ul> : <p class="muted">Работы пока не добавлены.</p>)}
           {order.status !== 'cancelled' && <button type="button" class="button button-small" onClick={omit}>
             Добавить пропущенную выполненную работу
@@ -238,7 +274,7 @@ export function OwnerDetail({
         <footer class="order-sheet-footer">
           {!verifying && workflow?.can_return && <>
             {handoff}
-            <ReviewActions client={client} order={order} current={navigator.onLine}
+            <ReviewActions client={client} order={order} current={online}
               refresh={message => { if (message) notify(message); void reload(); }} />
           </>}
           <OrderTimeline client={client} orderId={order.id} version={order.version}>

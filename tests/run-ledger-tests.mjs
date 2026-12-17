@@ -32,6 +32,8 @@ const migrations=['202611120001_orders.sql',...fs.readdirSync(path.join(root,'su
 for(const file of migrations) {phase=file;await db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));}
 phase='synthetic permission and mutation checks';
 await db.exec(fs.readFileSync(path.join(root,'tests/business-ledger.sql'),'utf8'));
+phase='settlement projection and access checks';
+await db.exec(fs.readFileSync(path.join(root,'tests/settlement-ledger.sql'),'utf8'));
 const result={status:'passed',assertions:(await db.query('select count(*)::int as n from public.ledger_test_checks')).rows[0].n};
 
 const privateDirectory=argument('--payload-sql-dir');
@@ -53,26 +55,44 @@ if(privateDirectory) {
   phase='private import activation';
   await db.exec(fs.readFileSync(files.at(-1),'utf8'));
   const counts=(await db.query(`select count(*)::int as rows,
-    sum((select count(*) from jsonb_object_keys(r.original_cells)))::int as cells,
-    bool_and(r.original_cells=r.cells) as originals_untouched
+    coalesce(sum((select count(*) from jsonb_object_keys(r.original_cells))),0)::int as cells,
+    coalesce(bool_and(r.original_cells=r.cells),true) as originals_untouched
     from garage_ledger.rows r join garage_ledger.sheets s on s.id=r.sheet_id where s.import_id=$1`,[manifest.import_id])).rows[0];
   if(counts.rows!==manifest.row_count || counts.cells!==manifest.cell_count || !counts.originals_untouched)
     throw new Error('Imported source values differ from the verified source batch.');
+
+  phase='prepare working changes before private import replay';
+  const manual=(await db.query(`insert into garage_ledger.rows(sheet_id,source_row,section,position,original_section,cells,created_by)
+    values ($1,null,'settlement',99999,'settlement','{"C":{"type":"string","value":"Synthetic manual entry"}}',
+      '66000000-0000-4000-8000-000000000001') returning id`,[manifest.sheets[0].id])).rows[0];
+  const edited=(await db.query(`update garage_ledger.rows
+    set cells=cells||'{"ZZZ":{"type":"string","value":"Synthetic working edit"}}',version=version+1
+    where id=(select r.id from garage_ledger.rows r join garage_ledger.sheets s on s.id=r.sheet_id
+      where s.import_id=$1 and r.source_row is not null order by r.id limit 1)
+    returning id,original_cells`,[manifest.import_id])).rows[0];
+  const workingRevision=edited ? 3 : 2;
+  await db.query('update garage_ledger.imports set revision=$1 where id=$2',[workingRevision,manifest.import_id]);
   // Replaying the exact file neither duplicates rows nor resets edited data.
   for(const file of files) {phase=`retry ${path.basename(file)}`;await db.exec(fs.readFileSync(file,'utf8'));}
   phase='private Owner and Mechanic access checks';
   const replay=(await db.query(`select count(*)::int as n from garage_ledger.rows r
     join garage_ledger.sheets s on s.id=r.sheet_id where s.import_id=$1`,[manifest.import_id])).rows[0].n;
-  if(replay!==counts.rows) throw new Error('An exact retry duplicated imported records.');
+  if(replay!==counts.rows+1) throw new Error('An exact retry changed the number of records.');
+  const preserved=(await db.query(`select
+    (select source_row is null and cells#>>'{C,value}'='Synthetic manual entry' from garage_ledger.rows where id=$1) as manual,
+    $2::uuid is null or (select version=2 and cells#>>'{ZZZ,value}'='Synthetic working edit' and original_cells=$3::jsonb
+      from garage_ledger.rows where id=$2) as edited`,[manual.id,edited?.id ?? null,JSON.stringify(edited?.original_cells ?? null)])).rows[0];
+  if(!preserved.manual || !preserved.edited) throw new Error('An exact retry changed Owner working data.');
   await db.exec("set role authenticated;set request.jwt.claim.sub='66000000-0000-4000-8000-000000000001';");
   const context=(await db.query('select public.garage_ledger_context($1) as value',[manifest.import_id])).rows[0].value;
-  if(context.sheets.length!==manifest.sheets.length || context.revision!==1) throw new Error('Owner calculation context is incomplete.');
+  if(context.sheets.length!==manifest.sheets.length || context.revision!==workingRevision) throw new Error('Owner calculation context is incomplete.');
   await db.exec("set request.jwt.claim.sub='66000000-0000-4000-8000-000000000002';");
   let denied=false;
   try { await db.query('select public.garage_ledger_context($1)',[manifest.import_id]); }
   catch(error) { if(error.code!=='42501') throw error;denied=true; }
   if(!denied) throw new Error('A Mechanic could access imported financial values.');
-  result.private_import={sheets:manifest.sheets.length,rows:counts.rows,cells:counts.cells,exact_retry:true,owner_context:true,mechanic_denied:true};
+  result.private_import={sheets:manifest.sheets.length,rows:counts.rows,cells:counts.cells,exact_retry:true,
+    preserved_working_data:true,owner_context:true,mechanic_denied:true};
 }
 console.log(JSON.stringify(result));
 await db.close();

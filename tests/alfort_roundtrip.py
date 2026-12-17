@@ -338,8 +338,8 @@ def browser_step(db, directory, chromium, step, oid=None):
                 expect(live_row.locator('.od-cell-handover .od-cell-value')).to_have_text('07.12.2026')
                 journal.get_by_role('button',name='Столбцы',exact=True).click()
 
-                journal.get_by_role('combobox',name='Столбец сортировки').select_option('vin')
-                journal.get_by_role('button',name='Сортировать по убыванию').click()
+                journal.get_by_role('combobox',name='Столбец сортировки').select_option('vin:asc')
+                journal.get_by_role('combobox',name='Столбец сортировки').select_option('vin:desc')
                 expect(journal.locator('[data-alfort-row]').first).not_to_have_attribute('data-order-id',oid)
                 journal.get_by_role('combobox',name='Столбец сортировки').select_option('')
                 expect(journal.locator('[data-alfort-row]').first).to_have_attribute('data-order-id',oid)

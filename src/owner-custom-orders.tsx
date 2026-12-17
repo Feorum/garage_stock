@@ -1,57 +1,33 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { decimal, hundredths, money } from './pay-model';
+import { decimal, money } from './pay-model';
 import { useOwnerData } from './owner-data';
-import { WorkFields, WorkPayments, asWorkDraft, asWorks, ensureWorkSteps, wrappingPresent, type CustomWork } from './custom-order-works';
+import { WorkFields, WorkPayments } from './custom-order-works';
+import {
+  asWorkDraft, customOrderDraft, customOrderIssue, ensureWorkSteps, wrappingPresent,
+  type CustomOrder, type AmountLine, type NamedAmount,
+} from './custom-order-model';
 import { errorText, isConflict, read, type Staff } from './owner-model';
 import { workshopDay, type Client, type Navigate } from './workspace-types';
 import { formatOrderDay } from './order-calendar';
+import { OrderType } from './order-type';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
 import { OwnerOrderNote } from './owner-order-note';
 import { OrderPhotos } from './order-photos';
 import { confirmOrderDeletion, deleteOrder } from './order-delete';
 import './owner-detail.css';
-import type { CustomOrderSummary as Summary } from './dashboard-model';
-
-type Item = { name: string; kopeks: number };
-type CustomOrder = Summary & {
-  services: string;
-  works?: CustomWork[];
-  customer_kopeks: number | null;
-  payments: Item[];
-  allocations: Item[];
-  version: number;
-};
-type Line = { key: string; name: string; amount: string };
-
-export function OrderType({ custom, change }: { custom: boolean; change: (custom: boolean) => void }) {
-  return <label class="order-field">Тип заказа
-    <select value={custom ? 'custom' : 'standard'} onChange={e => change(e.currentTarget.value === 'custom')}>
-      <option value="standard">Стандарт</option><option value="custom">Кастомный</option>
-    </select>
-  </label>;
-}
 
 export function CustomOrderError({ retry }: { retry: () => void }) {
   return <p role="alert" class="notice">Не удалось загрузить кастомные заказы.{' '}
     <button type="button" class="button" onClick={retry}>Повторить</button></p>;
 }
 
-function lines(items: Item[]): Line[] {
+function amountLines(items: NamedAmount[]): AmountLine[] {
   return items.map(i => ({ key: crypto.randomUUID(), name: i.name, amount: decimal(i.kopeks) }));
 }
-function items(rows: Line[]): Item[] | null {
-  const result: Item[] = [];
-  for (const row of rows) {
-    const kopeks = hundredths(row.amount), name = row.name.trim();
-    if (!name || kopeks === null) return null;
-    result.push({ name, kopeks });
-  }
-  return result;
-}
 function AmountLines({ title, nameLabel, rows, change, addLabel }: {
-  title: string; nameLabel: string; rows: Line[]; change: (rows: Line[]) => void; addLabel: string;
+  title: string; nameLabel: string; rows: AmountLine[]; change: (rows: AmountLine[]) => void; addLabel: string;
 }) {
-  const edit = (key: string, values: Partial<Line>) => change(rows.map(r => r.key === key ? { ...r, ...values } : r));
+  const edit = (key: string, values: Partial<AmountLine>) => change(rows.map(r => r.key === key ? { ...r, ...values } : r));
   return <fieldset><legend>{title}</legend>
     {rows.map((r, i) => <div class="form-grid" key={r.key}>
       <label>{nameLabel} {i + 1}<input value={r.name} required maxLength={240}
@@ -66,6 +42,7 @@ function AmountLines({ title, nameLabel, rows, change, addLabel }: {
 }
 
 function BackToList({ href, close }: { href: string; close(): void }) {
+  if (!href) return null;
   return <a class="order-back" href={href} onClick={event => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -98,11 +75,12 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   client: Client; seed: CustomOrder | null; navigate: Navigate; close: () => void; returnHash: string;
 }) {
   const [vehicle, setVehicle] = useState(seed?.vehicle ?? '');
-  const [visitDate, setDate] = useState(seed?.visit_date ?? workshopDay());
+  const [firstDate] = useState(() => seed?.visit_date ?? workshopDay());
+  const [visitDate, setDate] = useState(firstDate);
   const [services, setServices] = useState(seed?.services ?? '');
-  const [status, setStatus] = useState<Summary['status']>(seed?.status ?? 'open');
+  const [status, setStatus] = useState<CustomOrder['status']>(seed?.status ?? 'open');
   const [customer, setCustomer] = useState(seed?.customer_kopeks == null ? '' : decimal(seed.customer_kopeks));
-  const [payments, setPayments] = useState<Line[]>(() => lines(seed?.payments ?? []));
+  const [separatePayments, setSeparatePayments] = useState<AmountLine[]>(() => amountLines(seed?.payments ?? []));
   const store = useOwnerData();
   const [roster, setRoster] = useState<Staff[]>([]);
   const [rosterError, setRosterError] = useState(false);
@@ -115,7 +93,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
     return () => { cancelled = true; };
   }, [store, attempt]);
   const [rows, setRows] = useState(() => asWorkDraft(seed?.works ?? []));
-  const [allocations, setAllocations] = useState<Line[]>(() => lines(seed?.allocations ?? []));
+  const [allocations, setAllocations] = useState<AmountLine[]>(() => amountLines(seed?.allocations ?? []));
   const [savedOrder, setSavedOrder] = useState(seed);
   const [section, setSection] = useState<OrderSection>(seed ? 'overview' : 'create');
   const [photosVisited, setPhotosVisited] = useState(false);
@@ -134,50 +112,22 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
   const request = useRef<{ payload: string; id: string } | null>(null);
   const deleteRequest = useRef<{ version: number; id: string } | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const price = customer.trim() ? hundredths(customer) : null;
-  const pay = items(payments), expenses = items(allocations);
-  const works = asWorks(rows, roster);
-  const accrued = works?.flatMap(work => work.payments) ?? [];
-  const duplicate = pay?.some(p => accrued.some(a => {
-    const name = p.name.toLowerCase();
-    const currentName = roster.find(person => person.id === a.mechanic_id)?.name.trim().toLowerCase();
-    return name === a.name.trim().toLowerCase() || name === currentName;
-  }));
-  const balance = price !== null && pay && expenses && works && !duplicate
-    ? price - [...pay, ...expenses, ...accrued].reduce((sum, row) => sum + row.kopeks, 0) : null;
-  const draft = { vehicle: vehicle.trim(), visit_date: visitDate, services, status, customer_kopeks: price, payments: pay, allocations: expenses, works };
-  const dirty = !savedOrder || vehicle.trim() !== savedOrder.vehicle || visitDate !== savedOrder.visit_date ||
-    JSON.stringify(works) !== JSON.stringify(asWorks(asWorkDraft(savedOrder.works ?? []), roster)) ||
-    services !== savedOrder.services || status !== savedOrder.status || price !== savedOrder.customer_kopeks ||
-    (customer.trim() !== '' && price === null) ||
-    JSON.stringify(pay) !== JSON.stringify(savedOrder.payments.map(({name, kopeks}) => ({name, kopeks}))) ||
-    JSON.stringify(expenses) !== JSON.stringify(savedOrder.allocations.map(({name, kopeks}) => ({name, kopeks})));
+  const draft = customOrderDraft({
+    vehicle, visitDate, services, status, customer, separatePayments, allocations, rows,
+  }, roster, savedOrder);
+  const { dirty, balance } = draft;
+
   async function save(nextStatus = status) {
     if (lock.current || conflict) return;
     setFailed(true);
-    if (!works || duplicate || (nextStatus === 'closed' && works.some(row => !row.payments.length))) {
-      const invalidName = rows.some(row => !row.name.trim() || row.kind === 'work' && /^(подготовка|загрев)$/iu.test(row.name.trim()));
-      setSection(invalidName ? editSection : 'payroll');
-      setMessage(duplicate ? 'Исполнитель указан и в начислениях, и в отдельных выплатах. Сверьте обе записи.' :
-        invalidName ? 'Введите название работы. Подготовка и загрев добавляются автоматически.' :
-        'Укажите фактических исполнителей и начисления по работам. Если начисления нет, введите 0.');
-      return;
-    }
-    if (!vehicle.trim() || !visitDate || (customer.trim() && price === null) || !pay || !expenses) {
-      if (!vehicle.trim() || !visitDate) {
-        setSection(editSection);
-        setMessage('Укажите автомобиль и дату заказа.');
-      } else if (!pay) {
-        setSection('payroll');
-        setMessage('Для каждой выплаты укажите исполнителя и сумму с точностью до копейки.');
-      } else {
-        setSection('prices');
-        setMessage('Проверьте сумму для клиента, названия и суммы расходов.');
-      }
+    const issue = customOrderIssue(draft, nextStatus);
+    if (issue) {
+      setSection(issue.section === 'details' ? editSection : issue.section);
+      setMessage(issue.message);
       return;
     }
     lock.current = true; setSaving(true); setMessage('');
-    const args = { p_order_id: seed?.id ?? null, p_expected_version: version, p_order: { ...draft, status: nextStatus } };
+    const args = { p_order_id: seed?.id ?? null, p_expected_version: version, p_order: { ...draft.order, status: nextStatus } };
     const payload = JSON.stringify(args);
     if (request.current?.payload !== payload) request.current = { payload, id: crypto.randomUUID() };
     try {
@@ -216,16 +166,18 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
     }
   }
   return <article class="owner-order-detail order-sheet custom-order-form">
-    <BackToList href={returnHash} close={close} />
+    {seed && <BackToList href={returnHash} close={close} />}
     {seed ? <div class="order-sheet-title"><span>Кастомный заказ</span></div> :
-      <OrderType custom change={() => navigate('orders', 'new')} />}
+      <OrderType custom disabled={saving} change={() => navigate('orders', 'new')}
+        dirty={!!(vehicle || services || customer || separatePayments.length || allocations.length || rows.length ||
+          status !== 'open' || visitDate !== firstDate)} />}
     <OrderSectionBar selected={section} change={choose}
       sections={seed ? ['overview', 'prices', 'payroll', 'edit', 'photos'] : ['create', 'prices', 'payroll']} />
-    <header class="order-detail-head"><h2>{savedOrder?.vehicle || 'Новый кастомный заказ'}</h2>
-      {savedOrder && <span class={'owner-board-phase phase-' + (savedOrder.status === 'closed' ? 'closed' : 'active')}>
+    {savedOrder && <header class="order-detail-head"><h2>{savedOrder.vehicle}</h2>
+      <span class={'owner-board-phase phase-' + (savedOrder.status === 'closed' ? 'closed' : 'active')}>
         {savedOrder.status === 'closed' ? 'Закрыт' : 'Открыт'}
-      </span>}
-    </header>
+      </span>
+    </header>}
     {seed && <div class="order-section-body" hidden={section !== 'overview'}>
       <dl class="order-facts"><div><dt>Дата заказа</dt><dd>{formatOrderDay(savedOrder!.visit_date)}</dd></div></dl>
       <section class="order-scope"><h3>Состав работ</h3>
@@ -259,7 +211,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
         <div class="form-grid">
           <label>Автомобиль<input required maxLength={240} value={vehicle} onInput={e => setVehicle(e.currentTarget.value)} /></label>
           <label>Дата заказа<input type="date" required value={visitDate} onInput={e => setDate(e.currentTarget.value)} /></label>
-          <label>Состояние<select value={status} onChange={e => setStatus(e.currentTarget.value as Summary['status'])}>
+          <label>Состояние<select value={status} onChange={e => setStatus(e.currentTarget.value as CustomOrder['status'])}>
             <option value="open">Открыт</option><option value="closed">Закрыт</option>
           </select></label>
         </div>
@@ -279,7 +231,7 @@ function CustomOrderEditor({ client, seed, navigate, close, returnHash }: {
         <legend>Оплата механиков</legend>
         {rosterError && <p role="alert">Не удалось загрузить механиков. <button type="button" onClick={() => retry(n => n + 1)}>Повторить</button></p>}
         <WorkPayments rows={rows} roster={roster} change={setRows} />
-        <AmountLines title="Отдельные выплаты исполнителям" nameLabel="Имя исполнителя" addLabel="Добавить отдельную выплату" rows={payments} change={setPayments} />
+        <AmountLines title="Отдельные выплаты исполнителям" nameLabel="Имя исполнителя" addLabel="Добавить отдельную выплату" rows={separatePayments} change={setSeparatePayments} />
       </fieldset>
       {message && <p role={failed ? 'alert' : 'status'}>{message}</p>}
       {conflict && <button class="button" type="button" onClick={() => window.location.reload()}>Загрузить сохранённую версию</button>}

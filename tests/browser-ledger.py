@@ -5,6 +5,7 @@ from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
+import re
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -56,6 +57,33 @@ def fixture(**options):
                        'sheets': sheets}, **options}
 
 
+def settlement_fixture(**options):
+    data = fixture(**options)
+    for sheet in data['ledger']['sheets']:
+        headers = [{'column': column, 'label': label} for column, label in (
+            ('A', 'Дата'), ('B', 'Цена'), ('C', 'Название'), ('G', 'Мой заработок'),
+            ('I', 'Тестовый сотрудник'), ('V', 'Плательщик'), ('W', '№ счета'),
+            ('X', 'нал/нал'), ('Y', 'б/н BYN'))]
+        sheet['metadata'] = {
+            'source_period': sheet['metadata']['source_period'], 'profile': 'settlement',
+            'sections': [{'id': 'settlement', 'label': 'Расчёты', 'addable': True, 'headers': headers}],
+        }
+        sheet['rows'] = sheet['rows'][:2]
+        row, owner_row = sheet['rows']
+        for record in sheet['rows']:
+            record['section'] = 'settlement'
+            record['original_section'] = 'settlement'
+        row['cells'].update({'B': cell(250), 'S': cell(7.5, formula='=B2*3%', cached=7.5), 'T': cell(13),
+                             'V': cell('Synthetic payer'), 'W': cell(14), 'X': cell(51), 'Y': cell(72)})
+        row['metadata'] = {'cell_sources': {'C': {'note': 'Original note\nSecond line'},
+                                            'W': {'formatted_value': '0014/11'},
+                                            'S': {'formatted_value': '7,50'}}}
+        owner_row['cells'] = {'C': cell('Synthetic owner work'), 'V': cell('Different synthetic payer')}
+        for record in sheet['rows']:
+            record['original_cells'] = deepcopy(record['cells'])
+    return data
+
+
 def open_page(browser, base, data, viewport=None):
     context, page, errors, live = smoke.new_page(browser, data, viewport=viewport)
     page.goto(base + '/index.html#ledger')
@@ -95,6 +123,192 @@ def finished(context, errors, live):
     assert not errors, errors
     assert not live, live
     context.close()
+
+
+def check_settlement_entry(browser, base):
+    context, page, errors, live = open_page(browser, base, settlement_fixture())
+    expect(entry(page)).to_have_attribute('data-settlement-act', 'act')
+    expect(entry(page, 'row-3')).to_have_attribute('data-settlement-act', 'owner')
+    expect(expand(page, 'row-3')).not_to_contain_text('Цена не указана')
+    record = expand(page)
+    expect(record.locator('.ledger-record-body > .ledger-values').first).to_contain_text('0014/11')
+    form = edit(page)
+    expect(form.locator('#ledger-field-W')).to_have_value('0014/11')
+    note = form.get_by_label('Примечание к названию (C)', exact=True)
+    expect(note).to_have_value('Original note\nSecond line')
+    note.fill('Edited note\nDifferent line')
+    save(page, 'Edit only the synthetic workbook note')
+    expect(page.locator('.ledger-form')).to_have_count(0)
+    assert stored(page, 'W')['value'] == 14
+    assert stored(page, 'S')['formula'] == '=B2*3%'
+    assert stored(page, 'T')['value'] == 13
+    record = expand(page)
+    expect(record.locator('.ledger-record-body > .ledger-values').first).to_contain_text('Edited note Different line')
+    record.get_by_text('Исходные значения и формулы книги', exact=True).click()
+    expect(record.locator('.ledger-source-detail')).to_contain_text('Original note Second line')
+    expect(record.locator('.ledger-source-detail')).to_contain_text('7,50')
+
+    page.get_by_role('button', name='Добавить запись', exact=True).click()
+    form = page.locator('.ledger-form')
+    for column, value in {'B': '133,25 + 67.25', 'C': 'Synthetic new owner work', 'F': '30 + 5',
+                          'G': '0', 'I': '50 + 10', 'R': '-10', 'V': 'Another synthetic payer',
+                          'X': '22', 'Y': '85,25 + 10,15', 'Z': '18.745'}.items():
+        form.locator('#ledger-field-' + column).fill(value)
+    expect(form.locator('#ledger-field-W')).to_have_value('')
+    expect(form.locator('#ledger-field-S')).to_have_text('10,03')
+    expect(form.locator('#ledger-field-T')).to_have_text('10,03')
+    expect(form.locator('#ledger-field-U')).to_have_text('95,45')
+    form.get_by_label('Примечание к названию (C)', exact=True).fill('Manual note\nSecond line')
+    form.get_by_label('Причина изменения', exact=True).fill('Synthetic new owner settlement')
+    form.get_by_role('button', name='Добавить запись', exact=True).click()
+    expect(page.locator('.ledger-form')).to_have_count(0)
+    created = page.evaluate('__garageLedgerState.sheets[1].rows.find(r => r.source_row === null)')
+    cells = created['cells']
+    submissions = page.evaluate('__garageCalls.filter(c => c.name === "garage_ledger_save_row").map(c => c.args.p_cells)')
+    assert all(submission.get('format') == 'garage-settlement-v1' for submission in submissions)
+    assert submissions[-1]['cells'] == cells and 'format' not in cells and 'cells' not in cells
+    assert cells['B']['value'] == 200.5 and cells['B']['expression'] == '133,25 + 67.25'
+    assert cells['F']['value'] == 35 and cells['I']['value'] == 60 and cells['R']['value'] == -10
+    assert cells['G']['value'] == 0 and cells['X']['value'] == 22 and abs(cells['Y']['value'] - 95.4) < 1e-10
+    assert cells['Z']['value'] == 18.745
+    assert 'W' not in cells and cells['C']['note'] == 'Manual note\nSecond line'
+    assert abs(cells['S']['value'] - 10.025) < 1e-10
+    assert abs(cells['T']['value'] - 10.025) < 1e-10
+    assert abs(cells['U']['value'] - 95.45) < 1e-10
+    expect(entry(page, created['id'])).to_have_attribute('data-settlement-act', 'owner')
+    expect(expand(page, created['id']).get_by_text('S · Аренда', exact=True).locator('..').locator('dd').first).to_have_text('10,03')
+
+    form = edit(page, created['id'])
+    expect(form.locator('#ledger-field-B')).to_have_value('133,25 + 67.25')
+    form.locator('#ledger-field-G').fill('150')
+    form.locator('#ledger-field-W').fill('005/11')
+    expect(form.locator('#ledger-field-U')).to_have_text('-54,55')
+    save(page, 'Change the recorded amount and add a literal act number')
+    expect(page.locator('.ledger-form')).to_have_count(0)
+    assert abs(stored(page, 'U', created['id'])['value'] - (-54.55)) < 1e-10
+    assert stored(page, 'W', created['id'])['value'] == '005/11'
+    expect(entry(page, created['id'])).to_have_attribute('data-settlement-act', 'act')
+    finished(context, errors, live)
+
+
+def check_settlement_prefill(browser, base):
+    order_id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000042'
+    order = {
+        'id': order_id, 'order_number': 'SYNTHETIC-042', 'vehicle': 'Synthetic completed order',
+        'vin': '', 'source': 'owner', 'status': 'closed', 'planned_date': '2026-11-05', 'version': 1,
+        'tasks': [{'id': 'synthetic-task', 'work_code': 'W01', 'work_name': 'Synthetic completed work',
+                   'status': 'completed', 'version': 1, 'options': {}}],
+    }
+    other_id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000043'
+    other = {**order, 'id': other_id, 'order_number': 'SYNTHETIC-043'}
+    data = settlement_fixture(orders=[order, other], settlementOrders={order_id: {
+        'garage_act_get': {'number': '0042/11', 'customer_name': 'Synthetic act payer'},
+        'garage_order_financials': {'commercial': {'internal_total_kopeks': 20000}},
+        'garage_order_film': {'amount_kopeks': 2200},
+        'garage_order_payroll': {'applicable': True, 'people': [
+            {'mechanic_id': 'worker-1', 'name': 'Тестовый сотрудник', 'kopeks': 4500}]},
+    }})
+    data['settlementOrders'][other_id] = deepcopy(data['settlementOrders'][order_id])
+    data['settlementOrders'][other_id]['garage_order_payroll']['people'].append(
+        {'mechanic_id': 'worker-2', 'name': 'Тестовый сотрудник', 'kopeks': 1200})
+    context, page, errors, live = open_page(browser, base, data)
+    page.get_by_role('button', name='Добавить запись', exact=True).click()
+    form = page.locator('.ledger-form')
+    form.locator('#ledger-field-B').fill('150')
+    form.locator('#ledger-field-C').fill('Unrelated draft title')
+    form.locator('#ledger-field-Y').fill('130')
+    note = form.get_by_label('Примечание к названию (C)', exact=True)
+    note.fill('Existing note\nKeep both lines')
+    form.get_by_text('Заполнить из закрытого заказа', exact=True).click()
+    form.get_by_role('button', name='Показать заказы', exact=True).click()
+    apply = form.get_by_role('button', name='Подставить в запись', exact=True)
+    form.get_by_role('combobox').select_option('standard:' + other_id)
+    expect(form.get_by_role('alert')).to_contain_text('вручную')
+    expect(apply).to_have_count(0)
+    expect(form.locator('#ledger-field-I')).to_have_value('')
+    expect(form.locator('#ledger-field-Y')).to_have_value('130')
+    form.get_by_role('combobox').select_option('standard:' + order_id)
+    apply.click()
+    expect(form).to_contain_text('В форме уже указано другое название или номер акта')
+    expect(form.locator('#ledger-field-W')).to_have_value('')
+    form.locator('#ledger-field-C').fill('')
+    note.fill('x' * 8000)
+    apply.click()
+    expect(form).to_contain_text('Примечание не может быть длиннее 8000 символов.')
+    expect(form.locator('#ledger-field-W')).to_have_value('')
+    note.fill('Existing note\nKeep both lines')
+    apply.click()
+    expect(form.locator('#ledger-field-A')).to_have_value('2026-11-05')
+    expect(form.locator('#ledger-field-B')).to_have_value('150')
+    expect(form.locator('#ledger-field-C')).to_have_value('Synthetic completed order')
+    expect(form.locator('#ledger-field-F')).to_have_value('22,00')
+    expect(form.locator('#ledger-field-I')).to_have_value('45,00')
+    expect(form.locator('#ledger-field-V')).to_have_value('Synthetic act payer')
+    expect(form.locator('#ledger-field-W')).to_have_value('0042/11')
+    expect(form.locator('#ledger-field-Y')).to_have_value('130')
+    expect(note).to_have_value(re.compile(r'^Existing note\nKeep both lines\n\nЗаказ SYNTHETIC-042\n'))
+    expect(form).to_contain_text('Проверьте сохранённый ввод: B · Цена.')
+    form.get_by_label('Причина изменения', exact=True).fill('Synthetic app order settlement')
+    form.get_by_role('button', name='Добавить запись', exact=True).click()
+    expect(page.locator('.ledger-form')).to_have_count(0)
+    created = page.evaluate('__garageLedgerState.sheets[1].rows.find(r => r.source_row === null)')
+    assert created['cells']['C']['origin_order'] == 'standard:' + order_id
+    record = expand(page, created['id'])
+    expect(record.get_by_role('link', name='Открыть заказ в приложении', exact=True)).to_have_attribute('href', '#orders/' + order_id)
+    finished(context, errors, live)
+
+
+def check_custom_prefill(browser, base):
+    def work(index, mechanic, amount):
+        return {'id': f'eeeeeeee-eeee-4eee-8eee-{index:012d}', 'kind': 'work', 'wrapping': False,
+                'name': f'Учебная работа {index}', 'payments': [{
+                    'mechanic_id': f'dddddddd-dddd-4ddd-8ddd-{mechanic:012d}',
+                    'name': 'Тестовый сотрудник', 'kopeks': amount}]}
+
+    def order(index, second):
+        return {'id': f'bbbbbbbb-bbbb-4bbb-8bbb-{index:012d}', 'vehicle': f'Учебный автомобиль {index}',
+                'status': 'closed', 'version': 1, 'visit_date': '2026-11-05', 'customer_kopeks': 10000,
+                'services': 'Учебный заказ', 'payments': [], 'allocations': [],
+                'works': [work(1, 1, 1234), second]}
+
+    orders = [order(1, work(2, 2, 766)), order(2, work(2, 1, None)), order(3, work(2, 1, 766))]
+    data = settlement_fixture(orders=[], customOrders=orders)
+    context, page, errors, live = smoke.new_page(browser, data, {'width': 390, 'height': 844})
+    try:
+        page.goto(base + '/index.html#today')
+        smoke.ready(page, 'Test Owner')
+        nav = page.get_by_role('navigation', name='Кабинет владельца')
+        nav.get_by_role('link', name='Финансы', exact=True).click()
+        page.locator('.workspace-menu a[href="#ledger"]').click()
+        page.get_by_role('button', name='Добавить запись', exact=True).click()
+        form = page.locator('.ledger-form')
+        form.locator('#ledger-field-Y').fill('87,13')
+        form.get_by_text('Заполнить из закрытого заказа', exact=True).click()
+        form.get_by_role('button', name='Показать заказы', exact=True).click()
+        select = form.get_by_role('combobox')
+        apply = form.get_by_role('button', name='Подставить в запись', exact=True)
+        for invalid in orders[:2]:
+            select.select_option('custom:' + invalid['id'])
+            expect(form.get_by_role('alert')).to_contain_text('вручную')
+            expect(apply).to_have_count(0)
+            expect(form.locator('#ledger-field-I')).to_have_value('')
+            expect(form.locator('#ledger-field-Y')).to_have_value('87,13')
+        select.select_option('custom:' + orders[2]['id'])
+        apply.click()
+        expect(form.locator('#ledger-field-I')).to_have_value('20,00')
+        expect(form.locator('#ledger-field-U')).to_contain_text('70,00')
+        expect(form.locator('#ledger-field-Y')).to_have_value('87,13')
+        form.get_by_label('Причина изменения', exact=True).fill('Проверка начислений за две работы')
+        form.get_by_role('button', name='Добавить запись', exact=True).click()
+        expect(form).to_have_count(0)
+        cells = page.evaluate('__garageLedgerState.sheets[1].rows.find(r => r.source_row === null).cells')
+        assert [cells[c]['value'] for c in 'BISTUY'] == [100, 20, 5, 5, 70, 87.13]
+        assert cells['C']['origin_order'] == 'custom:' + orders[2]['id']
+        assert not page.evaluate("""__garageCalls.some(c => ['garage_add_cash_movement',
+            'garage_save_alfort_receipt', 'garage_act_save', 'garage_save_custom_order'].includes(c.name))""")
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
 
 
 def run(args):
@@ -161,6 +375,28 @@ def run(args):
             assert stored(page)['value'] == 120
             expect(expand(page).locator('.ledger-record-body > .ledger-values').first).to_contain_text('60')
             assert page.evaluate('__garageLedgerState.sheets[1].rows[0].original_cells.B.value') == 100
+            # Only an explicit override may replace the displayed formula result, including with zero.
+            form = edit(page)
+            form.get_by_text('Сохранённые расчёты и ручные значения', exact=True).click()
+            computed = form.locator('#ledger-field-G')
+            expect(computed).to_be_disabled()
+            expect(computed).to_have_value('60')
+            form.locator('#ledger-override-G').check()
+            computed.fill('0')
+            save(page, 'Verified zero allocation')
+            expect(form).to_have_count(0)
+            manual = stored(page, 'G')
+            assert manual['override'] and manual['value'] == 0
+            assert manual['formula'] == '=B2*0.5' and manual['cached'] == 50
+            form = edit(page)
+            form.get_by_text('Сохранённые расчёты и ручные значения', exact=True).click()
+            form.locator('#ledger-override-G').uncheck()
+            save(page, 'Return to the recorded formula')
+            expect(form).to_have_count(0)
+            restored = stored(page, 'G')
+            assert not restored['override'] and restored['formula'] == '=B2*0.5'
+            expect(expand(page).locator('.ledger-record-body > .ledger-values').first).to_contain_text('60')
+            passed.append('A deliberate zero override retains formula evidence and restoring it uses the current input')
             form = edit(page, 'row-3')
             form.get_by_text('Сохранённые расчёты и ручные значения', exact=True).click()
             form.locator('#ledger-override-H').check()
@@ -239,6 +475,7 @@ def run(args):
             save(page)
             expect(page.locator('.ledger-form')).to_have_count(0)
             calls = page.evaluate('__garageCalls.filter(c => c.name === "garage_ledger_save_row")')
+            assert calls and all('format' not in call['args']['p_cells'] for call in calls)
             assert len(calls) == 2 and calls[0]['args']['p_request_id'] == calls[1]['args']['p_request_id']
             assert page.evaluate('__garageLedgerState.sheets[1].rows[0].version') == 2
             passed.append('Lost response retains request ID and retries without duplicating a mutation')
@@ -285,6 +522,13 @@ def run(args):
             assert stored(page, 'H')['value'] == 9 and not stored(page, 'H').get('override')
             passed.append('Literal source errors survive unrelated edits and accept verified input replacements')
             finished(context, errors, live)
+
+            check_settlement_entry(browser, base)
+            passed.append('Settlement entry retains source display and notes, accepts sparse independent amounts, and regenerates manual calculations')
+            check_settlement_prefill(browser, base)
+            passed.append('Issued-act prefill preserves draft amounts and note, blocks conflicts, and saves an app-order link')
+            check_custom_prefill(browser, base)
+            passed.append('Custom settlement includes both work accruals and protects ambiguous recipients and manual input')
 
             for role in ('mechanic',):
                 context, page, errors, live = open_page(browser, base, fixture(profile={'name': 'Test Mechanic', 'role': role}))

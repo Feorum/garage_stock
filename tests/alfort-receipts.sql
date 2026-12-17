@@ -101,4 +101,31 @@ begin
   perform pg_temp.receipt_check(pg_temp.save_receipt(2,1000,jsonb_build_array(pg_temp.receipt_line(1,2,1000)))=pg_temp.receipt_id(2),
     'a new receipt can use an act restored by cancellation');
 end $$;
+-- Cross-month fixture: payment and replay must preserve the issued date and amount.
+reset role;
+insert into public.garage_orders(id,vehicle,vehicle_group_code,vin,source,status,closed_at,created_by)
+  values(pg_temp.receipt_order(9),'Cross-month receipt fixture','VG02','TEST-VIN','manager','closed',
+    '2025-12-29T10:00Z','00000000-0000-4000-8000-000000000001');
+insert into garage_act.reserved_numbers(number) values('830009/12');
+insert into garage_act.documents(order_id,number,contract_number,contract_date,act_date,vin,pricing_snapshot)
+  values(pg_temp.receipt_order(9),'830009/12','TEST','2025-12-01','2025-12-29','TEST-VIN',
+    '{"agreed_total_kopeks":60000}');
+set local role authenticated;
+set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000001';
+
+do $$
+declare request uuid:=pg_temp.receipt_id(9);
+        lines jsonb:=jsonb_build_array(pg_temp.receipt_line(9,0,60000));
+begin
+  perform pg_temp.receipt_check(public.garage_save_alfort_receipt(request,'2026-01-04',60000,lines,true)=request,
+    'January receipt settles December act');
+  perform pg_temp.receipt_check(public.garage_save_alfort_receipt(request,'2026-01-04',60000,lines,true)=request,
+    'cross-month retry returns original receipt');
+  perform pg_temp.receipt_check(pg_temp.payment_item(9) @> '{"act_date":"2025-12-29","amount_kopeks":60000,"status":"paid","version":1}',
+    'issued date and amount remain frozen and payment revision is not repeated');
+  perform pg_temp.receipt_check((select count(*)=1 and sum((item->>'amount_kopeks')::bigint)=60000
+    from jsonb_array_elements(public.garage_alfort_receipts()) item
+    where item->>'id'=request::text and item->>'received_on'='2026-01-04'),
+    'one receipt, attributed to January only');
+end $$;
 rollback;

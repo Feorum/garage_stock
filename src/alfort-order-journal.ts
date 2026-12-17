@@ -24,6 +24,17 @@ function sourceDay(value: AlfortSource['date']) {
   return /^[1-9]\d{3}-/.test(iso) ? orderDay({ planned_date: iso }) : '';
 }
 
+// Same source, date and VIN identify observations to compare, not an
+// automatic link to an order. Only the server marks an ambiguous visit.
+export function duplicateObservations(row: AlfortMirrorRow, source: AlfortMirrorData) {
+  if (!row.issues.includes('DUPLICATE_SOURCE_OBSERVATION')) return [];
+  const day = sourceDay(row.raw.date);
+  const vin = sourceText(row.raw.vin).trim().toUpperCase();
+  if (!day || !/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return [];
+  return source.rows.filter(other => other.state !== 'removed' && other.id !== row.id &&
+    sourceDay(other.raw.date) === day && sourceText(other.raw.vin).trim().toUpperCase() === vin);
+}
+
 export function alfortJournalOrders(orders: DashboardOrder[], standard: OwnerOrder[], custom: CustomOrderSummary[],
   mirror: AlfortMirrorData): AlfortJournalOrder[] {
   const live = new Map(orders.filter(order => !order.isCustom).map(order => [order.id, order]));

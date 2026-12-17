@@ -1,27 +1,8 @@
 import { useState } from 'preact/hooks';
-import { workshopDay, type Navigate } from './workspace-types';
+import type { Navigate } from './workspace-types';
+import { workReport } from './work-report';
 import { useOwnerData, useResource } from './owner-data';
 
-interface Person {
-  mechanic_id: string;
-  name: string;
-  status: string;
-}
-interface Task {
-  id: string;
-  work_name: string;
-  status: string;
-  completed_at?: string;
-  working_mechanic_id?: string;
-  working_name?: string;
-  participants?: Person[];
-}
-function contributors(task: Task): Person[] {
-  if (task.participants?.length) return task.participants;
-  return task.working_mechanic_id
-    ? [{ mechanic_id: task.working_mechanic_id, name: task.working_name || 'Механик', status: 'confirmed' }]
-    : [];
-}
 export function Reports({ navigate }: { navigate: Navigate }) {
   const store = useOwnerData();
   const { data: orders, failed } = useResource(store.orders);
@@ -29,27 +10,7 @@ export function Reports({ navigate }: { navigate: Navigate }) {
   const [end, setEnd] = useState('');
   const [worker, setWorker] = useState('');
   const status = failed ? 'error' : orders ? 'ready' : 'loading';
-  const all = (orders ?? []).flatMap((order) => order.tasks.map((task) => ({ order, task })));
-  const staff = new Map(
-    all.flatMap(({ task }) => contributors(task).map((p) => [p.mechanic_id, p.name] as const)),
-  );
-  const valid = !start || !end || start <= end;
-  const inScope = all.filter(
-    ({ task }) => !worker || contributors(task).some((p) => p.mechanic_id === worker),
-  );
-  const results = inScope
-    .filter(({ task }) => {
-      if (!valid || task.status !== 'completed' || !task.completed_at) return false;
-      const day = workshopDay(task.completed_at);
-      return day && (!start || start <= day) && (!end || day <= end);
-    })
-    .sort((a, b) => Date.parse(b.task.completed_at!) - Date.parse(a.task.completed_at!));
-  const counts = new Map<string, number>();
-  for (const { task } of results)
-    for (const p of contributors(task)) counts.set(p.mechanic_id, (counts.get(p.mechanic_id) || 0) + 1);
-  const backlogged = inScope.filter(
-    ({ order, task }) => order.status === 'published' && !['completed', 'cancelled'].includes(task.status),
-  );
+  const { staff, valid, results, counts, unfinished, blocked } = workReport(orders ?? [], { start, end, worker });
   return (
     <section class="reports-workspace">
       <div class="order-toolbar">
@@ -106,16 +67,14 @@ export function Reports({ navigate }: { navigate: Navigate }) {
           </section>
           <div class="order-list">
             {results.length === 0 && <p>За выбранный период завершённых работ нет.</p>}
-            {results.map(({ order, task }) => (
+            {results.map(({ order, task, people, completedAt }) => (
               <article key={task.id} class="order-card">
                 <strong>
                   {order.vehicle} · {task.work_name}
                 </strong>
                 <p>
-                  {new Date(task.completed_at!).toLocaleString('ru-RU', { timeZone: 'Europe/Minsk' })} ·{' '}
-                  {contributors(task)
-                    .map((p) => p.name)
-                    .join(', ')}
+                  {new Date(completedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Minsk' })} ·{' '}
+                  {people.map(person => person.name).join(', ')}
                 </p>
                 <button class="button button-small" aria-label={'Открыть заказ · ' + order.vehicle}
                   onClick={() => navigate('orders', order.id)}>
@@ -129,14 +88,7 @@ export function Reports({ navigate }: { navigate: Navigate }) {
       {orders && (
         <section class="operational-report">
           <h2>Сейчас в работе</h2>
-          <p>
-            Незавершённых работ: {backlogged.length} · с приостановкой:{' '}
-            {
-              backlogged.filter(
-                ({ task }) => task.status === 'blocked' || contributors(task).some((p) => p.status === 'blocked'),
-              ).length
-            }
-          </p>
+          <p>Незавершённых работ: {unfinished} · с приостановкой: {blocked}</p>
         </section>
       )}
     </section>

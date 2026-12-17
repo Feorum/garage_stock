@@ -91,6 +91,27 @@ Migration `20261207172642` and the `garage-workbook-export` Edge Function suppor
 
 Verify the published commit and the workbook independently. Compare source record IDs, amounts and dates on the protected monthly tab against the same snapshot. A repeated unchanged read must preserve the workbook checksum. To stop the data transfer, deactivate its private registration and stop the corresponding Mac job. The previous website can still use the additive schema. Retain the new accounting history if a frontend release is rolled back.
 
+## Owner settlement profiles
+
+The settlement editor depends on `20261127100624_business_ledger_settlement.sql`.
+Check both the Garage migration ledger and the installed procedure definitions
+before applying it. This file predates other installed migrations. The hosted
+Supabase history also contains grouped updates with different timestamps.
+Never infer the pending set from the most recent timestamp alone.
+
+Before rollout, verify a restorable database backup and reconcile outstanding
+saves with the owner. Apply only the reviewed missing change during an
+exclusive migration window. Check its journal entry, function privileges and
+row policies before releasing Pages. Publishing the site does not import a book.
+
+For a settlement sheet, `garage_ledger_save_row` accepts
+`p_cells = { format: 'garage-settlement-v1', cells: ... }`. The server rejects
+old clients with SQLSTATE `0A000` before an edit can mix a new amount with an
+old expression. Other sheets retain their original payload. A Pages rollback
+leaves the migrated database and audit history in place. Pause settlement
+editing until a compatible editor is available. Preserve outstanding input
+and check the latest saved revision before re-entering any unconfirmed change.
+
 ## Cache and release identity
 
 The builder's `--release` option takes a full 40-character commit SHA. The workflow

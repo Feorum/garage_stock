@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { GarageClient, Profile } from './shift-model';
+import type { GarageClient } from './shift-model';
+import type { Profile } from './workspace-types';
 import { date, money, payRead, title, type PayItem, type Revision } from './pay-model';
 import { PayoutSummary, TaskPricing } from './owner-pricing';
 import { MechanicRates } from './mechanic-rates';
@@ -116,7 +117,7 @@ function Worklist({ client, recordId }: { client: GarageClient; recordId?: strin
         setEditing(null); setNotice('Распределение сохранено.'); await refresh();
         requestAnimationFrame(() => (actionRefs.current.get(item.task_id) ?? filterField.current)?.focus());
       }} /> : <div class="pay-buttons">
-        <button type="button" class={item.version === 0 ? 'button button-primary' : 'button'} disabled={Boolean(editing) || status !== 'ready'}
+        <button type="button" class="button" disabled={Boolean(editing) || status !== 'ready'}
           ref={button => { if (button) actionRefs.current.set(item.task_id, button); else actionRefs.current.delete(item.task_id); }}
           onClick={() => { setEditing(item.task_id); setNotice(''); }}>{item.version === 0 ? 'Распределить' : 'Изменить распределение'}</button>
         {item.version > 0 && <button type="button" class="button" aria-expanded={history === item.task_id}

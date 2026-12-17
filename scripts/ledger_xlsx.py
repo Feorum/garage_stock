@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
-from openpyxl.utils.cell import column_index_from_string
+from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 
 
@@ -73,6 +73,24 @@ def scalar(raw, xml_type, number_format, epoch, strings):
     return value, 'number' if isinstance(value, (int, float)) else 'string'
 
 
+def act_display(value, number_format):
+    """Render integer identifiers with zero padding and literal prefixes/suffixes."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not (0 <= value <= 10**15):
+        return None
+    if value != int(value):
+        return None
+    literal = r'(?:"[^"]*"|\\.|[\s()+:/-])*'
+    match = re.match(rf'(?P<prefix>{literal})(?P<digits>[#0]+)(?P<suffix>{literal})(?=;|$)', number_format)
+    if not match:
+        return None
+
+    def unquote(text):
+        return re.sub(r'"([^"]*)"|\\(.)', lambda found: found[1] if found[1] is not None else found[2], text)
+
+    return (unquote(match['prefix']) + str(int(value)).zfill(match['digits'].count('0'))
+            + unquote(match['suffix']))
+
+
 class XlsxReader:
     """ZIP/XML reader. openpyxl is used only for translation and date decoding."""
 
@@ -97,8 +115,8 @@ class XlsxReader:
         self.function_counts = Counter()
 
     @staticmethod
-    def part(target):
-        path = target.lstrip('/') if target.startswith('/') else posixpath.join('xl', target)
+    def part(target, directory='xl'):
+        path = target.lstrip('/') if target.startswith('/') else posixpath.join(directory, target)
         path = posixpath.normpath(path)
         if '..' in PurePosixPath(path).parts:
             raise ValueError('Workbook relationship escapes the XLSX archive.')
@@ -119,8 +137,28 @@ class XlsxReader:
                                    'attributes': dict(n.attrib)} for n in
                                   self.book.findall('s:definedNames/s:definedName', NS)]}
 
-    def read_sheet(self, source, index):
-        root = ET.fromstring(self.zip.read(self.rels[source.get(REL)]))
+    def read_notes(self, sheet_part):
+        directory, filename = posixpath.split(sheet_part)
+        relationship_part = posixpath.join(directory, '_rels', f'{filename}.rels')
+        if relationship_part not in self.zip.namelist():
+            return {}
+        notes = {}
+        for relation in ET.fromstring(self.zip.read(relationship_part)):
+            if relation.get('Type', '').rsplit('/', 1)[-1] != 'comments':
+                continue
+            part = self.part(relation.get('Target'), directory)
+            comments = ET.fromstring(self.zip.read(part))
+            for comment in comments.findall('s:commentList/s:comment', NS):
+                notes[comment.get('ref')] = {
+                    'note': text_content(comment.find('s:text', NS)),
+                    'comment_xml': ET.tostring(comment, encoding='unicode'),
+                }
+        return notes
+
+    def read_sheet(self, source, index, *, profile=None):
+        sheet_part = self.rels[source.get(REL)]
+        root = ET.fromstring(self.zip.read(sheet_part))
+        notes = self.read_notes(sheet_part) if profile else {}
         anchors, warnings = {}, []
         # Locate anchors first: shared-formula followers need not be in source order.
         for cell in root.findall('s:sheetData/s:row/s:c', NS):
@@ -137,12 +175,24 @@ class XlsxReader:
                 address = source_cell.get('r')
                 value, formula = source_cell.find('s:v', NS), source_cell.find('s:f', NS)
                 inline = source_cell.find('s:is', NS)
-                if formula is None and (value is None or value.text is None) and inline is None:
+                if formula is None and (value is None or value.text is None) and inline is None and address not in notes:
                     blank.append((address, {k: v for k, v in source_cell.attrib.items() if k != 'r'}))
                     continue
                 cell = self.read_cell(source_cell, anchors, warnings)
                 column = re.sub(r'\d', '', address)
                 cell_sources[column] = cell.pop('source')
+                cell_sources[column].update(notes.pop(address, {}))
+                if profile == 'settlement' and column == 'W':
+                    display = act_display(cell['value'], cell['format'])
+                    if display is not None:
+                        cell_sources[column]['formatted_value'] = display
+                if profile:
+                    if cell['type'] == 'date' and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', cell['value']):
+                        cell['type'] = 'string'
+                    if cell['type'] == 'number' and abs(cell['value']) > 10**15:
+                        cell['value'], cell['type'] = cell_sources[column]['raw_value'], 'string'
+                        if formula is not None:
+                            cell['cached'] = cell['value']
                 cells[column] = cell
                 if cell['formula']:
                     self.function_counts.update(re.findall(r'([A-Z][A-Z0-9._]*)\s*\(', cell['formula'].upper()))
@@ -153,6 +203,16 @@ class XlsxReader:
             if cells:
                 rows.append({'source_row': row_num, 'section': 'unclassified', 'cells': cells,
                              'metadata': {'cell_sources': cell_sources}})
+        if notes:
+            by_row = {row['source_row']: row for row in rows}
+            for address, note in notes.items():
+                column, row_num = coordinate_from_string(address)
+                row = by_row.setdefault(row_num, {'source_row': row_num, 'section': 'unclassified',
+                                                   'cells': {}, 'metadata': {'cell_sources': {}}})
+                row['cells'][column] = {'value': None, 'type': 'string', 'formula': None,
+                                        'cached': None, 'format': 'General'}
+                row['metadata']['cell_sources'][column] = note
+            rows = sorted(by_row.values(), key=lambda row: row['source_row'])
         layout = {'merged_ranges': [m.get('ref') for m in root.findall('s:mergeCells/s:mergeCell', NS)],
                   'columns': [dict(c.attrib) for c in root.findall('s:cols/s:col', NS)],
                   'row_attributes': row_layout, 'blank_cell_runs': blank_runs}

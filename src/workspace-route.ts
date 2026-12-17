@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
+import { menuEntry, type MenuEntry } from './owner-menu-route';
 import type { Navigate, Profile } from './workspace-types';
 
 interface DrawerEntry {
   session: string;
   origin: string;
   depth: number;
+  menu?: MenuEntry | null;
 }
 
 export function useWorkspaceRoute(role: Profile['role']) {
@@ -18,12 +20,16 @@ export function useWorkspaceRoute(role: Profile['role']) {
     }
     return hash;
   }
-  const [hash, setHash] = useState(currentHash);
+  // Two entries can have the same URL (for example #pay and the copy opened
+  // from Finance). A new entry must still trigger a render on popstate.
+  const [{ hash }, setLocation] = useState(() => ({ hash: currentHash() }));
   const current = useRef(hash);
   const savedFromEditor = useRef('');
   const [session] = useState(() => crypto.randomUUID());
+  const [initialMenu] = useState(() => role === 'admin' ? menuEntry(hash, hash, session) : null);
+  const menu = useRef<MenuEntry | null>(initialMenu);
   const entry = useRef<DrawerEntry>({ session, origin: '#orders', depth: 0 });
-  const closing = useRef(false);
+  const closing = useRef<'drawer' | 'menu' | 'parent' | null>(null);
   const positions = useRef(new Map<string, number>());
 
   const navigate: Navigate = (section, recordId, replace = false) => {
@@ -36,11 +42,44 @@ export function useWorkspaceRoute(role: Profile['role']) {
     else location.hash = next;
   };
 
+  // A direct link has no underlying history entry. Replace the URL and its
+  // state together: WebKit can keep the previous menu on location.replace().
+  function replaceOverlay(hash: string, nextMenu: MenuEntry | null = null) {
+    history.replaceState({ garageWorkspace: session, garageMenu: nextMenu }, '', hash);
+    menu.current = nextMenu;
+    closing.current = null;
+    current.current = hash;
+    setLocation({ hash });
+  }
+
   useEffect(() => {
-    function readHash() {
+    function saveMenuState() {
+      history.replaceState({ ...history.state, garageWorkspace: session, garageMenu: menu.current }, '');
+    }
+    function readHash(event: Event) {
       const from = current.current;
       const next = currentHash();
-      if (from === next) return;
+      const workspacePop = role === 'admin' && event.type === 'popstate' && history.state?.garageWorkspace === session;
+      const active = menu.current;
+      // Only a direct menu starts at depth zero. Close replaces its root with
+      // Today. After Forward, the menu arrow can restore that root again.
+      if (workspacePop && active && active.depth === active.path.length) {
+        if (closing.current === 'menu' && history.state.garageMenu?.depth === 0) {
+          return replaceOverlay(active.origin);
+        }
+        if (closing.current === 'parent' && active.depth === 1 && next === active.origin && !history.state.garageMenu) {
+          const root = '#' + active.path[0];
+          return replaceOverlay(root, menuEntry(root, root, session));
+        }
+      }
+      if (from === next) {
+        if (workspacePop) {
+          menu.current = history.state.garageMenu ?? null;
+          closing.current = null;
+          setLocation({ hash: next });
+        }
+        return;
+      }
       positions.current.set(from, window.scrollY);
       const target = resolveRoute(role, next);
       if (role === 'admin' && isOwnerOrderDetail(target.id, target.record)) {
@@ -57,31 +96,53 @@ export function useWorkspaceRoute(role: Profile['role']) {
             // After a save, Close returns to the journal. Lookup links keep the draft as their origin.
             entry.current = { session, origin: '#orders', depth: 0 };
           } else {
-            entry.current = { session, origin: from, depth: 1 };
+            entry.current = { session, origin: from, depth: 1, menu: menu.current };
           }
           history.replaceState({ ...history.state, garageDrawer: entry.current }, '');
         }
+        menu.current = entry.current.menu ?? null;
+      } else if (role === 'admin') {
+        // A previously visited standalone tool is not a new drill-down.
+        menu.current = history.state?.garageWorkspace === session
+          ? history.state.garageMenu ?? null : menuEntry(next, from, session, menu.current);
+        saveMenuState();
       }
       savedFromEditor.current = '';
-      closing.current = false;
+      closing.current = null;
       current.current = next;
-      setHash(next);
+      setLocation({ hash: next });
     }
+    if (role === 'admin') saveMenuState();
     window.addEventListener('hashchange', readHash);
-    return () => window.removeEventListener('hashchange', readHash);
+    window.addEventListener('popstate', readHash);
+    return () => {
+      window.removeEventListener('hashchange', readHash);
+      window.removeEventListener('popstate', readHash);
+    };
   }, [role, session]);
 
   function dismiss() {
     if (closing.current) return;
     if (entry.current.depth) {
-      closing.current = true;
+      closing.current = 'drawer';
       history.go(-entry.current.depth);
       return;
     }
     // A direct link, a reload, or a freshly created order has no list to pop to.
-    history.replaceState(null, '', '#orders');
-    current.current = '#orders';
-    setHash('#orders');
+    replaceOverlay('#orders');
   }
-  return { hash, origin: entry.current.origin, positions: positions.current, navigate, dismiss };
+  function dismissMenu(oneLevel = false) {
+    const active = menu.current;
+    if (!active || closing.current) return;
+    if (oneLevel && !active.path.length) {
+      // A deep link into Settings has no menu entry below it.
+      replaceOverlay('#settings', { ...active, hash: '#settings' });
+    } else if (active.depth > 0) {
+      closing.current = oneLevel ? 'parent' : 'menu';
+      history.go(oneLevel ? -1 : -active.depth);
+    } else {
+      replaceOverlay(active.origin);
+    }
+  }
+  return { hash, origin: entry.current.origin, positions: positions.current, navigate, dismiss, menu: menu.current, dismissMenu };
 }

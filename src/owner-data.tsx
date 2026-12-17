@@ -1,6 +1,7 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import { useSyncExternalStore } from 'preact/compat';
+import { createCashSubmission, createReceiptSubmission } from './finance-submission';
 import { subscribeBoardUpdates } from './board-updates';
 import { accountRequest } from './mechanic-accounts';
 import { dashboardOrders, type CustomOrderSummary } from './dashboard-model';
@@ -9,11 +10,11 @@ import type { AlfortMirrorData } from './owner-alfort-mirror';
 import type { Client } from './workspace-types';
 import type { OwnerOrder, OwnerIntake, Staff } from './owner-model';
 import type { GiftOffer } from './owner-gift';
-import type { ReviewRate } from './owner-review';
+import type { ReviewRate } from './owner-review-model';
 import type { Account } from './mechanic-settings';
 import type { Rate } from './mechanic-rates';
 import type { PayItem } from './pay-model';
-import type { Source } from './sheets-view';
+import type { Source } from './sheet-review';
 import type { Workbook } from './ledger-types';
 import { readLedgerSheetVersion, type LedgerCalculation } from './ledger-reconciliation-read';
 
@@ -71,7 +72,7 @@ export function newestSheet(book: Workbook) {
   return [...book.sheets].sort((a, b) => period(b) - period(a))[0]?.id;
 }
 
-function ownerResources(client: Client, signal: AbortSignal) {
+export function ownerResources(client: Client, signal: AbortSignal) {
   const resource = <T,>(fetch: () => Promise<T>) => new Resource(fetch, signal);
   const rpc = <T,>(name: string) => readRpc<T>(client, name, {}, signal);
   const list = <T,>(name: string) => resource(async () => {
@@ -110,11 +111,15 @@ function ownerResources(client: Client, signal: AbortSignal) {
   const books = list<Workbook>('garage_ledger_imports');
   const sheets = new Map<string, Resource<Awaited<ReturnType<typeof readLedgerSheetVersion>>>>();
   let calculation: LedgerCalculation | null = null;
+  function latestLedgerRevision(bookId: string) {
+    const listed = books.get().data?.find(book => book.id === bookId)?.revision ?? 0;
+    return calculation?.id === bookId ? Math.max(listed, calculation.revision) : listed;
+  }
   function sheet(id: string) {
     let item = sheets.get(id);
     if (!item) {
       item = resource(async () => {
-        const result = await readLedgerSheetVersion(client, id, signal, calculation);
+        const result = await readLedgerSheetVersion(client, id, signal, latestLedgerRevision, calculation);
         if (sheets.get(id) === item) {
           const { id: bookId, revision } = result.calculation;
           for (const [cachedId, cached] of sheets) {
@@ -135,6 +140,21 @@ function ownerResources(client: Client, signal: AbortSignal) {
     for (const tab of book?.sheets ?? []) sheets.delete(tab.id);
     if (calculation?.id === bookId) calculation = null;
   }
+
+  async function preloadLedger(force: boolean) {
+    const latest = await books.read(force);
+    // A superseded request still resolves for its caller. Only the published list may change the sheet cache.
+    if (signal.aborted || books.get().data !== latest) return;
+    for (const book of latest) {
+      for (const tab of book.sheets) {
+        const cached = sheets.get(tab.id)?.get().data;
+        if (cached && cached.data.import.revision < book.revision) sheets.delete(tab.id);
+      }
+    }
+    const id = latest[0] && newestSheet(latest[0]);
+    if (id) await sheet(id).read();
+  }
+
   let updating: Promise<void> | null = null;
   let repeat = false;
   // Raw A:L is large and private. Fetch it only while All orders is open.
@@ -161,25 +181,28 @@ function ownerResources(client: Client, signal: AbortSignal) {
   function orderChanged() {
     void refreshBoard();
     void pay.read(true).catch(() => {});
+    // Removing a linked order also updates the affected settlement workbook.
+    sheets.clear();
+    calculation = null;
   }
   function refreshTools(force: boolean) {
-    void Promise.allSettled([accounts.read(force), rates.read(force), staff.read(force), gift.read(force),
-      pay.read(force), sources.read(force), books.read(force).then(async latest => {
-        for (const item of latest) {
-          for (const tab of item.sheets) {
-            const cachedSheet = sheets.get(tab.id)?.get().data;
-            if (cachedSheet && cachedSheet.data.import.revision < item.revision) sheets.delete(tab.id);
-          }
-        }
-        const id = latest[0] && newestSheet(latest[0]);
-        if (id) await sheet(id).read();
-      })]);
+    return Promise.allSettled([
+      accounts.read(force), rates.read(force), staff.read(force), gift.read(force),
+      pay.read(force), sources.read(force), preloadLedger(force),
+    ]);
   }
   function preload() {
     void refreshBoard(false);
-    refreshTools(false);
+    void refreshTools(false);
   }
-  return { orders, intakes, mirror, watchMirror, custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, invalidateLedgerBook, preload, refreshTools, refreshBoard, orderChanged };
+  // A financial dialog can close while its RPC is still pending. Notify just
+  // the visible book in this workspace, without sharing any amounts or IDs.
+  const financeChanges = new EventTarget();
+  const cashSubmission = createCashSubmission(client, signal);
+  const receiptSubmission = createReceiptSubmission(client, signal, () => financeChanges.dispatchEvent(new Event('receipts')));
+  return { cashSubmission, receiptSubmission, financeChanges, orders, intakes, mirror, watchMirror,
+    custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, latestLedgerRevision, invalidateLedgerBook, preload,
+    refreshTools, refreshBoard, orderChanged };
 }
 
 const Context = createContext<ReturnType<typeof ownerResources> | null>(null);
@@ -196,7 +219,7 @@ export function OwnerData({ client, ownerId, children }: { client: Client; owner
       refresh();
       if (Date.now() - lastToolsRead >= 60000) {
         lastToolsRead = Date.now();
-        store.refreshTools(true);
+        void store.refreshTools(true);
       }
     };
     const timer = window.setInterval(backgroundRefresh, 30000);

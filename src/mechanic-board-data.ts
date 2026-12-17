@@ -1,18 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { participants, taskName, type Order, type Task, type VehicleWorkflow } from './shift-model';
+import type { BoardOrder, Change, ChangeState } from './mechanic-board-model';
 import { subscribeBoardUpdates } from './board-updates';
 import { readRpc, uncertainWrite } from './workspace-rpc';
 import type { Client } from './workspace-types';
-
-export interface BoardTask extends Task {
-  can_check_work?: boolean;
-  can_uncheck_work?: boolean;
-}
-export interface BoardOrder extends Order {
-  alfort_sheet_history?: boolean;
-  tasks: BoardTask[];
-  vehicle_workflow?: VehicleWorkflow & { can_submit?: boolean; has_unfinished_work?: boolean };
-}
 
 export function useBoardOrders(client: Client, profileId: string) {
   const [orders, setOrders] = useState<BoardOrder[] | null>(null);
@@ -92,49 +82,6 @@ export function useBoardOrders(client: Client, profileId: string) {
   return { orders, error, online, refresh, latest };
 }
 
-type Change = {
-  orderId: string;
-  requestId: string;
-} & (
-  | { action: 'check'; taskId: string }
-  | { action: 'uncheck'; taskId: string; version: number }
-  | { action: 'submit'; taskId?: never; version: number; note: string }
-);
-export interface ChangeState {
-  change: Change;
-  status: 'pending' | 'unknown' | 'rejected';
-  message?: string;
-}
-
-export function projectPendingWork(task: BoardTask, change: ChangeState | undefined, mechanic: {
-  id: string; name: string; color?: string;
-}): BoardTask {
-  if (change?.status !== 'pending' || !change.change.taskId) return task;
-  const previous = participants(task);
-  const own = previous.find(member => member.mechanic_id === mechanic.id);
-  if (change.change.action === 'check') {
-    if (task.status === 'cancelled' || (!task.can_check_work && own?.status !== 'confirmed')) return task;
-    if (own?.status === 'confirmed') return task;
-    return {
-      ...task, status: 'completed', my_status: 'confirmed', can_uncheck_work: true,
-      participants: [...previous.filter(member => member.mechanic_id !== mechanic.id),
-        { ...own, mechanic_id: mechanic.id, name: own?.name || mechanic.name, color: own?.color ?? mechanic.color,
-          status: 'confirmed' }],
-    };
-  }
-  if (!task.can_uncheck_work) return task;
-  const others = previous.filter(member => member.mechanic_id !== mechanic.id);
-  return {
-    ...task, status: others.some(member => member.status === 'confirmed') ? task.status : 'pending',
-    my_status: null, can_check_work: true, participants: others,
-  };
-}
-
-export function handoffChecklist(tasks: readonly BoardTask[]) {
-  return JSON.stringify(tasks.map(task => [task.id, taskName(task), task.status,
-    participants(task).filter(member => member.status === 'confirmed').map(member => member.mechanic_id).sort()]));
-}
-
 export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
   const [changes, setChanges] = useState<Record<string, ChangeState>>({});
   const current = useRef(changes);
@@ -183,6 +130,12 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
             ...(change.action === 'uncheck' ? { p_expected_version: change.version } : {}),
           });
       if (result.error) throw { ...result.error, status: result.status };
+      // A transport-level success cannot discard the handoff note. Verify the
+      // receipt against the visit (and task) before acknowledging this action.
+      const receipt = result.data;
+      if (receipt?.order_id !== change.orderId || !Number.isSafeInteger(receipt.version) ||
+          (change.action === 'submit' ? receipt.state !== 'review' || receipt.version <= change.version
+            : receipt.task_id !== change.taskId)) throw new Error('Unconfirmed work action');
       accepted = true;
       if (mounted.current) await refresh();
       update(key);

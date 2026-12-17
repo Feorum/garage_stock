@@ -1,4 +1,4 @@
-"""Synthetic XLSX coverage for data retention, source boundaries and backups."""
+"""Synthetic workbook and Google Sheets coverage for private ledger snapshots."""
 
 from datetime import datetime
 import base64
@@ -11,6 +11,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.utils.datetime import to_excel
 
 
@@ -78,6 +80,16 @@ def monthly_rows():
                   c('C13', 'За что', kind='inlineStr'), c('D13', 'USD', kind='inlineStr')])]
 
 
+def google_response(grid, *, wrapped=False):
+    response = {'spreadsheetId': 'synthetic', 'properties': {'title': 'Synthetic workbook'},
+                'sheets': [{'properties': {'sheetId': 0, 'title': 'Synthetic sheet'}, 'data': grid}]}
+    return {'structuredContent': response} if wrapped else response
+
+
+def entered_text(value):
+    return {'userEnteredValue': {'stringValue': value}, 'formattedValue': value}
+
+
 class LedgerImportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -94,6 +106,11 @@ class LedgerImportTests(unittest.TestCase):
     def parse(self, sheets, **kwargs):
         fixture(self.source, sheets, **kwargs)
         return build_payload(self.source, imported_at='2026-11-16T00:00:00+00:00')
+
+    def google_source(self, grid, *, wrapped=False):
+        source = self.directory / 'synthetic.json'
+        source.write_bytes(json.dumps(google_response(grid, wrapped=wrapped), ensure_ascii=False).encode('utf-8'))
+        return source
 
     def test_shared_formulas_cached_errors_and_exact_zero_retained(self):
         rows = [(1, [c('A1', '2026-11-02', kind='d'), c('B1', 1, kind='b'),
@@ -194,6 +211,157 @@ class LedgerImportTests(unittest.TestCase):
     def test_repository_output_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'outside'):
             ensure_private_directory(ROOT / 'artifacts.owner-only.local' / 'ledger')
+
+    def test_orders_retains_first_row_extra_columns_notes_and_raw_google_cell_data(self):
+        date_cell = {'userEnteredValue': {'numberValue': 46334}, 'effectiveValue': {'numberValue': 46334},
+                     'effectiveFormat': {'numberFormat': {'type': 'DATE', 'pattern': 'dd/mm/yyyy'}},
+                     'formattedValue': '08/11/2026'}
+        weekday = {'userEnteredValue': {'formulaValue': '=TEXT(A1,"ddd")'},
+                   'effectiveValue': {'stringValue': 'Sun'}, 'formattedValue': 'Sun'}
+        detail = dict(entered_text('Synthetic work'), note='Private note\nSecond line',
+                      textFormatRuns=[{'startIndex': 0, 'format': {'bold': True}}],
+                      dataValidation={'condition': {'type': 'ONE_OF_LIST', 'values': [{'userEnteredValue': 'Synthetic work'}]}})
+        checkbox = {'userEnteredValue': {'boolValue': False}, 'effectiveValue': {'boolValue': False},
+                    'formattedValue': 'FALSE', 'dataValidation': {'condition': {'type': 'BOOLEAN'}}}
+        values = [date_cell, weekday, entered_text('Synthetic manager'), {}, {}, {}, detail,
+                  {}, checkbox, {}, entered_text('Extra source value')]
+        source = self.google_source([{'rowData': [{'values': values}], 'rowMetadata': [{'pixelSize': 42}]},
+                                     {'startRow': 2, 'startColumn': 27,
+                                      'rowData': [{'values': [{'note': 'Blank cell note'}]}]}], wrapped=True)
+        payload = build_payload(source, profile='orders')
+        sheet, = payload['sheets']
+        first, third = sheet['rows']
+        self.assertEqual((first['source_row'], first['section'], third['source_row']), (1, 'orders', 3))
+        self.assertEqual(sheet['metadata']['sections'][0]['header_row'], None)
+        self.assertEqual(sheet['metadata']['headers'][-1], {'column': 'AB', 'label': 'Столбец AB'})
+        self.assertEqual(first['cells']['A']['value'], '2026-11-08')
+        self.assertEqual(first['cells']['A']['type'], 'date')
+        self.assertEqual(first['cells']['B']['formula'], '=TEXT(A1,"ddd")')
+        self.assertEqual(first['cells']['B']['cached'], 'Sun')
+        self.assertEqual(payload['metadata']['counts']['formula_cells'], 1)
+        self.assertIs(first['cells']['I']['value'], False)
+        self.assertEqual(first['cells']['K']['value'], 'Extra source value')
+        self.assertEqual(first['metadata']['cell_sources']['G']['raw'], detail)
+        self.assertEqual(first['metadata']['cell_sources']['G']['note'], 'Private note\nSecond line')
+        self.assertIsNone(third['cells']['AB']['value'])
+        self.assertEqual(third['metadata']['cell_sources']['AB']['note'], 'Blank cell note')
+        layout = json.loads(gzip.decompress(base64.b64decode(sheet['metadata']['layout']['data'])))
+        self.assertEqual(layout['ranges'][0]['rowMetadata'], [{'pixelSize': 42}])
+
+    def test_orders_separates_headers_and_templates_but_keeps_ambiguous_business_rows(self):
+        header = [entered_text(value) for value in ('Custom date', 'Day', 'Менеджер', 'Автомобиль', 'VIN')]
+        unchecked, checked = ({'userEnteredValue': {'boolValue': value}} for value in (False, True))
+        weekday = {'userEnteredValue': {'formulaValue': '=TEXT($A2,"ddd")'}}
+        source = self.google_source([{'rowData': [{'values': values} for values in (
+            header,
+            [{}] + [weekday] + [{}] * 6 + [unchecked],
+            [{}] * 8 + [unchecked, {'note': 'Call before collection'}],
+            [{}] * 8 + [checked],
+            [{}, {'userEnteredValue': {'formulaValue': '=SUM(A1:A4)'}}],
+            [{}] * 8 + [unchecked],
+        )]}])
+        sheet = build_payload(source, profile='orders')['sheets'][0]
+        self.assertEqual([row['section'] for row in sheet['rows']],
+                         ['source_headers', 'template', 'orders', 'orders', 'orders', 'template'])
+        self.assertEqual(sheet['metadata']['headers'][0]['label'], 'Custom date')
+        self.assertEqual([section['id'] for section in sheet['metadata']['sections']],
+                         ['orders', 'source_headers', 'template'])
+        self.assertEqual(sheet['rows'][2]['metadata']['cell_sources']['J']['note'], 'Call before collection')
+        self.assertTrue(sheet['rows'][3]['cells']['I']['value'])
+
+    def test_settlement_separates_blank_formula_templates_but_keeps_extra_business_data(self):
+        def calculated(formula, result):
+            return {'userEnteredValue': {'formulaValue': formula}, 'effectiveValue': {'numberValue': result}}
+
+        source = self.google_source([{'rowData': [{'values': values} for values in (
+            [{}] * 20 + [calculated('=B1-SUM(F1:T1)', 0)],
+            [{}] * 20 + [calculated('=SUM(T1:T1)', 0)],
+            [{}] * 20 + [calculated('=B3-T3', 0), {}, entered_text('Synthetic act')],
+            [{}] * 20 + [dict(calculated('=B4-T4', 0), note='Review source')],
+            [{}] * 20 + [calculated('=B5-T5', 120)],
+            [{}] * 5 + [calculated('=B6-T6', 0)],
+            [{}] * 24 + [calculated('=B7-T7', 0)],
+            [{}] * 20 + [calculated('=B8-T8', 0)],
+        )]}])
+        sheet = build_payload(source, profile='settlement')['sheets'][0]
+        self.assertEqual([row['section'] for row in sheet['rows']],
+                         ['template'] + ['settlement'] * 7)
+        self.assertEqual(sheet['rows'][0]['cells']['U']['formula'], '=B1-SUM(F1:T1)')
+
+    def test_settlement_uses_exact_source_headers_and_retains_numeric_act_display(self):
+        header = [entered_text(label) if label else {} for label in (
+            'Дата', 'Цена', 'Название', '', '', '', '', '  Synthetic person  ',
+        )] + [{}] * 14 + [entered_text('№ счёта'), {}, {}, entered_text('Source Z')]
+        act = {'userEnteredValue': {'numberValue': 514}, 'effectiveValue': {'numberValue': 514},
+               'userEnteredFormat': {'numberFormat': {'type': 'NUMBER', 'pattern': '0"/11"'}},
+               'formattedValue': '514/11'}
+        data = {'rowData': [{'values': header}, {'values': [{}, {}, entered_text('Synthetic order')]}]}
+        source = self.google_source([data, {'startRow': 1, 'startColumn': 22, 'rowData': [{'values': [act]}]}])
+        sheet = build_payload(source, profile='settlement')['sheets'][0]
+        self.assertEqual(sheet['kind'], 'settlement')
+        self.assertEqual([row['section'] for row in sheet['rows']], ['source_headers', 'settlement'])
+        headers = {entry['column']: entry['label'] for entry in sheet['metadata']['headers']}
+        self.assertEqual(headers['H'], '  Synthetic person  ')
+        self.assertEqual(headers['W'], '№ счёта')
+        self.assertEqual(headers['Z'], 'Source Z')
+        transaction = sheet['rows'][1]
+        self.assertEqual(transaction['cells']['W']['value'], 514)
+        self.assertEqual(transaction['cells']['W']['format'], '0"/11"')
+        self.assertEqual(transaction['metadata']['cell_sources']['W']['formatted_value'], '514/11')
+
+        data['rowData'].pop(0)
+        source = self.google_source([data])
+        headerless = build_payload(source, profile='settlement')['sheets'][0]
+        self.assertEqual(headerless['rows'][0]['section'], 'settlement')
+        self.assertEqual(headerless['rows'][0]['source_row'], 1)
+        self.assertEqual(headerless['metadata']['headers'][7]['label'], 'Столбец H')
+
+    def test_profiled_xlsx_retains_notes_and_renders_numeric_act_format(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet['C1'] = 'Synthetic accounting row'
+        sheet['C1'].comment = Comment('Existing row note', 'Synthetic author')
+        sheet['C3'].comment = Comment('Only note on this coordinate', 'Synthetic author')
+        sheet['W1'] = 7
+        sheet['W1'].number_format = '000"/11"'
+        workbook.save(self.source)
+        workbook.close()
+        payload = build_payload(self.source, profile='settlement')
+        row1, row3 = payload['sheets'][0]['rows']
+        self.assertEqual((row1['source_row'], row1['section']), (1, 'settlement'))
+        self.assertEqual(row1['metadata']['cell_sources']['C']['note'], 'Existing row note')
+        self.assertEqual(row1['cells']['W']['value'], 7)
+        self.assertEqual(row1['metadata']['cell_sources']['W']['formatted_value'], '007/11')
+        self.assertEqual(row3['source_row'], 3)
+        self.assertIsNone(row3['cells']['C']['value'])
+        self.assertEqual(row3['metadata']['cell_sources']['C']['note'], 'Only note on this coordinate')
+
+    def test_profile_snapshots_reuse_exact_source_and_recover_missing_manifest(self):
+        source = self.google_source([{'rowData': [{'values': [entered_text('Synthetic row')]}]}])
+        out = self.directory / 'private'
+        orders = create_snapshot(source, out, profile='orders')
+        settlement = create_snapshot(source, out, profile='settlement')
+        self.assertEqual(orders[2], settlement[2])
+        self.assertEqual(orders[2].read_bytes(), source.read_bytes())
+        self.assertNotEqual(orders[1], settlement[1])
+        manifest = out / 'orders.snapshot-manifest.private.json'
+        manifest.chmod(0o600)
+        manifest.unlink()
+        self.assertEqual(create_snapshot(source, out, profile='orders'), orders)
+        self.assertTrue(manifest.is_file())
+
+    def test_profiles_reject_multiple_sheets_and_google_requires_profile(self):
+        source = self.google_source([])
+        with self.assertRaisesRegex(ValueError, 'explicit'):
+            build_payload(source)
+        response = google_response([])
+        response['sheets'] *= 2
+        source.write_text(json.dumps(response))
+        with self.assertRaisesRegex(ValueError, 'one source sheet'):
+            build_payload(source, profile='orders')
+        fixture(self.source, [('First', 'visible', []), ('Second', 'visible', [])])
+        with self.assertRaisesRegex(ValueError, 'one source sheet'):
+            build_payload(self.source, profile='settlement')
 
 
 if __name__ == '__main__':

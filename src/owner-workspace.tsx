@@ -1,10 +1,14 @@
-import type { ComponentChildren, RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { ArrowLeft, ChartNoAxesColumn, FileClock, Wallet } from 'lucide-preact';
+import { WorkshopToday } from './workshop-today';
+import { Modal, NewOrderLink, PanelActions } from './interface';
 import { OwnerOrders } from './owner-orders';
-import { readyForClosure, ReviewCard } from './owner-review';
+import { ReviewCard } from './owner-review';
+import { needsReview, readyForClosure } from './owner-review-model';
 import { orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
 import { Reports } from './reports';
-import { participants, taskName, type Task } from './shift-model';
+import { isWrappingOperation, participants, taskName, type Task } from './shift-model';
 import { ExecutorMarker } from './executor-marker';
 import { useDashboardRows, useOwnerData, useResource, type Prices } from './owner-data';
 import { OwnerTabWidgets } from './owner-tab-widgets';
@@ -18,9 +22,9 @@ import { AlfortMirrorCard, OwnerAlfortMirror } from './owner-alfort-mirror';
 import { alfortJournalOrders } from './alfort-order-journal';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
-import { ownerReportTools } from './navigation.js';
 
 interface Props {
+  online: boolean;
   client: Client;
   profile: Profile;
   section: string;
@@ -42,8 +46,9 @@ function catalogueTotal(orders: OwnerOrder[], prices: Prices | null): Total {
     const row = prices.get(order.id);
     if (!row) return 'unavailable';
     const rates = new Map(row.tasks.map(t => [t.task_id, t.net_kopeks]));
-    for (const task of order.tasks) {
-      if (task.status === 'cancelled') continue;
+    const billable = order.tasks.filter(task => task.status !== 'cancelled' && !isWrappingOperation(task.work_code));
+    if (!billable.length) return 'unavailable';
+    for (const task of billable) {
       const amount = rates.get(task.id);
       if (amount === null) return 'missing';
       if (amount === undefined || !Number.isSafeInteger(amount)) return 'unavailable';
@@ -63,10 +68,6 @@ function BoardPrice({ total }: { total: Total }) {
 }
 
 function closedDay(order: OwnerOrder) { return workshopOrderDay(order.closed_at); }
-function needsReview(order: OwnerOrder) {
-  return order.status === 'published' && order.vehicle_workflow?.state === 'review';
-}
-
 function MonthlyReport({ closed, prices, priceError, title, metric }: {
   closed: OwnerOrder[]; prices: Prices | null; priceError: boolean; title: string; metric: 'both' | 'count' | 'amount';
 }) {
@@ -81,8 +82,8 @@ function MonthlyReport({ closed, prices, priceError, title, metric }: {
   };
   return <section class="owner-board-card owner-month" aria-label={title}>
     <h2>{title}</h2>
-    {months.length > 1 ? <select aria-label="Месяц отчёта" value={selected} onChange={e => setMonth(e.currentTarget.value)}>
-      {months.map(key => <option key={key} value={key}>{monthLabel(key)}</option>)}</select> : <span>{monthLabel(selected)}</span>}
+    {months.length > 1 ? <label class="month-filter">Месяц закрытия<select aria-label="Месяц отчёта" value={selected} onChange={e => setMonth(e.currentTarget.value)}>
+      {months.map(key => <option key={key} value={key}>{monthLabel(key)}</option>)}</select></label> : <span>Месяц закрытия · {monthLabel(selected)}</span>}
     {metric !== 'amount' && <div class="owner-month-count">Закрыто заказов <b>{monthly.length}</b></div>}
     {metric !== 'count' && <BoardPrice total={priceError ? 'unavailable' : catalogueTotal(monthly, prices)} />}
   </section>;
@@ -127,14 +128,16 @@ export function TabWidgets({ tab }: { tab: string }) {
 export function OwnerReviewCount() {
   const store = useOwnerData();
   const orders = useResource(store.orders);
-  const count = orders.data && !orders.failed ? orders.data.filter(readyForClosure).length : 0;
+  const queue = orders.data && !orders.failed ? orders.data.filter(needsReview) : [];
+  const count = queue.length;
+  const summary = 'На проверке · ' + count + '. Все работы выполнены · ' + queue.filter(readyForClosure).length;
   return <>
-    {count > 0 && <span class="nav-review-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
-    <span class="sr-only" id="nav-review-status">{count > 0 && 'Готовы к закрытию · ' + count}</span>
+    {count > 0 && <span class="nav-review-count" aria-hidden="true" data-count={count > 99 ? '99+' : count} title={summary} />}
+    <span class="sr-only" id="nav-review-status">{count > 0 && summary}</span>
   </>;
 }
 
-function Board({ client, section, query = '', viewId, title }: Props) {
+function Board({ client, online, section, query = '', viewId, title }: Props) {
   const store = useOwnerData();
   const { data: orders, failed: error } = useResource(store.orders);
   const { data: intakes, failed: intakeError } = useResource(store.intakes);
@@ -142,12 +145,12 @@ function Board({ client, section, query = '', viewId, title }: Props) {
   const custom = useResource(store.custom);
   const mirror = useResource(store.mirror);
   const rows = useDashboardRows();
-  const [online, setOnline] = useState(navigator.onLine);
   const [feedback, setFeedback] = useState('');
   const [selectedSheetRow, setSelectedSheetRow] = useState('');
+  const [showSummary, setShowSummary] = useState(false);
   const { week, day, metric } = parseDashboardScope(query);
   const review = section === 'shift';
-  const scoped = Boolean(week || day || metric !== 'orders');
+  const scoped = Boolean(week || day || metric !== 'orders' || new URLSearchParams(query).get('status') === 'workshop');
   const mirrorPage = section === 'orders' && !viewId && !scoped;
   useEffect(() => mirrorPage ? store.watchMirror() : undefined, [mirrorPage, store]);
   const sheet = mirrorPage && mirror.data?.source_id ? mirror.data : null;
@@ -160,12 +163,6 @@ function Board({ client, section, query = '', viewId, title }: Props) {
   const selectedSheet = sheet?.rows.find(row => row.id === selectedSheetRow);
   useEffect(() => { if (!mirrorPage) setSelectedSheetRow(''); }, [mirrorPage]);
   const showIntakes = (review && !week) || (section === 'orders' && !viewId && !scoped);
-  useEffect(() => {
-    const connection = () => setOnline(navigator.onLine);
-    window.addEventListener('online', connection);
-    window.addEventListener('offline', connection);
-    return () => { window.removeEventListener('online', connection); window.removeEventListener('offline', connection); };
-  }, []);
   function refreshReview(message?: string) {
     if (message) setFeedback(message);
     void store.refreshBoard();
@@ -183,27 +180,33 @@ function Board({ client, section, query = '', viewId, title }: Props) {
     return date >= week && date <= weekEnd;
   }) : [];
   const groups = [
-    { label: 'Готовы к закрытию', orders: queue.filter(readyForClosure) },
+    { label: 'Все работы выполнены', orders: queue.filter(readyForClosure) },
     { label: 'Требуют доработки', orders: queue.filter(order => !readyForClosure(order)) },
   ];
   const journal = section === 'orders' || section === 'home';
   const intakeList = !primaryMirror && showIntakes && <ManagerIntakes intakes={intakes} failed={intakeError}
     retry={refreshReview} attention={review} />;
 
-  return <div class="owner-board">
+  const journalSummary = section === 'orders' && !primaryMirror && !scoped;
+  return <div class={'owner-board owner-page-' + section}>
     <div class={'owner-board-heading' + (section === 'home' || review ? ' home-board-heading' : '')}>
-      <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Главная' : review ? 'К закрытию'
-        : section === 'orders' ? title || 'Все заказы' : 'Отчёты и история'}</h1>
-      {(section === 'home' || review) && <a class="button button-primary home-new-order" href="#orders/new">Новый заказ</a>}
+      <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Расписание' : review ? 'К закрытию'
+        : section === 'orders' ? title || 'Заказы' : 'Отчёты'}</h1>
+      {journalSummary && <button class="button button-small journal-stats" type="button" aria-pressed={showSummary}
+        aria-label="Сводка заказов" title="Сводка заказов" onClick={() => setShowSummary(!showSummary)}>
+        <ChartNoAxesColumn size={17} aria-hidden="true" /><span>Сводка</span>
+      </button>}
+      {(section === 'home' || review || section === 'orders') && <NewOrderLink className="home-new-order" />}
     </div>
     {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
-      {ownerReportTools.map(({ href, label }) => <a key={href} href={href}>{label}</a>)}
+      <a href="#reports/activity"><FileClock size={17} aria-hidden="true" />Отчёт по работам</a>
+      <a href="#finance" aria-haspopup="dialog"><Wallet size={17} aria-hidden="true" />Финансовые инструменты</a>
     </nav>}
     {feedback && <p role="status" class="owner-review-feedback">{feedback}</p>}
     {(error || priceError) && <p role="alert" class="notice">{error ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить цены работ.'}{' '}
       <button class="button" type="button" onClick={() => refreshReview()}>Повторить</button></p>}
     {!orders && !error && <p role="status">Загружаем заказы…</p>}
-    {section !== 'home' && !review && !primaryMirror && !(section === 'orders' && scoped) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
+    {(section === 'reports' || (journalSummary && showSummary)) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
       renderMonthly={section === 'reports' ? opts => orders && <MonthlyReport {...opts} closed={closed}
         prices={prices} priceError={priceError} /> : undefined} />}
     {section === 'reports' && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
@@ -215,11 +218,11 @@ function Board({ client, section, query = '', viewId, title }: Props) {
       {custom.failed && <CustomOrderError retry={refreshReview} />}
       {(orders || custom.data?.length || sheetJournal) ? (section === 'home' ? <DashboardHome orders={rows} query={query} />
         : <DashboardOrderList orders={rows} query={query} alfort={sheetJournal} />)
-        : section === 'orders' && <a class="button button-primary" href="#orders/new">Новый заказ</a>}
+        : null}
     </>}
     {sheet && <OwnerAlfortMirror data={sheet} openRow={setSelectedSheetRow}
       refresh={() => store.refreshBoard()} failed={mirror.failed} />}
-    {selectedSheet && <AlfortMirrorCard key={selectedSheet.id} row={selectedSheet}
+    {sheet && selectedSheet && <AlfortMirrorCard key={selectedSheet.id} row={selectedSheet} source={sheet}
       openOrder={all.some(order => order.id === selectedSheet.order_id) &&
         sheet?.rows.filter(row => row.order_id === selectedSheet.order_id).length === 1}
       dismiss={() => setSelectedSheetRow('')} />}
@@ -232,7 +235,7 @@ function Board({ client, section, query = '', viewId, title }: Props) {
         {orders && !error && !queue.length && <p class="owner-board-empty">Нет заказов на проверке.</p>}
         {groups.filter(group => group.orders.length > 0).map(group =>
           <section class="owner-attention-group" aria-label={group.label} key={group.label}>
-            <h3>{group.label}{!error && <span> · {group.orders.length}</span>}</h3>
+            <h2>{group.label}{!error && <span> · {group.orders.length}</span>}</h2>
             <div class="owner-board-list">{group.orders.map(order =>
               <ReviewCard key={order.id} order={order} rates={priceError ? undefined : prices?.get(order.id)?.tasks}
                 loadingPrices={!priceError && !prices} client={client} current={!error && online} refresh={refreshReview} />)}
@@ -251,51 +254,35 @@ function Board({ client, section, query = '', viewId, title }: Props) {
   </div>;
 }
 
-function OrderDrawer({ children, dismiss, behind }: {
-  children: ComponentChildren; dismiss: () => void; behind: RefObject<HTMLDivElement>;
+function OrderDrawer({ children, dismiss, custom, returnHash, toolLabel }: {
+  children: ComponentChildren; dismiss(): void; custom: boolean; returnHash: string; toolLabel?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const background = behind.current;
-    dialog.showModal();
-    if (background) {
-      background.inert = true;
-      background.setAttribute('aria-hidden', 'true');
-    }
-    return () => {
-      if (background) {
-        background.inert = false;
-        background.removeAttribute('aria-hidden');
-      }
-      dialog.close();
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-    };
-  }, []);
-  return <dialog class="owner-order-drawer" ref={ref} aria-label="Карточка заказа"
-    onCancel={event => { event.preventDefault(); dismiss(); }}
-    onClick={event => { if (event.target === event.currentTarget) dismiss(); }}>
+  const backLabel = returnHash.startsWith('#orders') ? 'К списку заказов'
+    : returnHash.startsWith('#reports') ? 'К отчётам'
+    : returnHash.startsWith('#home') ? 'К расписанию'
+    : returnHash.startsWith('#shift') ? 'К закрытию'
+    : !returnHash || returnHash === '#today' ? 'К обзору' : 'Назад';
+  return <Modal title="Карточка заказа" className="owner-order-drawer" dismiss={dismiss}>
     <div class="owner-drawer-sheet">
-      <div class="owner-drawer-caption">
-        <span>Карточка заказа</span>
-        <button type="button" class="owner-drawer-close" aria-label="Закрыть карточку заказа" onClick={dismiss}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        </button>
+      <div class="owner-drawer-caption" data-panel-start tabIndex={-1}>
+        {custom || toolLabel ? <span>Карточка заказа</span> : <button class="order-back" type="button" onClick={dismiss}>
+          <ArrowLeft size={17} aria-hidden="true" />{backLabel}
+        </button>}
+        <PanelActions back={toolLabel ? { label: 'Назад · ' + toolLabel, run: dismiss } : undefined}
+          close={dismiss} closeLabel="Закрыть карточку заказа" />
       </div>
       {children}
     </div>
-  </dialog>;
+  </Modal>;
 }
 
-export function OwnerOrderDialog({ client, profile, navigate, recordId, directReview, dismiss, behind, returnHash }: {
+export function OwnerOrderDialog({ client, profile, navigate, recordId, directReview, dismiss, returnHash, toolLabel }: {
   client: Client; profile: Profile; navigate: Navigate; recordId: string; directReview: boolean;
-  dismiss(): void; behind: RefObject<HTMLDivElement>; returnHash: string;
+  dismiss(): void; returnHash: string; toolLabel?: string;
 }) {
-  return <OrderDrawer behind={behind} dismiss={dismiss}>
+  return <OrderDrawer toolLabel={toolLabel} custom={recordId.startsWith('custom-')} returnHash={returnHash} dismiss={dismiss}>
     {recordId.startsWith('custom-')
-      ? <CustomOrderPage key={recordId} client={client} record={recordId.slice(7)} navigate={navigate} close={dismiss} returnHash={returnHash} />
+      ? <CustomOrderPage key={recordId} client={client} record={recordId.slice(7)} navigate={navigate} close={dismiss} returnHash={toolLabel ? '' : returnHash} />
       : <OwnerOrders client={client} profile={profile} navigate={navigate} recordId={recordId}
           directReview={directReview} closeDetail={dismiss} />}
   </OrderDrawer>;
@@ -304,11 +291,12 @@ export function OwnerOrderDialog({ client, profile, navigate, recordId, directRe
 export function OwnerWorkspace(props: Props) {
   const { section, recordId, profile, navigate, client } = props;
   if (profile.role !== 'admin') return null;
+  if (section === 'today') return <WorkshopToday client={client} online={props.online} />;
   if (!recordId) return <Board key={section} {...props} />;
   let title;
   let view;
   if (section === 'orders') {
-    title = 'Новый заказ';
+    title = recordId === 'custom-new' ? 'Новый кастомный заказ' : 'Новый заказ';
     view = recordId === 'custom-new'
       ? <CustomOrderPage key={recordId} client={client} record="new" navigate={navigate} />
       : <OwnerOrders {...props} recordId={recordId} />;
@@ -317,7 +305,11 @@ export function OwnerWorkspace(props: Props) {
     view = <Reports navigate={navigate} />;
   }
   return <div class="owner-board-detail">
-    <h1 data-route-heading tabIndex={-1}>{title}</h1>
+    <div class="owner-detail-heading">
+      <h1 data-route-heading tabIndex={-1}>{title}</h1>
+      {section === 'orders' ? <a href="#orders">К списку заказов</a> : <a href="#reports">К отчётам</a>}
+    </div>
+    {section === 'reports' && <TabWidgets tab="reports-detail" />}
     {view}
   </div>;
 }

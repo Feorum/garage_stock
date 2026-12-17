@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { availableWorks, workName, type Money } from './owner-model';
+import { availableWorks, sameWorkOrHoodVariant, workName, type Money } from './owner-model';
 import { customerPrice } from './pay-model';
 
 export interface GiftOffer {
@@ -8,11 +8,11 @@ export interface GiftOffer {
 }
 
 export function qualifies(offer: GiftOffer | null, group: string, codes: string[]): boolean {
-  return Boolean(
-    offer &&
-    availableWorks(group).includes(offer.work_code) &&
-    new Set(codes.filter((code) => code !== offer.work_code)).size >= offer.qualifying_count,
-  );
+  if (!offer || !availableWorks(group).includes(offer.work_code)) return false;
+  const otherWorks = codes.filter(code => code !== offer.work_code);
+  // Adding a gift must never replace a different hood service already selected by the owner.
+  if (otherWorks.some(code => sameWorkOrHoodVariant(offer.work_code, code))) return false;
+  return new Set(otherWorks).size >= offer.qualifying_count;
 }
 
 export function quoteWithGift(quote: Money, code?: string): Money {

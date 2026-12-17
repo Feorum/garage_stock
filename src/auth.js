@@ -14,31 +14,46 @@ export function createAuthController(client, { onChange }) {
   let revision = 0;
   let subscription;
   let scheduled;
-  let signingIn = false;
+  let login = null;
+  let needsSignIn = false;
   let signingOut = false;
   let destroyed = false;
-  let verifiedId = null;
+  let visibleAccountId = null;
+  const observedAccounts = new Set();
+  let status = 'loading';
 
-  function cancelScheduled() {
+  function invalidateRefresh() {
     clearTimeout(scheduled);
     scheduled = undefined;
+    revision += 1;
+    return revision;
   }
 
   function emit(state) {
-    verifiedId = state.status === 'ready' ? state.profile.id : null;
+    status = state.status;
+    visibleAccountId = status === 'ready' ? state.profile.id : null;
+    if (visibleAccountId) {
+      observedAccounts.clear();
+      observedAccounts.add(visibleAccountId);
+    }
     if (!destroyed) onChange(state);
   }
 
   function signedOut(message = '') {
-    revision += 1;
-    cancelScheduled();
+    invalidateRefresh();
+    if (login) {
+      // The SDK may still install and announce the old session before its promise settles.
+      login.cancelled = true;
+      emit({ status: 'loading', message: 'Завершаем предыдущий вход…' });
+      return;
+    }
     emit({ status: 'signed_out', message });
   }
 
-  async function refresh(quiet = false) {
-    if (destroyed || signingOut) return;
-    cancelScheduled();
-    const request = ++revision;
+  async function refresh(quiet = false, expectedId) {
+    if (destroyed || signingOut || login) return;
+    if (needsSignIn) return signedOut('Войдите снова, чтобы продолжить.');
+    const request = invalidateRefresh();
     const current = () => !destroyed && request === revision && !signingOut;
     if (!quiet) emit({ status: 'loading' });
     try {
@@ -49,6 +64,10 @@ export function createAuthController(client, { onChange }) {
         return;
       }
       if (!session.data.session) return signedOut();
+      const sessionId = session.data.session.user?.id;
+      if (!sessionId || (expectedId && sessionId !== expectedId)) throw new Error('Session changed');
+      if (quiet && visibleAccountId && sessionId !== visibleAccountId) emit({ status: 'loading' });
+      observedAccounts.add(sessionId);
 
       const verified = await client.auth.getUser();
       if (!current()) return;
@@ -61,9 +80,10 @@ export function createAuthController(client, { onChange }) {
       }
 
       const user = verified.data.user;
+      if (user.id !== sessionId) throw new Error('Session changed');
       const result = await client.from('profiles').select('id,name,role,active').eq('id', user.id).single();
       if (!current()) return;
-      if (result.error || !result.data) {
+      if (result.error || !result.data || (result.data.id != null && result.data.id !== user.id)) {
         emit({ status: 'error', message: 'Профиль недоступен. Повторите попытку или попросите владельца проверить доступ.' });
         return;
       }
@@ -85,14 +105,56 @@ export function createAuthController(client, { onChange }) {
   function authChanged(event, session) {
     if (destroyed) return;
     if (event === 'SIGNED_OUT') return signedOut();
-    if (signingIn || signingOut || event === 'INITIAL_SESSION') return;
-    if (['SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
-      cancelScheduled();
-      // Do not await SDK requests in its auth callback: they share the session lock.
-      const sameUser = Boolean(verifiedId && verifiedId === session?.user?.id);
-      if (!sameUser) emit({ status: 'loading' });
-      scheduled = setTimeout(() => refresh(sameUser), 0);
+    if (signingOut || event === 'INITIAL_SESSION' || (needsSignIn && !login)) return;
+    const id = session?.user?.id;
+    const startsSession = event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY';
+    // An account can be signed out before its scheduled getSession() has returned.
+    const alreadySeen = observedAccounts.has(id);
+    if (id) observedAccounts.add(id);
+    if (status === 'signed_out' && !login) {
+      // On tab focus the SDK also emits SIGNED_IN for a restored session.
+      if (!startsSession || (event === 'SIGNED_IN' && alreadySeen)) return;
     }
+    invalidateRefresh();
+    const sameUser = Boolean(visibleAccountId && visibleAccountId === id);
+    if (!sameUser) emit({ status: 'loading' });
+    if (login) {
+      if (!id || (login.userId && login.userId !== id)) login.cancelled = true;
+      else login.userId = id;
+      if (startsSession && login.previousId && login.previousId !== id) login.switched = true;
+      return;
+    }
+    // The SDK shares a lock between notifications and session reads.
+    scheduled = setTimeout(() => refresh(sameUser, id), 0);
+  }
+
+  async function exchangeCredentials(identifier, password, attempt) {
+    if (identifier.toLowerCase().endsWith('@accounts.garage.invalid')) return { error: 'Неверное имя, почта или пароль.' };
+    if (identifier.includes('@')) {
+      const result = await client.auth.signInWithPassword({ email: identifier, password });
+      return result.error ? { error: authErrorMessage(result.error) } : { userId: result.data?.user?.id };
+    }
+    const { data, error } = await client.functions.invoke('garage-accounts', {
+      body: { action: 'login', identifier, password },
+    });
+    if (destroyed || attempt.switched) return {};
+    if (error) {
+      const status = error.context?.status;
+      if (status === 401 || status === 400) return { error: 'Неверное имя или пароль.' };
+      if (status === 429) return { error: authErrorMessage({ status }) };
+      return { error: 'Не удалось войти по имени. Проверьте подключение или войдите по электронной почте.' };
+    }
+    if (attempt.cancelled) return {};
+    if (!data?.access_token || !data?.refresh_token) throw new Error('Session unavailable');
+    if (attempt.userId) {
+      // Check the returned identity without installing it over another tab's session.
+      const verified = await client.auth.getUser(data.access_token);
+      if (destroyed || attempt.cancelled || attempt.switched || verified.error ||
+          verified.data?.user?.id !== attempt.userId) return {};
+    }
+    const result = await client.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+    if (result.error) throw result.error;
+    return { userId: result.data?.user?.id };
   }
 
   return {
@@ -103,43 +165,39 @@ export function createAuthController(client, { onChange }) {
       subscription = result.data.subscription;
       await refresh();
     },
+    /** @returns {Promise<{ error?: string } | undefined>} */
     async signIn(identifier, password) {
-      if (signingIn || signingOut || destroyed) return;
-      signingIn = true;
+      if (login || signingOut || destroyed) return;
+      invalidateRefresh();
+      const attempt = { previousId: visibleAccountId, userId: null, switched: false, cancelled: false };
+      login = attempt;
+      let result;
       try {
-        if (identifier.toLowerCase().endsWith('@accounts.garage.invalid')) return { error: 'Неверное имя, почта или пароль.' };
-        if (identifier.includes('@')) {
-          const result = await client.auth.signInWithPassword({ email: identifier, password });
-          if (result.error) return { error: authErrorMessage(result.error) };
-        } else {
-          const { data, error } = await client.functions.invoke('garage-accounts', {
-            body: { action: 'login', identifier, password },
-          });
-          if (error) {
-            const status = error.context?.status;
-            if (status === 401 || status === 400) return { error: 'Неверное имя или пароль.' };
-            if (status === 429) return { error: authErrorMessage({ status }) };
-            return { error: 'Не удалось войти по имени. Проверьте подключение или войдите по электронной почте.' };
-          }
-          if (!data?.access_token || !data?.refresh_token) throw new Error('Session unavailable');
-          const result = await client.auth.setSession({
-            access_token: data.access_token, refresh_token: data.refresh_token,
-          });
-          if (result.error) throw result.error;
-        }
-        await refresh();
-        return {};
+        result = await exchangeCredentials(identifier, password, attempt);
       } catch {
-        return { error: 'Не удалось войти. Проверьте подключение и повторите попытку.' };
+        result = { error: 'Не удалось войти. Проверьте подключение и повторите попытку.' };
       } finally {
-        signingIn = false;
+        login = null;
       }
+      if (destroyed) return;
+      if (!attempt.cancelled && result.error && !attempt.userId) return { error: result.error };
+      const conflictingUsers = attempt.userId && result.userId && attempt.userId !== result.userId;
+      // A signed-out login requires the credential result. A successful setSession may only emit TOKEN_REFRESHED.
+      if (attempt.cancelled || conflictingUsers || (!attempt.switched && !result.userId)) {
+        needsSignIn = true;
+        const message = result.error || 'Во время входа учётная запись изменилась. Войдите снова.';
+        if (!signingOut) signedOut(message);
+        return { error: message };
+      }
+      needsSignIn = false;
+      await refresh(false, attempt.userId || result.userId);
+      return {};
     },
     async signOut() {
       if (signingOut || destroyed) return;
       signingOut = true;
-      revision += 1;
-      cancelScheduled();
+      if (login) login.cancelled = true;
+      invalidateRefresh();
       emit({ status: 'loading', message: 'Выполняется выход…' });
       try {
         const result = await client.auth.signOut({ scope: 'local' });
@@ -156,8 +214,7 @@ export function createAuthController(client, { onChange }) {
     },
     destroy() {
       destroyed = true;
-      revision += 1;
-      cancelScheduled();
+      invalidateRefresh();
       subscription?.unsubscribe();
     }
   };

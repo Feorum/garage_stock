@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
-import { createServer } from 'vite';
+import test from 'node:test';
+import { vite } from './app-modules.mjs';
 
-const vite = await createServer({
-  configFile: false,
-  server: { middlewareMode: true, watch: null, ws: false },
-  optimizeDeps: { noDiscovery: true, include: [] },
-  appType: 'custom',
-});
-after(() => vite.close());
 const { dashboardCatalogueTotal, dashboardMetricOrders, dashboardOrders, dashboardScopeHref, dashboardWorkRows,
   matchesOrder, mechanicDashboardOrder, mondayOf, ordersInWeek, parseDashboardScope, shiftDate } =
   await vite.ssrLoadModule('/src/dashboard-model.ts');
@@ -116,4 +109,57 @@ test('metric contributions retain the same order and work eligibility as the das
   assert.deepEqual(work.find(row => row.work.id === 'body').work.people.map(person => person.name), ['Иван']);
   assert.deepEqual(dashboardWorkRows(rows, 'completedWorks').map(row => [row.work.id, row.work.people.map(person => person.name)]),
     [['film', ['Саша', 'Маша']], ['film', ['Саша', 'Маша']]]);
+});
+
+const { workshopOverview, workSummary, inWorkshop } = await vite.ssrLoadModule('/src/workshop-model.ts');
+
+test('prep and heat count as work, not as separate lines of a customer price', () => {
+  const film = { ...visit.tasks[0], work_code: 'W02', work_name: 'Бампер', options: {} };
+  const stages = ['OPS_PREP', 'OPS_HEAT'].map(code => ({ ...film, id: code, work_code: code }));
+  const withStages = { ...visit, tasks: [film, ...stages] };
+  const rates = new Map([['visit', { tasks: [{ task_id: film.id, net_kopeks: 21000, effective_kopeks: 21000 }] }]]);
+  const [row] = dashboardOrders([withStages], [], rates);
+  assert.equal(row.catalogueKopeks, 21000);
+  assert.deepEqual(workSummary(row), { done: 3, total: 3, remaining: [] });
+  assert.equal(dashboardOrders([{ ...visit, tasks: stages }], [], rates)[0].catalogueKopeks, null);
+  rates.get('visit').tasks[0].net_kopeks = 0;
+  assert.equal(dashboardOrders([withStages], [], rates)[0].catalogueKopeks, 0);
+  rates.get('visit').tasks[0].net_kopeks = null;
+  assert.equal(dashboardOrders([withStages], [], rates)[0].catalogueRateMissing, true);
+});
+
+test('today and its journal links agree on a returned car, partial handoff and cancelled visit', () => {
+  const job = { id: 'next', status: 'pending', work_name: 'Бампер' };
+  const plan = { ...visit, id: 'plan', tasks: [job], vehicle_workflow: { state: 'available' } };
+  const returned = { ...plan, id: 'returned', vehicle_workflow: { state: 'available', return_note: 'Проверить' } };
+  const active = { ...plan, id: 'working', vehicle_workflow: { state: 'active' } };
+  const handed = { ...visit, tasks: [...visit.tasks, job] };
+  const cancelled = { ...plan, id: 'cancelled', status: 'cancelled' };
+  const standard = [plan, returned, active, handed, cancelled];
+  const rows = dashboardOrders(standard, []);
+  const today = workshopOverview(rows, standard, '2026-11-26');
+  assert.deepEqual(today.working.map(row => row.id), ['returned', 'working']);
+  assert.deepEqual(rows.filter(inWorkshop).map(row => row.id), ['returned', 'working']);
+  assert.deepEqual(today.review.map(order => order.id), ['visit']);
+  assert.deepEqual(today.todayPlan.map(row => row.id), ['plan']);
+  const day = today.days.find(day => day.day === '2026-11-26');
+  const scope = parseDashboardScope(dashboardScopeHref(today.week, 'visits', day.day).split('?')[1]);
+  const journal = dashboardMetricOrders(ordersInWeek(rows, scope.week), scope.metric).filter(row => row.date === scope.day);
+  assert.deepEqual(day.orders, journal);
+  assert.equal(journal.length, 4);
+  assert.equal(dashboardMetricOrders(rows, 'orders').length, 5);
+});
+
+test('ALFORT comparison needs an ambiguous visit with a complete date and VIN in this source', async () => {
+  const { duplicateObservations } = await vite.ssrLoadModule('/src/alfort-order-journal.ts');
+  const current = { id: 'a', row_number: 4, state: 'review', issues: ['DUPLICATE_SOURCE_OBSERVATION'],
+    raw: { date: '14.12.2026', vin: 'TEST0000000000001', wrapping_note: 'Первое наблюдение' } };
+  const duplicate = { ...current, id: 'b', row_number: 8, raw: { ...current.raw, date: '2026-12-14', wrapping_note: 'Другое наблюдение' } };
+  const rows = [duplicate, { ...current, id: 'removed', state: 'removed' }, current,
+    { ...current, id: 'other', raw: { ...current.raw, date: '2026-12-15' } },
+    { ...current, id: 'same-position', raw: { ...current.raw, vin: 'TEST0000000000002' } }];
+  assert.deepEqual(duplicateObservations(current, { rows }), [duplicate]);
+  assert.deepEqual(duplicateObservations({ ...current, issues: [] }, { rows }), []);
+  const invalid = { ...current, raw: { ...current.raw, vin: 'unknown' } };
+  assert.deepEqual(duplicateObservations(invalid, { rows: [{ ...invalid, id: 'loose' }] }), []);
 });

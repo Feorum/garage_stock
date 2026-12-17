@@ -168,8 +168,15 @@ def check_separate_stage_budget(browser, base):
     context, page, errors, live = smoke.new_page(browser, {}, viewport={'width': 390, 'height': 844})
     try:
         page.expose_function('__garageRpcFixture', rpc)
+        # Do not silently include an omitted rounding adjustment in stage pay.
+        rounding = fixture.pay.pop('rounding_kopeks')
         page.goto(base + '/index.html#orders/visit')
         closing = page.get_by_role('region', name='Сверка заказа')
+        expect(closing.get_by_text('Не удалось сверить заказ.', exact=True)).to_be_visible()
+        expect(closing.get_by_role('button', name='Закрыть заказ', exact=True)).to_be_disabled()
+        expect(closing.get_by_text('Подготовка и загрев', exact=True)).to_have_count(0)
+        fixture.pay['rounding_kopeks'] = rounding
+        closing.get_by_role('button', name='Обновить сверку', exact=True).click()
         expect(closing.get_by_text('К начислению механикам').locator('..')).to_contain_text('173,00')
         expect(closing.get_by_text('Андрей', exact=True).locator('..')).to_contain_text('148,00')
         expect(closing.get_by_text('Миша', exact=True).locator('..')).to_contain_text('25,00')
@@ -231,6 +238,70 @@ def check_separate_stage_budget(browser, base):
         expect(closing.get_by_text('Доп прем', exact=True).locator('..')).to_contain_text('Не определено')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
+def check_budget_boundaries(browser, base):
+    fixture = Fixture()
+    fixture.pay.update(formula_version=2, direct_kopeks=20100, override_additional_kopeks=0)
+    worker = fixture.pay['people'][0]
+    worker.update(direct_kopeks=20100, automatic_stage_kopeks=0)
+    peer = {'mechanic_id': 'm', 'name': 'Миша', 'direct_kopeks': 0, 'kopeks': 0, 'automatic_stage_kopeks': 0}
+    fixture.pay['people'].append(peer)
+    context, page, errors, live = smoke.new_page(browser, {}, viewport={'width': 320, 'height': 844})
+    try:
+        page.expose_function('__garageRpcFixture', fixture.rpc)
+        section = page.locator('.order-payroll')
+        additional = section.get_by_role('button', name='Изменить сумму · доп прем')
+        fund = section.get_by_text('Всего в премиальный фонд').locator('..')
+        warning = section.get_by_text(re.compile('После сохранения начисления'))
+
+        def open_calculation():
+            if page.url == 'about:blank':
+                page.goto(base + '/index.html#orders/visit')
+            else:
+                page.reload()
+            page.get_by_role('button', name='Расчёт механиков', exact=True).click()
+            expect(additional).to_be_visible()
+
+        def preview_amount():
+            section.get_by_role('button', name='Изменить сумму · Андрей').click()
+            section.get_by_label('Андрей, BYN').fill('225,01')
+
+        open_calculation()
+        expect(additional).to_contain_text('0,00')
+        expect(additional.locator('..')).to_contain_text('Вручную · расчёт 24,00')
+        expect(fund).to_contain_text('45,00')
+        preview_amount()
+        expect(warning).to_contain_text('0,01')
+
+        # A known zero for the other mechanic or the stage is different from a missing amount.
+        fixture.pay.update(override_additional_kopeks=None, direct_kopeks=None, total_kopeks=None)
+        peer.update(direct_kopeks=None, kopeks=None)
+        open_calculation()
+        expect(fund).to_contain_text('Уточняется')
+        preview_amount()
+        expect(warning).to_have_count(0)
+        peer.update(direct_kopeks=0, kopeks=0)
+        worker.update(automatic_stage_kopeks=None)
+        open_calculation()
+        preview_amount()
+        expect(warning).to_have_count(0)
+
+        # Closed figures come from the snapshot even if a fresh preview would give 24,00.
+        fixture.order.update(status='closed', closed_at='2026-11-30T12:00:00Z')
+        fixture.pay.update(closed=True, direct_kopeks=20100, total_kopeks=20100,
+                           automatic_additional_kopeks=1751, additional_kopeks=1751)
+        worker.update(automatic_stage_kopeks=0)
+        open_calculation()
+        expect(additional).to_contain_text('17,51')
+        expect(fund).to_contain_text('62,51')
+        fixture.pay.update(additional_kopeks=None, automatic_additional_kopeks=None)
+        open_calculation()
+        expect(additional).to_contain_text('Уточняется')
+        expect(fund).to_contain_text('Уточняется')
+        assert not fixture.saves and not errors and not live, (fixture.saves, errors, live)
     finally:
         context.close()
 
@@ -331,6 +402,7 @@ if __name__ == '__main__':
                 check_legacy_payout_row(browser, base)
                 check_wrapping_steps(browser, base)
                 check_separate_stage_budget(browser, base)
+                check_budget_boundaries(browser, base)
             finally:
                 browser.close()
     finally:

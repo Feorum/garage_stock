@@ -4,7 +4,7 @@ import { WORKS } from './catalogue.js';
 import {
   availableWorks,
   errorText,
-  hood,
+  sameWorkOrHoodVariant,
   isConflict,
   type OwnerOrder,
   type Staff,
@@ -57,8 +57,7 @@ export function Omission({ order, staff, client, mutate, close, saved, reload }:
     [pending, setPending] = useState(false);
   const busy = useRef(false);
   const existing = current.tasks.filter((t) => t.status !== 'cancelled');
-  const taken = (code: string) =>
-    existing.some((t) => t.work_code === code || (hood.has(code) && hood.has(t.work_code || '')));
+  const taken = (code: string) => existing.some(t => sameWorkOrHoodVariant(code, t.work_code));
   const options = code === 'W19' ? { tint_percent: Number(tint) } : {};
   async function submit(e: SubmitEvent) {
     e.preventDefault();

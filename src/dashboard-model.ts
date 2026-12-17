@@ -1,6 +1,6 @@
 import { compareOrderDays, orderDay, workshopOrderDay } from './order-calendar';
 import { isArchived, orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
-import { historyOrderDate, participants, taskName, type Order } from './shift-model';
+import { historyOrderDate, isWrappingOperation, participants, taskName, wasReturned, type Order } from './shift-model';
 
 export interface CustomOrderSummary {
   id: string;
@@ -10,11 +10,11 @@ export interface CustomOrderSummary {
   confirmed_performers?: { id: string; name: string }[];
 }
 
-export type DashboardMetric = 'orders' | 'active' | 'closed' | 'works' | 'completedWorks' | 'amount';
+export type DashboardMetric = 'orders' | 'visits' | 'active' | 'closed' | 'works' | 'completedWorks' | 'amount';
 export interface DashboardScope { week: string; day: string; metric: DashboardMetric }
 
 interface DashboardPerson { id: string; name: string; color?: string | null }
-interface DashboardWork { id: string; name: string; status: string; people: DashboardPerson[] }
+interface DashboardWork { id: string; name: string; status: string; operation?: boolean; people: DashboardPerson[] }
 interface DashboardOrderDetails {
   plannedDate: string;
   dueDate: string;
@@ -45,6 +45,9 @@ export interface DashboardOrder {
   phaseLabel: string;
   tone: string;
   inReview: boolean;
+  returned?: boolean;
+  canClose?: boolean;
+  missingPrice?: boolean;
   archived: boolean;
   people: DashboardPerson[];
   works: DashboardWork[];
@@ -54,14 +57,14 @@ export interface DashboardOrder {
 }
 
 interface CatalogueRow {
-  tasks: { task_id: string; net_kopeks: number | null }[];
+  tasks: { task_id: string; net_kopeks: number | null; effective_kopeks?: number | null }[];
 }
 
 function standardRow(order: OwnerOrder): DashboardOrder {
   const day = orderDay(order);
   const phase = orderPhase(order);
   const works = order.tasks.filter(task => task.status !== 'cancelled').map(task => ({
-    id: task.id, name: taskName(task), status: task.status,
+    id: task.id, name: taskName(task), status: task.status, operation: isWrappingOperation(task.work_code),
     people: participants(task).map(person => ({ id: person.mechanic_id, name: person.name, color: person.color })),
   }));
   const people = new Map(works.flatMap(work => work.people.map(person => [person.id, person] as const)));
@@ -72,6 +75,8 @@ function standardRow(order: OwnerOrder): DashboardOrder {
     manager: order.manager_label || '', holder: order.vehicle_workflow?.holder_name || '',
     date: day, dateKind: !day ? 'none' : day === order.planned_date ? 'planned' : 'due',
     status: order.status, phaseLabel: phase.label, tone: phase.tone, archived: isArchived(order),
+    returned: wasReturned(order),
+    canClose: order.vehicle_workflow?.can_close,
     inReview: order.status === 'published' && order.vehicle_workflow?.state === 'review',
     people: [...people.values()],
     works,
@@ -125,7 +130,13 @@ export function dashboardOrders(
       managerComment: order.manager_comment || '',
       sourceSheet: order.source_name || '',
     };
-    const amount = catalogueAmount(row.works, prices?.get(order.id));
+    const rates = prices?.get(order.id);
+    row.missingPrice = row.inReview && rates?.tasks.some(t => t.effective_kopeks === null &&
+      row.works.some(work => !work.operation && work.id === t.task_id && work.status === 'completed'));
+    // Preparation and heating count towards progress but have no customer
+    // price line in garage_pay.commercial_lines.
+    const priced = row.works.filter(work => !work.operation);
+    const amount = priced.length ? catalogueAmount(priced, rates) : null;
     row.catalogueKopeks = typeof amount === 'number' ? amount : null;
     row.catalogueRateMissing = amount === 'missing';
     return row;
@@ -171,7 +182,7 @@ export function ordersInWeek<Row extends DashboardOrder>(orders: Row[], weekStar
   return orders.filter(order => order.date >= weekStart && order.date <= end);
 }
 
-const metrics = new Set<string>(['orders', 'active', 'closed', 'works', 'completedWorks', 'amount']);
+const metrics = new Set<string>(['orders', 'visits', 'active', 'closed', 'works', 'completedWorks', 'amount']);
 
 export function parseDashboardScope(query: string): DashboardScope {
   const params = new URLSearchParams(query);
@@ -195,6 +206,7 @@ function contributesCatalogue(order: DashboardOrder) {
 
 export function dashboardMetricOrders<Row extends DashboardOrder>(orders: Row[], metric: DashboardMetric) {
   switch (metric) {
+    case 'visits': return orders.filter(order => order.status !== 'cancelled' && order.status !== 'removed');
     case 'active': return orders.filter(order => order.tone === 'active' && !order.inReview);
     case 'closed': return orders.filter(order => order.status === 'closed');
     case 'amount': return orders.filter(contributesCatalogue);

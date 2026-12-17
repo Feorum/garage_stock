@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { read, type Money, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
-import { actWorkGroups } from './act-amounts.js';
 import { actVehicleName } from './vehicle-models';
 import type { GarageClient } from './shift-model';
-import { actQuote, actJobs, downloadAct, fieldsFrom, templateBytes, type ActRecord, type ActFields, type ActFormat } from './owner-act-model';
+import { actPreview, actQuote, downloadAct, fieldsFrom, templateBytes, type ActRecord, type ActFields } from './owner-act-model';
 import './owner-act.css';
 
 interface Props {
@@ -70,20 +69,11 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     firstField.current?.focus({ preventScroll: true });
   }, [record]);
 
-  const quote = record?.pricing_snapshot ?? (price ? actQuote(order, price) : null);
-  const agreed = quote?.agreed_total_kopeks ?? null;
-  // Existing numbers keep their issued format. The new format is persisted by the
-  // server so an identical re-download has the same groups and fixed prices.
-  const layout: ActFormat = record?.number ? record.act_format ?? (agreed == null ? 'weighted' : 'names') : 'grouped';
-  const preview = quote ? actJobs(order, quote, layout) : [];
-  const unpriced = layout === 'names' ? [] : preview.filter(job => job.kopeks == null);
-  const lineTotal = preview.reduce((sum, job) => sum + (job.kopeks ?? 0), 0);
-  const total = agreed ?? lineTotal;
-  const groups = actWorkGroups(preview);
-  const inconsistent = layout === 'grouped' && !unpriced.length && lineTotal !== total;
+  const { quote, layout, agreed, jobs, groups, unpriced, totalKopeks, inconsistent } = actPreview(order, record, price);
   const month = fields?.actDate.slice(5, 7) || '';
   const serial = fields?.number.split('/')[0] ?? '';
   const mismatch = Boolean(record?.number && record.number.split('/')[1] !== month);
+  const canDownload = Boolean(price && quote && totalKopeks !== null && !inconsistent && !mismatch);
 
   function field(key: keyof ActFields, value: string) {
     setFields(current => current && { ...current, [key]: value });
@@ -92,7 +82,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (sending.current || !fields || !record || !price || !quote || unpriced.length || inconsistent || !preview.length || mismatch) return;
+    if (sending.current || !fields || !record || !canDownload) return;
     sending.current = true;
     setBusy(true);
     setMessage('');
@@ -100,8 +90,8 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     try {
       const latest = await refreshPrice();
       if (!alive.current) return;
-      const freshQuote = record.pricing_snapshot ?? actQuote(order, latest);
-      if (orderVersion.current !== order.version || JSON.stringify(quote) !== JSON.stringify(freshQuote)) {
+      const freshQuote = actQuote(order, record, latest);
+      if (!freshQuote || orderVersion.current !== order.version || JSON.stringify(quote) !== JSON.stringify(freshQuote)) {
         setMessage('Состав работ или цены изменились. Проверьте заказ и скачайте акт ещё раз.');
         return;
       }
@@ -109,7 +99,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
         ? { mode: layout, quote: freshQuote } : freshQuote.allocated;
       const data = { ...fields, number: record.number || serial + '/' + month,
         contractNumber: fields.contractNumber.trim(), vin: fields.vin.trim(), vehicle: actVehicleName(order.vehicle, order.vehicle_group_code),
-        jobs: preview, mode: layout, agreedTotal: agreed };
+        jobs, mode: layout, agreedTotal: agreed };
       phase = 'document';
       const [generator, chunks] = await Promise.all([import('./act-document'), read<string[]>(client, 'garage_act_template')]);
       if (!alive.current) return;
@@ -171,7 +161,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
           <label>VIN для акта<input type="text" maxLength={40} required value={fields.vin}
             onInput={e => field('vin', e.currentTarget.value)} /></label>
         </div>
-        {preview.length > 0 && <ul aria-label="Работы в акте">
+        {jobs.length > 0 && <ul aria-label="Работы в акте">
           {groups.map(group => <li key={group.label}>{group.label}
             {layout === 'grouped' && group.kopeks != null && <>: <strong>{money(group.kopeks)}</strong></>}
           </li>)}
@@ -179,8 +169,8 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
         {mismatch && <p role="alert">Месяц даты должен совпадать с месяцем сохранённого номера акта.</p>}
         {unpriced.length > 0 && <p role="alert">В разделе «Цены» укажите цену для клиента: {unpriced.map(job => job.name).join(', ')}.</p>}
         {inconsistent && <p role="alert">Суммы выполненных работ не совпадают с итогом заказа. Проверьте цены в разделе «Цены».</p>}
-        {!preview.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
-        {preview.length > 0 && !unpriced.length && <p>Итого по акту <strong>{money(total)}</strong></p>}
+        {!jobs.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
+        {totalKopeks !== null && <p>Итого по акту <strong>{money(totalKopeks)}</strong></p>}
       </fieldset>
     </>}
     {message && <p role="alert">{message}</p>}
@@ -189,7 +179,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
       <button class="button" type="button" disabled={sending.current} onClick={() => close()}>Закрыть</button>
       {retryReason ? <button class="button" type="button" disabled={busy} onClick={() => void load(retryReason)}>Повторить загрузку</button>
         : record && <button type="submit" class="button button-primary"
-            disabled={busy || !price || !preview.length || Boolean(unpriced.length) || inconsistent || mismatch}>Скачать Word</button>}
+            disabled={busy || !canDownload}>Скачать Word</button>}
     </div>
   </form>;
 }

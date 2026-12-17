@@ -1,10 +1,27 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ledgerFailure, ledgerValue, resultFor } from './ledger-shared.js';
+import {
+  isSettlementSection,
+  ledgerFailure,
+  ledgerValue,
+  resultFor,
+  settlementCellNote,
+  settlementMoneyLabel,
+  settlementSourceValue,
+} from './ledger-shared.js';
+import {
+  hasSettlementExpression,
+  parseSettlementAmount,
+  settlementAmounts,
+  settlementRules,
+} from './ledger-settlement.js';
+import { OrderSettlementPrefill } from './order-settlement-prefill';
 import { readRpc } from './workspace-rpc';
+import { applyLedgerEdits, ledgerColumn, type LedgerEdits } from './ledger-row-draft';
 import type { Client } from './workspace-types';
-import type { Calc, Cell, Cells, Header, LedgerRow, Save, Sheet, Value } from './ledger-types';
+import type { Calc, Cell, Cells, Header, LedgerRow, Save, Sheet } from './ledger-types';
 
 export function LedgerForm({
+  client,
   sheet,
   row,
   latest,
@@ -16,6 +33,7 @@ export function LedgerForm({
   close,
   busy,
 }: {
+  client: Client;
   sheet: Sheet;
   row: LedgerRow | null;
   latest?: LedgerRow;
@@ -28,36 +46,46 @@ export function LedgerForm({
   busy: boolean;
 }) {
   const [base, setBase] = useState(row);
-  const [draft, setDraft] = useState<Record<string, { text: string; override: boolean }>>({});
+  const [draft, setDraft] = useState<LedgerEdits>({});
+  const [draftNote, setDraftNote] = useState<string>();
+  const [prefillOrigin, setPrefillOrigin] = useState<string>();
   const [reason, setReason] = useState('');
   const [feedback, setFeedback] = useState('');
+  const settlement = isSettlementSection(sheet, section);
+  const manualSettlement = settlement && base?.source_row == null;
+  const baseNote = (base && settlementCellNote(base, 'C')) || '';
+  const oversizedNote = 'Примечание не может быть длиннее 8000 символов.';
   const conflict = !!(base && latest && base.version !== latest.version);
   function field(h: Header) {
-    const cell = base?.cells[h.column],
-      sample = cell || samples.find((r) => r.cells[h.column])?.cells[h.column];
-    const inferred =
-      h.type ||
-      sample?.type ||
-      (/date|дата/i.test(h.label)
-        ? 'date'
-        : /price|amount|area|rate|цена|стоимость|сумма|площадь|курс/i.test(h.label)
-          ? 'number'
-          : 'string');
-    const type = cell?.formula || inferred === 'error' ? 'number' : inferred;
+    const { cell, type } = ledgerColumn(h, base, samples, settlement);
     const calculated =
       cell?.formula && !cell.override && base ? resultFor(sheet, base, h.column, calc) : undefined;
-    const value = calculated ? calculated.value : cell?.value;
+    const value = base && settlement && h.column === 'W' && cell?.value === base.original_cells?.W?.value
+      ? settlementSourceValue(base, 'W') ?? cell?.value
+      : calculated ? calculated.value : cell?.value;
     const current = draft[h.column] || {
-      text: value == null ? '' : String(value),
+      text: cell?.expression ?? (value == null ? '' : String(value)),
       override: !!cell?.override,
     };
-    return { cell, sample, type, current, calculated };
+    return { cell, type, current, calculated };
   }
   function change(column: string, text: string, override: boolean) {
     setDraft((old) => ({ ...old, [column]: { text, override } }));
   }
+  function noteControl() {
+    return (
+      <label>
+        Примечание к названию (C)
+        <textarea
+          value={draftNote ?? baseNote}
+          onInput={(e) => setDraftNote(e.currentTarget.value)}
+        />
+      </label>
+    );
+  }
   function control(h: Header) {
     const { cell, type, current, calculated } = field(h);
+    const expressionEntry = manualSettlement && hasSettlementExpression(h.column);
     const props = {
       id: 'ledger-field-' + h.column,
       disabled: !!cell?.formula && !current.override,
@@ -75,21 +103,25 @@ export function LedgerForm({
             <option value="true">Да</option>
             <option value="false">Нет</option>
           </select>
-        ) : /description|описан|назван|наименован|комментар/i.test(h.label) ? (
-          <textarea {...props} rows={2} />
+        ) : (settlement && h.column === 'C') || /description|описан|назван|наименован|комментар/i.test(h.label) ? (
+          <textarea {...props} rows={2} maxLength={settlement ? 8000 : undefined} />
         ) : (
           <input
             {...props}
             type={
-              type === 'number' && (cell?.type !== 'error' || cell?.formula)
+              !settlement && type === 'number' && (cell?.type !== 'error' || cell?.formula)
                 ? 'number'
                 : type === 'date'
                   ? 'date'
                   : 'text'
             }
+            inputMode={settlement && type === 'number' && !expressionEntry ? 'decimal' : undefined}
+            maxLength={settlement ? (type === 'number' ? 300 : 8000) : undefined}
             step={type === 'number' ? 'any' : undefined}
           />
         )}
+        {manualSettlement && h.column === 'W' && <small>Для работы владельца оставьте поле пустым.</small>}
+        {settlement && h.column === 'C' && noteControl()}
         {cell?.formula && (
           <>
             <label class="ledger-override">
@@ -108,32 +140,78 @@ export function LedgerForm({
       </div>
     );
   }
+  function editedCells() {
+    const result = applyLedgerEdits(base, headers, samples, draft, settlement);
+    if ('error' in result) throw new Error(result.error);
+    const { cells } = result;
+    if (settlement && draftNote !== undefined && draftNote !== baseNote) {
+      if (Array.from(draftNote).length > 8000) throw new Error(oversizedNote);
+      cells.C = { ...(cells.C || { type: 'string', value: null }), note: draftNote };
+    }
+    if (prefillOrigin) {
+      cells.C = { ...(cells.C || { type: 'string', value: null }), origin_order: prefillOrigin };
+    }
+    return cells;
+  }
+  function applyPrefill(values: Record<string, string>, note: string, origin: string) {
+    const conflicting = ['C', 'W'].find((column) => {
+      const original = draft[column]?.text.trim();
+      return original && original !== values[column]?.trim();
+    });
+    if (conflicting || (prefillOrigin && prefillOrigin !== origin)) {
+      setFeedback('В форме уже указано другое название или номер акта. Проверьте запись перед подстановкой.');
+      return false;
+    }
+    const notes = draftNote || '';
+    const combined = note && !notes.split(/\r?\n\r?\n/).includes(note) ? [notes, note].filter(Boolean).join('\n\n') : notes;
+    if (Array.from(combined).length > 8000) {
+      setFeedback(oversizedNote);
+      return false;
+    }
+    const skipped = headers.filter(({ column, type }) => {
+      const entered = draft[column]?.text.trim();
+      const offered = values[column]?.trim();
+      if (!entered || !offered || entered === offered) return false;
+      if (type !== 'number') return true;
+      try {
+        return parseSettlementAmount(entered, hasSettlementExpression(column)).value !== parseSettlementAmount(offered, false).value;
+      } catch {
+        return true;
+      }
+    });
+    setDraft((old) => {
+      const next = { ...old };
+      for (const [column, text] of Object.entries(values)) {
+        if (text && !old[column]?.text.trim()) next[column] = { text, override: false };
+      }
+      return next;
+    });
+    if (combined !== notes) setDraftNote(combined);
+    setPrefillOrigin(origin);
+    setFeedback(skipped.length ? 'Проверьте сохранённый ввод: ' + skipped.map((h) => `${h.column} · ${h.label}`).join(', ') + '.' : '');
+    return true;
+  }
+  let preview: ReturnType<typeof settlementAmounts> | undefined;
+  if (manualSettlement) {
+    try { preview = settlementAmounts(editedCells()); }
+    catch { /* The submit handler identifies invalid input. */ }
+  }
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (conflict || busy) return;
-    const cells: Cells = structuredClone(base?.cells || {});
-    for (const h of headers) {
-      if (!draft[h.column]) continue;
-      const { cell, sample, type, current } = field(h);
-      if (cell?.formula && !current.override) {
-        cells[h.column] = { ...cell, override: false };
-        continue;
-      }
-      let value: Value = current.text.trim() === '' ? null : current.text;
-      if (value !== null && type === 'number') {
-        value = Number(value);
-        if (!Number.isFinite(value)) return setFeedback('Введите корректные числовые значения.');
-      } else if (value !== null && type === 'boolean') value = value === 'true';
-      if (!cell && value === null) continue;
-      cells[h.column] = {
-        ...(cell || { formula: null, cached: null, format: sample?.format || '' }),
-        type,
-        value,
-        ...(cell?.formula ? { override: true } : {}),
-      };
-    }
-    if (!base && !Object.values(cells).some((c) => c.value != null && c.value !== ''))
+    let cells: Cells;
+    try { cells = editedCells(); }
+    catch (error) { return setFeedback((error as Error).message); }
+    if (settlement && !base && !Object.values(cells).some((c) => (c.value != null && c.value !== '') || c.note?.trim()))
       return setFeedback('Заполните хотя бы одно значение записи.');
+    if (manualSettlement) {
+      const amounts = settlementAmounts(cells);
+      if (Object.values(amounts).some((amount) => !Number.isFinite(amount) || Math.abs(amount) > 1e15))
+        return setFeedback('Проверьте суммы. Результат выходит за допустимый диапазон.');
+      for (const [column, value] of Object.entries(amounts)) {
+        cells[column] = { type: 'number', value };
+      }
+    }
     if (
       await save('garage_ledger_save_row', {
         p_row_id: base?.id || null,
@@ -150,8 +228,23 @@ export function LedgerForm({
     <form class="ledger-form" onSubmit={submit}>
       <fieldset disabled={busy}>
         <legend>{base ? 'Изменить запись' : 'Добавить запись'}</legend>
+        {manualSettlement && !base && <OrderSettlementPrefill client={client} headers={headers} apply={applyPrefill} />}
+        {manualSettlement && <p class="field-hint">Допускается сложение и вычитание сумм в B, F–R и Y.</p>}
         <div class="ledger-form-grid">
-          {headers.filter((h) => !base?.cells[h.column]?.formula).map(control)}
+          {headers.filter((h) => !base?.cells[h.column]?.formula).map((h) => {
+            if (manualSettlement && Object.hasOwn(settlementRules, h.column)) {
+              const column = h.column as keyof typeof settlementRules;
+              const id = 'ledger-field-' + column;
+              return (
+                <div class="ledger-control" key={column}>
+                  <label for={id}>{column} · {h.label}</label>
+                  <output id={id}>{settlementMoneyLabel(preview?.[column])}</output>
+                  <code>{settlementRules[column]}</code>
+                </div>
+              );
+            }
+            return control(h);
+          })}
         </div>
         {headers.some((h) => base?.cells[h.column]?.formula) && (
           <details class="ledger-source-detail">
@@ -179,6 +272,7 @@ export function LedgerForm({
                 {ledgerValue(latest.cells[col]?.value)}
               </p>
             ))}
+            {draftNote !== undefined && <p>C · Последнее сохранённое примечание: {settlementCellNote(latest, 'C') || '—'}</p>}
             <button class="button" type="button" onClick={() => setBase(latest)}>
               Применить мой ввод к последней версии
             </button>
@@ -296,8 +390,9 @@ export function LedgerHistory({
                     <div key={key}>
                       <dt>{key}</dt>
                       <dd>
-                        {ledgerValue(c.value, c.type)} {c.formula && <code>{c.formula}</code>}
+                        {ledgerValue(c.value, c.type)} {(c.formula || c.expression) && <code>{c.formula || c.expression}</code>}
                       </dd>
+                      {c.note && <dd><p>{c.note}</p></dd>}
                     </div>
                   ))}
                 </dl>

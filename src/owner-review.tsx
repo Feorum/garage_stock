@@ -2,29 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ExecutorMarker } from './executor-marker';
 import { formatOrderDay, orderDay, weekdayClass } from './order-calendar';
 import { errorText, isConflict, type OwnerOrder } from './owner-model';
+import { canVerify, missingReviewPrices, type ReviewRate } from './owner-review-model';
 import { money } from './pay-model';
-import { isWrappingOperation, participants, taskName } from './shift-model';
+import { isTerminal, isWrappingOperation, participants, taskName } from './shift-model';
 import type { Client } from './workspace-types';
 import { uncertainWrite } from './workspace-rpc';
 import './owner-review.css';
-
-export interface ReviewRate {
-  task_id: string;
-  net_kopeks: number | null;
-  effective_kopeks: number | null;
-}
-
-export function canVerify(order: OwnerOrder) {
-  const flow = order.vehicle_workflow;
-  if (order.status !== 'published') return false;
-  if (flow) return flow.can_close && flow.completed_count > 0 && flow.unfinished_count === 0;
-  return order.tasks.some(t => t.status === 'completed') &&
-    order.tasks.every(t => t.status === 'completed' || t.status === 'cancelled');
-}
-
-export function readyForClosure(order: OwnerOrder) {
-  return order.vehicle_workflow?.state === 'review' && canVerify(order);
-}
 
 interface Decision {
   closure?: { token: string; acknowledged: boolean };
@@ -94,8 +77,8 @@ export function ReviewActions({ order, current, client, refresh, verification }:
           : { p_action: 'return' }),
       });
       if (result.error) throw { ...result.error, status: result.status };
-      if (decision.closure && (result.data?.order_id !== order.id || result.data?.state !== 'closed'))
-        throw new Error('Missing close receipt');
+      if (result.data?.order_id !== order.id || (decision.closure ? result.data.state !== 'closed'
+        : !['available', 'active'].includes(result.data.state))) throw new Error('Unconfirmed review decision');
       setAcceptedVersion(decision.version);
       setUncertain(null);
       setDraftVersion(null);
@@ -149,7 +132,7 @@ export function ReviewActions({ order, current, client, refresh, verification }:
           </div>
         </form> : <div class="work-decisions">
           {canReturn && <button ref={returnButton} type="button" class="button" disabled={stale}
-            onClick={() => { setError(''); setDraftVersion(order.version); }}>На доработку</button>}
+            onClick={() => { setError(''); setDraftVersion(order.version); }}>Вернуть</button>}
           {complete && (verification
             ? <button type="button" class="button button-primary" disabled={stale || !verification.closure}
                 onClick={() => decide('close')}>Закрыть заказ</button>
@@ -202,6 +185,8 @@ export function ReviewCard(props: Props) {
   const { order } = props;
   const day = orderDay(order);
   const remaining = order.vehicle_workflow!.unfinished_count;
+  const unfinished = order.tasks.filter(task => !isTerminal(task)).map(taskName);
+  const missing = missingReviewPrices(order, props.rates);
   return <article class={'owner-board-card owner-review-card ' + weekdayClass(day)} data-order-id={order.id}>
     <a class="owner-review-title" href={'#orders/' + encodeURIComponent(order.id)}>
       <h2>{order.vehicle}</h2>
@@ -211,7 +196,9 @@ export function ReviewCard(props: Props) {
         {day ? <span>{day === order.planned_date ? 'Запись' : 'Срок'} · <time dateTime={day}>{formatOrderDay(day)}</time></span>
           : <span>Дата записи не указана</span>}
       </p>
-      {remaining > 0 && <p class="owner-review-incomplete">Осталось работ · {remaining}</p>}
+      {remaining > 0 && <p class="owner-review-incomplete">Осталось работ · {remaining}
+        {unfinished.length > 0 && <strong>{unfinished.join(', ')}</strong>}</p>}
+      {!!missing.length && <p class="owner-review-incomplete"><strong>Уточнить цену</strong>{missing.map(taskName).join(', ')}</p>}
     </a>
     <ReviewJobs {...props} />
     <ReviewActions {...props} />

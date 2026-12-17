@@ -112,6 +112,9 @@ def check_long_preview(browser, base):
             expect(toggle).to_have_attribute('aria-expanded', 'true')
 
             search = page.get_by_role('searchbox')
+            if width == 320:
+                page.get_by_role('button', name='Найти автомобиль').click()
+                expect(search).to_be_focused()
             search.fill('  БОКОВЫХ  ')
             expect(page.locator('[data-vehicle-id]')).to_have_count(1)
             expect(toggle).to_have_attribute('aria-expanded', 'false')
@@ -235,8 +238,8 @@ def check_handoff(browser, base, output=None):
         expect(visits.nth(1).locator('time')).to_have_attribute('datetime', '2026-11-19')
         expect(visits.nth(2).locator('time')).to_have_attribute('datetime', '2026-11-23')
         shared = page.locator('[data-vehicle-id="013"], [data-vehicle-id="014"]')
-        assert shared.evaluate_all("rows => rows.every(row => getComputedStyle(row, '::before').width === '3px') && "
-                                   "new Set(rows.map(row => getComputedStyle(row, '::before').backgroundColor)).size === 2")
+        assert shared.evaluate_all("rows => rows.every(row => getComputedStyle(row.querySelector('time'), '::before').width === '7px') && "
+                                   "new Set(rows.map(row => getComputedStyle(row.querySelector('time'), '::before').backgroundColor)).size === 2")
         card = open_visit(page, '013')
         row = card.locator('[data-task-id="glass"]')
         box = row.get_by_role('checkbox')
@@ -295,9 +298,20 @@ def check_handoff(browser, base, output=None):
         expect(form.get_by_text('Двери', exact=True)).to_be_visible()
         completed = form.locator('details').filter(has_text='Задняя полусфера')
         expect(completed.locator('summary')).to_be_visible()
+        expect(completed.get_by_text('Задняя полусфера', exact=True)).to_be_visible()
+        expect(form.get_by_text('После передачи изменить отметки можно', exact=False)).to_be_visible()
+        completed.locator('summary').click()
         expect(completed.get_by_text('Задняя полусфера', exact=True)).to_be_hidden()
         completed.locator('summary').click()
         expect(completed.get_by_text('Задняя полусфера', exact=True)).to_be_visible()
+        for width, height in [(320, 568), (390, 844), (768, 900), (1024, 800), (1440, 900)]:
+            page.set_viewport_size({'width': width, 'height': height})
+            expect(submit).to_be_in_viewport(ratio=1)
+            assert submit.evaluate('''button => {
+              const rect = button.getBoundingClientRect();
+              return button.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
+            }''')
+        page.set_viewport_size({'width': 390, 'height': 844})
         cancel.click()
         expect(give_back).to_be_focused()
         give_back.click()
@@ -449,6 +463,7 @@ def check_photo_protocol(browser, base):
         card = open_visit(page, review['id'])
         expect(card.get_by_text('На проверке у владельца', exact=True)).to_be_visible()
         expect(card.get_by_role('checkbox')).to_have_count(0)
+        card.locator('.mb-photos summary').click()
         with page.expect_file_chooser() as selection:
             card.get_by_role('button', name='Прикрепить фото').click()
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTQAAAABJRU5ErkJggg==')
@@ -459,6 +474,7 @@ def check_photo_protocol(browser, base):
         card.get_by_role('button',name='Закрыть фото').click()
         navigate_section(page, 'Мои работы')
         other = open_visit(page, '014')
+        other.locator('.mb-photos summary').click()
         other.get_by_role('button',name='Показать фотографии').click()
         expect(other.get_by_text('Фотографий пока нет.', exact=True)).to_be_visible()
 
@@ -471,6 +487,7 @@ def check_photo_protocol(browser, base):
         }""")
         page.get_by_role('link',name='История',exact=True).click()
         card = open_visit(page, '013')
+        card.locator('.mb-photos summary').click()
         expect(card.get_by_role('button',name='Прикрепить фото')).to_have_count(0)
         card.get_by_role('button',name='Показать фотографии').click()
         expect(card.get_by_role('button',name=re.compile(r'^Фото 1'))).to_be_visible()
@@ -504,10 +521,10 @@ def check_owner_photos(browser, base):
 
 
 def check_immediate_handoff(browser, base):
-    for rejected in (False, True):
+    for outcome in ('saved', 'rejected', 'changed'):
         data = fixture()
         data['rpcDelays'] = {'garage_check_work': 2400}
-        if rejected:
+        if outcome == 'rejected':
             data['rpcErrors'] = {'garage_check_work': {'code': '40001', 'message': 'Task changed.'}}
         context, page, errors, live = smoke.new_page(browser, data, {'width': 390, 'height': 820})
         try:
@@ -523,7 +540,18 @@ def check_immediate_handoff(browser, base):
             form.get_by_role('button', name='Передать владельцу', exact=True).click(timeout=800)
             expect(card.get_by_role('status').filter(has_text='Сохраняем отметки')).to_be_visible(timeout=800)
             assert calls(page, 'garage_submit_work') == []
-            if rejected:
+            if outcome == 'changed':
+                # The check succeeds, but a colleague has changed the work under the open draft.
+                page.evaluate("""() => {
+                    const order = __garageOrderState.orders.find(o => o.id === '014');
+                    order.tasks[0].work_name = 'Уточнённая работа';
+                    order.version++;
+                }""")
+                expect(form.get_by_text('Уточнённая работа', exact=True)).to_be_visible(timeout=6000)
+                expect(form.get_by_role('button', name='Я проверил изменения')).to_be_enabled()
+                expect(form.get_by_role('button', name='Передать владельцу', exact=True)).to_be_disabled()
+                assert calls(page, 'garage_submit_work') == []
+            elif outcome == 'rejected':
                 expect(checkbox).not_to_be_checked(timeout=6000)
                 expect(page.get_by_text('Работы не удалось подтвердить или список изменился.', exact=False)).to_be_visible()
                 assert calls(page, 'garage_submit_work') == []

@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-preact';
 import type { ComponentProps } from 'preact';
 import { OwnerCommercial } from './owner-commercial';
 import { OrderEditor } from './owner-editor';
@@ -21,7 +22,7 @@ export function OwnerOrderEdit({ order, intake, promptGift, refreshOrder, notify
 
   return <section class="owner-order-edit" aria-labelledby="order-edit-title">
     <button class="button owner-edit-back" type="button" onClick={editor.close}>
-      <span aria-hidden="true">←</span> К заказу
+      <ArrowLeft size={17} aria-hidden="true" /> К заказу
     </button>
     <header>
       <h2 id="order-edit-title">Изменить заказ</h2>

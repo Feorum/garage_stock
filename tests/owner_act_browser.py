@@ -191,6 +191,14 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         page.get_by_label('От какой суммы считать 80%').select_option('agreed')
         page.get_by_role('button', name='Сохранить условия').click()
         expect(page.get_by_role('button', name='Изменить договорную сумму заказа')).to_contain_text('750,00')
+        # A known total cannot cover a one-kopek discrepancy in a new grouped act.
+        prices[0] += 1
+        page.reload()
+        documents.click()
+        expect(form.get_by_role('alert')).to_contain_text('не совпадают с итогом заказа')
+        expect(submit).to_be_disabled()
+        prices[0] -= 1
+        page.reload()
         documents.click()
         preview = page.get_by_role('list', name='Работы в акте')
         expect(preview).to_contain_text('300,00')
@@ -201,7 +209,14 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         assert tint_name + ' – 450,00 BYN' in text and '750 (семьсот пятьдесят)' in text
         assert '(5%,15%)' not in text and text.count('15%') == 1 and 'Скидка' not in text
         prices[:] = [47000, 28000]
+        # A late completion changes the closed order, but cannot add a line to this issued act.
+        extra = make_task('W01', 'completed', 4)
+        second['tasks'] = [*tasks, extra]
+        second['version'] += 1
+        page.reload()
         documents.click()
+        expect(preview).to_contain_text('300,00')
+        expect(preview).not_to_contain_text(extra['work_name'])
         assert exported_text() == text
         records[second['id']]['act_format'] = 'names'
         documents.click()

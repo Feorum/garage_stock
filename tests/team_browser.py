@@ -129,10 +129,9 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
         expect(form.get_by_role('heading', name='Передача владельцу', exact=True)).to_be_focused()
         for task in record['tasks']:
             item = form.get_by_text(task['work_name'], exact=True)
-            if complete or task['id'] != task_id:
-                expect(item).to_be_visible()
-            else:
-                expect(item).to_be_hidden()
+            expect(item).to_be_visible()
+            if not complete and task['id'] == task_id:
+                expect(form.locator('details').get_by_text(task['work_name'], exact=True)).to_be_visible()
         comment = form.get_by_label('Комментарий владельцу')
         comment.fill(note)
         confirm_handoff = form.get_by_role('button', name=re.compile(r'^Передать (владельцу|с остатком)$'))
@@ -156,7 +155,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 other = new_page(browser, colleague, 'Механик В', 'mechanic', 'shift', 390)
                 for page in (a, b, other):
                     nav = page.get_by_role('navigation', name='Кабинет механика')
-                    expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'История'])
+                    expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'История', 'Мои выплаты'])
                     expect(nav.get_by_role('link', name='Мои работы', exact=True)).to_have_attribute('aria-current', 'page')
                     open_visit(page, record['id'])
                     expect(work(page).get_by_role('checkbox')).to_be_enabled()
@@ -200,8 +199,9 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 handoff(a, 'Проверить вторую услугу до выдачи')
                 pay = new_page(browser, owner, 'Test Owner', 'admin', '', 390)
                 nav = pay.get_by_role('navigation', name='Кабинет владельца')
-                expect(nav.get_by_role('link').first).to_have_accessible_name('К закрытию')
+                expect(nav.get_by_role('link').first).to_have_accessible_name('Сегодня')
                 expect(nav.get_by_role('link').first).to_have_attribute('aria-current', 'page')
+                pay.get_by_role('link', name='Все передачи').click()
                 review = pay.locator(f'article[data-order-id="{record["id"]}"]')
                 expect(pay.get_by_role('region', name='Требуют доработки').locator(f'article[data-order-id="{record["id"]}"]')).to_be_visible()
                 first_task = next(task for task in record['tasks'] if task['id'] == task_id)
@@ -225,7 +225,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 expect(drawer.get_by_role('button', name='Закрыть заказ', exact=True)).to_have_count(0)
                 pay.keyboard.press('Escape')
                 expect(drawer).to_have_count(0)
-                review.get_by_role('button', name='На доработку', exact=True).click()
+                review.get_by_role('button', name='Вернуть', exact=True).click()
                 review.get_by_label('Комментарий механику (необязательно)', exact=True).fill('Закончить вторую услугу')
                 review.get_by_role('button', name='Вернуть в работу', exact=True).click()
                 expect(review).to_have_count(0)
@@ -241,7 +241,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 work(a, extra_task['id']).get_by_role('checkbox').click()
                 expect(work(a,extra_task['id']).locator(f'[data-mechanic-id="{mechanic_a}"]')).to_be_visible()
                 handoff(a, 'Все услуги проверены', complete=True)
-                expect(pay.get_by_role('region', name='Готовы к закрытию').locator(f'article[data-order-id="{record["id"]}"]')).to_be_visible()
+                expect(pay.get_by_role('region', name='Все работы выполнены').locator(f'article[data-order-id="{record["id"]}"]')).to_be_visible()
                 expect(review.get_by_role('listitem').filter(has_text=extra_task['work_name'])).to_contain_text(re.compile(r'0,00\s*BYN'))
                 expect(review.get_by_text('Все услуги проверены', exact=True)).to_be_visible()
                 assert 'Pending' not in feedback(True)
@@ -309,7 +309,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 expect(history).not_to_contain_text(owner_note)
                 if drawer.is_visible():
                     pay.keyboard.press('Escape')
-                pay.get_by_role('link', name='Все заказы', exact=True).click()
+                pay.get_by_role('link', name='Заказы', exact=True).click()
                 pay.locator('.owner-archive > summary').click()
                 pay.locator(f'main a[href="#orders/{record["id"]}"]').click()
                 drawer.get_by_text('История заказа', exact=True).click()

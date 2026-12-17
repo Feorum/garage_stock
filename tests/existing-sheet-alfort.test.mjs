@@ -126,6 +126,53 @@ test('location, handover, weekday and notes refresh without another request or s
   assert.deepEqual(changedScope.review[0].reason_codes, ['ORDER_CHANGED']);
 });
 
+test('two ALFORT visits for one VIN keep their orders when one disappears and returns out of order', async () => {
+  const first = work({ 11: 'First visit' });
+  const second = work({ 0: '22.02.2040', 11: 'Second visit' });
+  const both = parse(first, second);
+  const [firstKey, secondKey] = both.rows.map(row => row.source_key);
+  const initial = await poll(null, both);
+  assert.equal(initial.sent.length, 2);
+  const orders = initial.state.entries;
+  assert.equal(orders[firstKey].external_order_id, initial.sent[0].external_order_id);
+  assert.equal(orders[secondKey].external_order_id, initial.sent[1].external_order_id);
+  assert.notEqual(orders[firstKey].external_order_id, orders[secondKey].external_order_id);
+
+  const one = await poll(initial, parse(second));
+  assert.deepEqual(one.sent, []);
+  assert.equal(one.state.entries[secondKey].row_number, 3);
+  assert.deepEqual(one.state.entries[firstKey], orders[firstKey]);
+
+  const moved = await poll(one, parse(second, work({ 0: '23.02.2040' })));
+  assert.deepEqual(moved.sent, []);
+  assert.deepEqual(moved.review.map(row => [row.row_number, row.reason_codes]), [[4, ['SOURCE_IDENTITY_CHANGED']]]);
+
+  const restored = await poll(moved, parse(second, first));
+  assert.deepEqual(restored.sent, []);
+  assert.deepEqual(restored.review, []);
+  assert.deepEqual(restored.state.entries, {
+    [firstKey]: { ...orders[firstKey], row_number: 4 },
+    [secondKey]: { ...orders[secondKey], row_number: 3 },
+  });
+});
+
+test('a failed ALFORT read preserves the stability window but a successful empty read breaks it', async () => {
+  const pending = await poll(null, parse(work()), { quietPeriodMs: 60000, now: () => 1000 });
+  assert.equal(pending.summary.awaiting_stability, 1);
+  const failed = await poll(pending, null);
+  assert.deepEqual(failed.state, pending.state);
+  const retry = await poll(failed, parse(work()), { quietPeriodMs: 60000, now: () => 61000 });
+  assert.equal(retry.sent.length, 1);
+
+  const empty = await poll(pending, parse());
+  assert.equal(empty.summary.awaiting_stability, 0);
+  // No external ID was allocated for this candidate. Changing the date starts a fresh window.
+  const rescheduled = await poll(empty, parse(work({ 0: '23.02.2040' })), { quietPeriodMs: 60000, now: () => 61000 });
+  assert.deepEqual(rescheduled.review, []);
+  assert.deepEqual(rescheduled.sent, []);
+  assert.equal(rescheduled.summary.awaiting_stability, 1);
+});
+
 test('a TRUE duplicate retires outstanding delivery and remains history after sorting or reopening', async () => {
   const uncertain = await poll(null, parse(work()), { fail: true });
   const key = `2040-02-21|${VIN}`;

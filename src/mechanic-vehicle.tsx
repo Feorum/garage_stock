@@ -1,13 +1,15 @@
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { IconButton, Modal } from './interface';
+import { Check, CircleAlert, LockKeyhole, NotebookText, WifiOff, X } from 'lucide-preact';
 import { ExecutorMarker } from './executor-marker';
-import type { BoardOrder, BoardTask } from './mechanic-board-data';
-import { instantLabel, participants, taskName } from './shift-model';
-import { WorkChecklist } from './shift-vehicle';
+import type { BoardOrder, BoardTask } from './mechanic-board-model';
+import { instantLabel, isTerminal, participants, taskName } from './shift-model';
 
 export interface Draft {
   version: number;
   note: string;
-  projected?: { checklist: string; partial: boolean };
+  restored?: boolean;
+  projected?: string;
 }
 
 export function WorkRow({
@@ -30,6 +32,10 @@ export function WorkRow({
   const allowed = !readOnly && task.status !== 'cancelled' &&
     (ownCheck ? task.can_uncheck_work : task.can_check_work);
   const name = taskName(task);
+  const status = task.status === 'cancelled' ? 'Отменено'
+    : task.status === 'completed' ? 'Готово' : task.status === 'blocked' ? 'Приостановлено'
+    : task.status === 'in_progress' ? 'В работе' : 'Пока нет отметок';
+  const descriptionId = 'participation-' + task.id;
   const markers = checked.length > 0 && (
     <span class="mb-executors" id={'mb-executors-' + task.id}>
       {checked.map((person) => (
@@ -37,6 +43,22 @@ export function WorkRow({
       ))}
     </span>
   );
+  const content = <>
+    {!readOnly && task.status !== 'cancelled' && (
+      <span class={'mb-box' + (ownCheck ? ' is-checked' : '')} aria-hidden="true">
+        {ownCheck && <Check size={17} strokeWidth={2.5} />}
+      </span>
+    )}
+    <span class="mb-work-text">
+      <span class="mb-work-name">{name}</span>
+      <span class="mb-work-state" id={descriptionId}>
+        {pending ? 'Сохраняем отметку…' : status}
+        {markers}
+      </span>
+      {!readOnly && !allowed && ownCheck && task.status !== 'cancelled' &&
+        <span class="mb-fixed"><LockKeyhole size={12} /> Ваша отметка закреплена</span>}
+    </span>
+  </>;
   return (
     <li data-task-id={task.id}>
       {allowed ? (
@@ -46,22 +68,17 @@ export function WorkRow({
           role="checkbox"
           aria-checked={ownCheck}
           aria-label={name}
-          aria-describedby={checked.length ? 'mb-executors-' + task.id : undefined}
+          aria-describedby={descriptionId}
+          aria-description="Моё участие"
           aria-busy={pending}
           disabled={disabled || pending}
           onClick={() => toggle(!ownCheck)}
         >
-          <span class="mb-box" aria-hidden="true">
-            {ownCheck ? '✓' : pending ? '…' : ''}
-          </span>
-          <span class="mb-work-name">{name}</span>
-          {markers}
+          {content}
         </button>
       ) : (
         <div class="mb-work" role="group" aria-label={name} tabIndex={-1}>
-          <span class="mb-work-name">{name}</span>
-          {markers}
-          {task.status === 'cancelled' && <small>Отменено</small>}
+          {content}
         </div>
       )}
       {task.status === 'blocked' && task.can_see_notes && task.blocker_reason && (
@@ -81,7 +98,7 @@ export function Instructions({ order }: { order: BoardOrder }) {
   if (!general && !written.length && !order.manager_comment) return null;
   return (
     <details class="mb-instructions">
-      <summary>Указания и заметки</summary>
+      <summary><NotebookText size={17} aria-hidden="true" /> Указания<span class="sr-only"> и заметки</span></summary>
       {general && (
         <div>
           <h4>Указания к заказу</h4>
@@ -112,86 +129,92 @@ export function Instructions({ order }: { order: BoardOrder }) {
   );
 }
 
-export function HandoffForm({
-  order,
-  draft,
-  partial,
-  disabled,
-  sending,
-  update,
-  cancel,
-  confirm,
-}: {
+function HandoffTasks({ order, partial }: { order: BoardOrder; partial: boolean }) {
+  const remaining = order.tasks.filter(task => !isTerminal(task));
+  const complete = order.tasks.filter(task => task.status === 'completed');
+  return <div class="mb-confirm-jobs" aria-label="Доступные работы" role="group">
+    {remaining.length ? <div class="mb-handoff-warning">
+      <CircleAlert size={18} aria-hidden="true" />
+      <div><strong>Осталось выполнить · {remaining.length}</strong>
+        <ul>{remaining.map(task => <li key={task.id}>
+          <span>{taskName(task)}</span>
+          {task.status === 'blocked' && <small>Приостановлено</small>}
+        </li>)}</ul>
+      </div>
+    </div> : partial
+      ? <p class="mb-handoff-warning">В заказе остались работы. Владелец увидит их при проверке.</p>
+      : order.vehicle_workflow?.has_unfinished_work == null &&
+        <p class="mb-handoff-warning">Передаёте весь заказ. В списке показаны только доступные вам работы.</p>}
+    {complete.length > 0 && <details open={complete.length <= 3 || !partial}>
+      <summary>Выполнено · {complete.length}</summary>
+      <ul>{complete.map(task => {
+        const people = participants(task).filter(person => person.status === 'confirmed');
+        return <li key={task.id}>
+          <Check size={17} aria-hidden="true" />
+          <span>{taskName(task)}</span>
+          {people.length > 0 && <small>{people.map(p => p.name).join(', ')}</small>}
+        </li>;
+      })}</ul>
+    </details>}
+  </div>;
+}
+
+export function handoffLabel(partial: boolean) {
+  return partial ? 'Передать с остатком' : 'Передать владельцу';
+}
+
+export function HandoffForm({ order, draft, partial, disabled, offline, sending, temporary, update, cancel, confirm, children }: {
   order: BoardOrder;
   draft: Draft;
   partial: boolean;
   disabled: boolean;
+  offline: boolean;
   sending: boolean;
+  temporary: boolean;
   update(draft: Draft): void;
   cancel(): void;
   confirm(): void;
+  children?: ComponentChildren;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    const title = heading.current;
-    if (!title) return;
-    title.focus({ preventScroll: true });
-    const form = title.closest('form')!.getBoundingClientRect();
-    const nav = document.querySelector('nav[data-workspace-role="mechanic"]')?.getBoundingClientRect();
-    const navAtBottom = nav && nav.top > window.innerHeight / 2 && nav.bottom >= window.innerHeight - 2;
-    const bottom = (navAtBottom ? nav.top : window.innerHeight) - 12;
-    if (form.height > bottom - 12 || form.top < 12) window.scrollBy(0, form.top - 12);
-    else if (form.bottom > bottom) window.scrollBy(0, form.bottom - bottom);
-  }, []);
-  const stale = draft.version !== order.version;
-  return (
-    <form
-      class="vehicle-handoff mb-handoff-form"
-      aria-labelledby="mb-handoff-heading"
-      onSubmit={(event) => {
+  const stale = draft.restored || draft.version !== order.version;
+  return <Modal title="Передача владельцу" className="mb-confirm" dismiss={() => { if (!sending) cancel(); }}>
+    <form class="vehicle-handoff mb-handoff-form" aria-labelledby="mb-handoff-heading"
+      onSubmit={event => {
         event.preventDefault();
         if (!disabled && !stale) confirm();
-      }}
-    >
-      <h3 id="mb-handoff-heading" ref={heading} tabIndex={-1}>
-        Передача владельцу
-      </h3>
-      <div aria-label="Доступные работы" role="group">
-        {partial && <p class="mb-handoff-warning">В заказе остались работы. Владелец увидит их при проверке.</p>}
-        {!partial && order.vehicle_workflow?.has_unfinished_work == null &&
-          <p class="mb-handoff-warning">Передаёте весь заказ. В списке показаны только доступные вам работы.</p>}
-        <WorkChecklist tasks={order.tasks} confirmation />
+      }}>
+      <div class="mb-confirm-heading">
+        <h2 id="mb-handoff-heading" data-panel-start tabIndex={-1}>Передача владельцу</h2>
+        <IconButton icon={X} disabled={sending} label="Закрыть передачу" onClick={cancel} />
       </div>
-      <label>
-        Комментарий владельцу <span class="shift-hint">(необязательно)</span>
-        <textarea
-          value={draft.note}
-          maxLength={2000}
-          disabled={sending}
-          onInput={(event) => update({ ...draft, note: event.currentTarget.value })}
-        />
-      </label>
-      {stale && (
-        <div class="shift-alert" role="status">
-          Список работ изменился. Проверьте обновлённый список и комментарий.
-          <button
-            type="button"
-            class="button"
-            disabled={disabled}
-            onClick={() => update({ ...draft, version: order.version, projected: undefined })}
-          >
+      <div class="mb-confirm-body">
+        <div class="mb-confirm-car"><strong>{order.vehicle}</strong>
+          {order.order_number && <span class="mb-reference">{order.order_number}</span>}
+        </div>
+        <HandoffTasks order={order} partial={partial} />
+        <p class="shift-hint">После передачи изменить отметки можно только при возврате машины.</p>
+        <label>Комментарий владельцу <span class="shift-hint">(необязательно)</span>
+          <textarea value={draft.note} maxLength={2000} disabled={sending} placeholder="Что важно проверить"
+            onInput={event => update({ ...draft, note: event.currentTarget.value })} />
+        </label>
+        {temporary && draft.note.trim() && <p class="shift-hint mb-draft-hint">Черновик доступен до обновления страницы.</p>}
+        {offline && <p class="mb-offline" role="status"><WifiOff size={17} aria-hidden="true" /> Нет сети. Оставьте вкладку открытой до восстановления связи.</p>}
+        {stale && <div class="shift-alert" role="status">
+          {draft.restored ? 'Черновик восстановлен. Проверьте текущий список работ и комментарий перед передачей.'
+            : 'Список работ изменился. Проверьте обновлённый список и комментарий.'}
+          <button type="button" class="button" disabled={disabled}
+            onClick={() => update({ ...draft, version: order.version, restored: false, projected: undefined })}>
             Я проверил изменения
           </button>
-        </div>
-      )}
+        </div>}
+        {children}
+      </div>
       <div class="work-decisions">
-        <button type="button" class="button" disabled={sending} onClick={cancel}>
-          Отмена
-        </button>
+        <button type="button" class="button" disabled={sending} onClick={cancel}>Отмена</button>
         <button type="submit" class="button button-primary" disabled={disabled || stale}>
-          {partial ? 'Передать с остатком' : 'Передать владельцу'}
+          {handoffLabel(partial)}
         </button>
       </div>
     </form>
-  );
+  </Modal>;
 }

@@ -37,7 +37,17 @@ export interface Revision { version: number; actor_name: string; saved_at: strin
 
 const moneyFormat = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'BYN', currencyDisplay: 'code' });
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', dateStyle: 'short', timeStyle: 'short' });
-export const money = (kopeks: number) => moneyFormat.format(kopeks / 100);
+export function money(kopeks: number | bigint) {
+  if (typeof kopeks !== 'bigint' && !Number.isSafeInteger(kopeks)) return 'Сумма неизвестна';
+  const total = BigInt(kopeks);
+  const whole = total / 100n;
+  const fraction = (total < 0n ? -(total % 100n) : total % 100n).toString().padStart(2, '0');
+  // Keep the sign below one BYN and the last kopek even when the total exceeds Number's precision.
+  const signedWhole = whole === 0n && total < 0n ? -0 : whole;
+  return moneyFormat.formatToParts(signedWhole)
+    .map(part => part.type === 'fraction' ? fraction : part.value).join('');
+}
+export const formatRoundingAdjustment = (kopeks: number) => (kopeks > 0 ? '+' : '') + money(kopeks);
 export function customerPrice(value: PrivatePricing): number | null {
   if (value.effective_kopeks !== undefined) return value.effective_kopeks;
   return value.override_kopeks ?? value.catalogue_kopeks

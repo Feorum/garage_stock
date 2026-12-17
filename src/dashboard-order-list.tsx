@@ -13,6 +13,9 @@ import { formatOrderDay, weekdayClass } from './order-calendar';
 import { useOwnerPreference } from './owner-preferences';
 import { money } from './pay-model';
 import { dayLabel } from './shift-model';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, CalendarDays, Check, CircleAlert, CircleCheck, CircleDashed, CircleDot, Undo2 } from 'lucide-preact';
+import { Progress, Status } from './interface';
+import { inWorkshop, workSummary } from './workshop-model';
 import './dashboard-order-list.css';
 
 const icons = {
@@ -34,7 +37,7 @@ const dayFormat = new Intl.DateTimeFormat('ru-RU', { month: 'short', day: 'numer
 const shortDay = (date: string) => dayFormat.format(new Date(date + 'T12:00:00Z'));
 const noDate = 'undated';
 const metricLabels: Record<DashboardMetric, string> = {
-  orders: 'Заказы', active: 'В работе', closed: 'Закрытые заказы', works: 'Работы',
+  orders: 'Заказы', visits: 'Визиты', active: 'В работе', closed: 'Закрытые заказы', works: 'Работы',
   completedWorks: 'Выполненные работы', amount: 'По прайсу',
 };
 
@@ -53,16 +56,16 @@ function downloadCsv(lines: string[][], period: string, name: string) {
   finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }
 }
 
-type StatusFilter = 'all' | 'active' | 'planned' | 'working' | 'review' | 'completed' | 'closed' | 'cancelled';
+type StatusFilter = 'all' | 'workshop' | 'active' | 'planned' | 'review' | 'completed' | 'closed' | 'cancelled';
 const filters: Record<StatusFilter, string> = {
-  all: 'Все статусы', active: 'Активные', planned: 'Запланированные', working: 'В работе',
+  all: 'Все статусы', workshop: 'В работе', active: 'Активные', planned: 'Запланированные',
   review: 'На проверке', completed: 'Выполненные', closed: 'Закрытые', cancelled: 'Отменённые',
 };
 function matchesStatus(order: DashboardOrder, status: StatusFilter) {
   switch (status) {
+    case 'workshop': return inWorkshop(order);
     case 'active': return !order.archived && order.status !== 'removed';
-    case 'planned': return order.tone === 'pending';
-    case 'working': return order.tone === 'active';
+    case 'planned': return order.tone === 'pending' && !order.returned && !order.inReview;
     case 'review': return order.inReview;
     case 'completed': return order.tone === 'completed';
     case 'closed': return order.status === 'closed';
@@ -93,7 +96,7 @@ function TableHeading<Column extends string>({ keys, columns, sort, onSort, read
       return <button key={column} type="button" aria-pressed={active} disabled={!ready}
         aria-description={active ? sort.direction === 'asc' ? 'По возрастанию' : 'По убыванию' : undefined}
         title={next.direction === 'asc' ? 'По возрастанию' : 'По убыванию'}
-        class={'od-sort' + (active ? ' od-sort-active' : '') + (active && sort.direction === 'desc' ? ' od-desc' : '')}
+        class={'od-sort' + (column === 'amount' ? ' is-number' : '') + (active ? ' od-sort-active' : '') + (active && sort.direction === 'desc' ? ' od-desc' : '')}
         onClick={() => onSort(next)}>
         {columns[column].label}<ListIcon name="sort" />
       </button>;
@@ -103,21 +106,24 @@ function TableHeading<Column extends string>({ keys, columns, sort, onSort, read
 }
 
 function CompactSort<Column extends string>({ keys, columns, sort, onSort, onSheetOrder, ready }: SortControls<Column>) {
-  return <div class="od-compact-sort">
-    <span class="od-sort-label" aria-hidden="true">Сортировка</span>
-    <label class="od-select"><select value={sort?.column ?? ''} aria-label="Столбец сортировки" disabled={!ready}
+  const Icon = sort?.direction === 'desc' ? ArrowDownWideNarrow : ArrowUpNarrowWide;
+  const label = sort ? columns[sort.column].label : 'Порядок таблицы';
+  return <label class="od-compact-sort" title={'Сортировка · ' + label}>
+    <Icon size={17} aria-hidden="true" />
+    <span aria-hidden="true">{label}</span>
+    <select value={sort ? sort.column + ':' + sort.direction : ''} aria-label="Столбец сортировки" disabled={!ready}
       onChange={event => {
-        const value = event.currentTarget.value;
-        if (value) onSort(nextTableSort(sort, value as Column));
+        const [column, direction] = event.currentTarget.value.split(':');
+        if (column) onSort({ column: column as Column, direction: direction === 'desc' ? 'desc' : 'asc' });
         else onSheetOrder?.();
       }}>
       {onSheetOrder && <option value="">Порядок таблицы</option>}
-      {keys.map(column => <option key={column} value={column}>{columns[column].label}</option>)}
-    </select><ListIcon name="chevron" /></label>
-    <button type="button" class={'od-sort od-sort-active' + (sort?.direction === 'desc' ? ' od-desc' : '')} disabled={!ready || !sort}
-      aria-label={sort?.direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
-      onClick={() => sort && onSort(nextTableSort(sort, sort.column))}><ListIcon name="sort" /></button>
-  </div>;
+      {keys.map(column => <optgroup key={column} label={columns[column].label}>
+        <option value={column + ':asc'}>{columns[column].label} · по возрастанию</option>
+        <option value={column + ':desc'}>{columns[column].label} · по убыванию</option>
+      </optgroup>)}
+    </select>
+  </label>;
 }
 
 function TableCell({ name, label, children, inline }: {
@@ -125,7 +131,7 @@ function TableCell({ name, label, children, inline }: {
 }) {
   const Cell = inline ? 'span' : 'div';
   return <Cell class={'od-cell od-cell-' + name}>
-    <small class="od-cell-label" aria-hidden="true">{label}</small>
+    <small class="od-cell-label">{label}</small>
     <Cell class="od-cell-value">{children}</Cell>
   </Cell>;
 }
@@ -140,6 +146,10 @@ function OrderDate({ order }: { order: DashboardOrder }) {
 function OrderValue({ order, column, showMissingRate }: { order: DashboardOrder; column: OrderColumn; showMissingRate: boolean }) {
   switch (column) {
     case 'vehicle': return <h2>{order.vehicle}</h2>;
+    case 'progress': {
+      const { done, total } = workSummary(order);
+      return total ? <Progress done={done} total={total} /> : <span class="od-neutral">{order.isCustom ? 'Кастомный' : 'Нет работ'}</span>;
+    }
     case 'date': return <OrderDate order={order} />;
     case 'plannedDate':
     case 'dueDate':
@@ -149,13 +159,22 @@ function OrderValue({ order, column, showMissingRate }: { order: DashboardOrder;
       return date ? <time dateTime={date} title={formatOrderDay(date)}>{dayLabel(date)}</time> : '—';
     }
     case 'people': return orderColumns.people.value(order) || 'Не назначены';
-    case 'phase': return <div class="od-phases">
-      <span class={'od-phase od-phase-' + (order.status === 'cancelled' ? 'cancelled' : order.tone)}>{order.phaseLabel}</span>
-      {order.inReview && <span class="od-phase od-phase-review">На проверке</span>}
-    </div>;
+    case 'phase': {
+      if (order.inReview) {
+        if (workSummary(order).remaining.length) return <Status tone="attention" icon={CircleDashed}>С остатком</Status>;
+        if (order.missingPrice) return <Status tone="attention" icon={CircleAlert}>Уточнить цену</Status>;
+        return order.canClose ? <Status tone="ready" icon={CircleCheck}>К сверке</Status>
+          : <Status tone="attention" icon={CircleDashed}>На проверке</Status>;
+      }
+      if (order.returned) return <Status tone="returned" icon={Undo2}>Возврат</Status>;
+      if (order.tone === 'pending') return <Status tone="neutral" icon={CalendarDays}>В плане</Status>;
+      return <Status tone={order.tone === 'active' ? 'work' : order.tone === 'completed' ? 'ready' : 'neutral'}
+        icon={order.tone === 'active' ? CircleDot : undefined}>{order.phaseLabel}</Status>;
+    }
     case 'amount': return order.catalogueKopeks !== null ? money(order.catalogueKopeks)
       : showMissingRate ? <span class="od-rate-missing">{order.catalogueRateMissing ? 'Ставка не указана' : 'Сумма недоступна'}</span>
-        : <span title="Сумма по прайсу недоступна">—</span>;
+        : order.catalogueRateMissing ? <span class="od-rate-missing">Уточнить</span>
+        : <span class="od-neutral">{order.isCustom ? 'Вне прайса' : 'Нет данных'}</span>;
     case 'vin': return orderColumns.vin.value(order) || <span title="VIN не указан">—</span>;
     case 'instructions':
     case 'managerComment': {
@@ -182,8 +201,8 @@ function OrderRow<Column extends string>({ order, columns, definition, renderVal
   </>;
   return <article class={'owner-board-card od-order ' + weekdayClass(order.date)} data-order-id={order.id}
     data-alfort-row={sheetRow?.row_number} data-alfort-state={sheetRow?.state}>
-    {openSheetRow ? <button type="button" class={rowClass} onClick={openSheetRow} aria-label={name}>{cells}</button>
-      : <a class={rowClass} href={order.href} aria-label={columns.some(column => column === 'vehicle') ? undefined : name}>
+    {openSheetRow ? <button type="button" class={rowClass} onClick={openSheetRow} aria-description={name}>{cells}</button>
+      : <a class={rowClass} href={order.href} aria-description={columns.some(column => column === 'vehicle') ? undefined : name}>
         {cells}
       </a>}
   </article>;
@@ -194,14 +213,16 @@ function AlfortOrderValue({ order, column }: { order: AlfortJournalOrder; column
   switch (column) {
     case 'vehicle': return <>
       <strong class="od-sheet-vehicle">{value || '—'}</strong>
-      {order.phaseLabel && <small class="od-sheet-phase">{order.phaseLabel}</small>}
+      {order.phaseLabel && <small class="od-sheet-phase">{order.phaseLabel}
+        {order.sheetRow?.state === 'review' && <> · Строка {order.sheetRow.row_number}</>}
+      </small>}
     </>;
     case 'date': return order.date && value
       ? <time dateTime={order.date} title={formatOrderDay(order.date)}>{value}</time> : value || '—';
     case 'completion': {
       const checked = value.trim().toUpperCase();
       const suffix = order.sheetRow ? ' в таблице' : ' в приложении';
-      if (checked === 'TRUE') return <span class="od-check od-check-done" role="img" aria-label={'Готово' + suffix}>✓</span>;
+      if (checked === 'TRUE') return <span class="od-check od-check-done" role="img" aria-label={'Готово' + suffix}><Check size={14} strokeWidth={2.2} aria-hidden="true" /></span>;
       if (checked === 'FALSE') return <span class="od-check" role="img" aria-label={'Не готово' + suffix} />;
       return value || '—';
     }
@@ -268,19 +289,21 @@ export function DashboardOrderList({ orders, query = '', alfort }: {
   orders: DashboardOrder[]; query?: string; alfort?: AlfortJournal;
 }) {
   const scope = parseDashboardScope(query);
-  const viewId = new URLSearchParams(query).get('view');
-  return <OrderJournal key={scope.week + '/' + scope.day + '/' + scope.metric}
-    orders={orders} scope={scope} viewId={viewId} alfort={alfort} />;
+  const params = new URLSearchParams(query);
+  const workshop = params.get('status') === 'workshop';
+  return <OrderJournal key={scope.week + '/' + scope.day + '/' + scope.metric + '/' + workshop}
+    orders={orders} scope={scope} viewId={params.get('view')} alfort={alfort} workshop={workshop} />;
 }
 
-function OrderJournal({ orders, scope, viewId, alfort }: {
+function OrderJournal({ orders, scope, viewId, alfort, workshop }: {
+  workshop: boolean;
   orders: DashboardOrder[]; scope: DashboardScope; viewId: string | null; alfort?: AlfortJournal;
 }) {
   const [stored, saveSettings, ready] = useOwnerPreference<OrderTableSettings>('orderTable', orderTableDefaults);
   const settings = useMemo(() => readOrderTableSettings(stored), [stored]);
-  const scoped = Boolean(scope.week || scope.day || scope.metric !== 'orders');
+  const scoped = Boolean(workshop || scope.week || scope.day || scope.metric !== 'orders');
   const view = settings.views.find(tab => tab.id === viewId && isVisibleOrderView(tab));
-  const common = { scope, scoped, settings, view, ready, saveSettings };
+  const common = { scope, scoped, settings, view, ready, saveSettings, workshop };
   if (alfort && !scoped && !view) {
     const layout = settings.alfortMain;
     const sort = layout.sort || (alfort.sheetOrder ? null : { column: layout.columns.includes('date') ? 'date' as const : layout.columns[0],
@@ -300,6 +323,7 @@ function OrderJournal({ orders, scope, viewId, alfort }: {
       ]} />;
   }
   const layout = view ?? settings.main;
+  const compact = !view && layout.columns.join(',') === orderTableDefaults.main.columns.join(',');
   const changeLayout = (next: OrderLayout) => {
     saveSettings(view ? { ...settings, views: settings.views.map(tab => tab.id === view.id ? { ...tab, ...next } : tab) }
       : { ...settings, main: next });
@@ -307,14 +331,21 @@ function OrderJournal({ orders, scope, viewId, alfort }: {
   return <Journal {...common} orders={orders} columns={orderColumns} layout={layout}
     changeColumns={columns => changeLayout(withOrderColumns(layout, columns))}
     changeSort={sort => changeLayout({ ...layout, sort })} matchesOrder={matchesWorkOrder} csv={orderTableCsv}
+    compact={compact}
     renderRow={(order, columns) => <OrderRow key={order.key} order={order} columns={columns} definition={orderColumns}
-      renderValue={column => <OrderValue order={order} column={column} showMissingRate={scope.metric === 'amount'} />} />} />;
+      renderValue={column => column === 'vehicle' && compact ? <>
+        <h2>{order.vehicle}</h2>
+        <small class="od-vehicle-meta">{[order.isCustom ? 'Кастомный' : order.number, order.colour].filter(Boolean).join(' · ')}
+          <span class="od-inline-date">{order.date ? shortDay(order.date) : 'Без даты'}</span>
+        </small>
+      </> : <OrderValue order={order} column={column} showMissingRate={scope.metric === 'amount'} />} />} />;
 }
 
 function Journal<Row extends DashboardOrder, Column extends string>({
   orders, columns, layout, changeColumns, changeSort, onSheetOrder, scope, scoped, settings, view, ready, saveSettings,
-  matchesOrder, isSheetRow, renderRow, csv,
+  matchesOrder, isSheetRow, renderRow, csv, compact, workshop,
 }: {
+  compact?: boolean; workshop: boolean;
   orders: Row[]; columns: Record<Column, ColumnDefinition<Row>>; layout: TableLayout<Column>;
   changeColumns: (columns: Column[]) => void; changeSort: (sort: TableSort<Column>) => void;
   onSheetOrder?: () => void; scope: DashboardScope; scoped: boolean; settings: OrderTableSettings;
@@ -324,7 +355,7 @@ function Journal<Row extends DashboardOrder, Column extends string>({
 }) {
   const [query, setQuery] = useState('');
   const [day, setDay] = useState(scope.day);
-  const [status, setStatus] = useState<StatusFilter>('all');
+  const [status, setStatus] = useState<StatusFilter>(workshop ? 'workshop' : 'all');
   const orderSorting: SortControls<Column> = {
     keys: layout.columns, columns, sort: layout.sort, ready, onSort: changeSort, onSheetOrder,
   };
@@ -335,8 +366,8 @@ function Journal<Row extends DashboardOrder, Column extends string>({
   const weekOrders = ordersInWeek(orders, scope.week);
   const dates = scope.week ? Array.from({ length: 7 }, (_, index) => shiftDate(scope.week, index)).filter(Boolean)
     : [...new Set([...orders.map(o => o.date), scope.day].filter(Boolean))].sort();
-  const candidates = dashboardMetricOrders(weekOrders, scope.metric)
-    .filter(o => (!day || day === (o.date || noDate)) && matchesStatus(o, status));
+  const dated = dashboardMetricOrders(weekOrders, scope.metric).filter(o => !day || day === (o.date || noDate));
+  const candidates = dated.filter(o => matchesStatus(o, status));
   const found = candidates.filter(o => matchesOrder(o, query));
   const matches = layout.sort ? sortTableRows(found, layout.sort, columns) : found;
   const workRows = scope.metric === 'works' || scope.metric === 'completedWorks'
@@ -350,16 +381,21 @@ function Journal<Row extends DashboardOrder, Column extends string>({
   const current = matches.filter(o => !inArchive(o));
   const filtered = Boolean(scoped || query.trim() || day || status !== 'all');
   const reset = () => { setQuery(''); setDay(''); setStatus('all'); };
-  return <section class="owner-board od-list" aria-label={scoped ? metricLabels[scope.metric] : 'Список заказов'}>
-    {!scoped && <OrderViewControls key={view?.id || 'main'} settings={settings} view={view} layout={layout} ready={ready}
-      columns={columns} changeColumns={changeColumns} saveSettings={saveSettings} />}
-    <header class="od-toolbar">
-      <h2>{scoped ? metricLabels[scope.metric] : 'Список заказов'}</h2>
+  const toolbar = <header class="od-toolbar">
+      <h2 class={scoped ? '' : 'sr-only'}>{workshop ? 'В мастерской' : scoped ? metricLabels[scope.metric] : 'Список заказов'}</h2>
       <label class="od-search"><ListIcon name="search" /><input type="search" aria-label="Поиск заказов"
-        placeholder="Найти заказ" value={query} onInput={e => setQuery(e.currentTarget.value)} /></label>
+        placeholder="Автомобиль, номер или VIN" value={query} onInput={e => setQuery(e.currentTarget.value)} /></label>
       <label class="od-select"><select aria-label="Статус заказа" value={status}
         onChange={e => setStatus(e.currentTarget.value as StatusFilter)}>
-        {Object.entries(filters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        <option value="all">{filters.all}</option>
+        <optgroup label="Этапы">
+          {(['review', 'workshop', 'planned', 'closed'] as const).map(value =>
+            <option key={value} value={value}>{filters[value]}</option>)}
+        </optgroup>
+        <optgroup label="Дополнительно">
+          {(['active', 'completed', 'cancelled'] as const).map(value =>
+            <option key={value} value={value}>{filters[value]}</option>)}
+        </optgroup>
       </select><ListIcon name="chevron" /></label>
       <label class={'od-day' + (day ? ' od-day-active' : '')} title={day ? day === noDate ? 'Без даты' : formatOrderDay(day) : 'Фильтр по дате'}>
         <ListIcon name="calendar" />
@@ -377,9 +413,19 @@ function Journal<Row extends DashboardOrder, Column extends string>({
           workRows ? workTableCsv(workRows) : csv([...current, ...archived], layout.columns),
           day || scope.week, workRows ? 'works' : 'orders')}
           aria-label="Экспорт" title="Скачать текущую выборку в CSV"><ListIcon name="download" /><span>Экспорт</span></button>
-        <a class="od-new-order" href="#orders/new"><ListIcon name="plus" />Новый заказ</a>
       </div>
-    </header>
+    </header>;
+  const stages = [['all', 'Все'], ['review', 'На проверке'], ['workshop', 'В работе'],
+    ['planned', 'В плане'], ['closed', 'Закрытые']] as const;
+  return <section class={'owner-board od-list' + (compact ? ' od-standard' : '')}
+    aria-label={scoped ? metricLabels[scope.metric] : 'Список заказов'}>
+    {!scoped && <div class="od-stages" role="group" aria-label="Этапы заказов">
+      {stages.map(([id, label]) => <button key={id} type="button" aria-pressed={status === id} onClick={() => setStatus(id)}>
+        {label} <span>{dated.filter(o => matchesStatus(o, id)).length}</span>
+      </button>)}
+    </div>}
+    {scoped ? toolbar : <OrderViewControls key={view?.id || 'main'} settings={settings} view={view} layout={layout} ready={ready}
+      columns={columns} changeColumns={changeColumns} saveSettings={saveSettings}>{toolbar}</OrderViewControls>}
     {filtered && <div class="od-applied">
       {scope.week && <span class="od-scope">Неделя {shortDay(scope.week)} – {shortDay(lastDayOfWeek(scope.week))}</span>}
       {day && <span class="od-scope">{day === noDate ? 'Без даты' : formatOrderDay(day)}</span>}

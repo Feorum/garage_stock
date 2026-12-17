@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Owner-only payout screen with synthetic local RPC replies."""
+"""Exercise the Owner's allocations and dated payouts with synthetic RPC replies."""
 import argparse
 from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from playwright.sync_api import expect, sync_playwright
+from mechanic_payout_browser import exercise_mechanic_payout, exercise_recipient_reload, exercise_rejected_order_reload
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location('pay_smoke', ROOT / 'tests/browser-smoke.py')
@@ -163,6 +164,10 @@ def run(directory, output, chromium):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=chromium, args=['--no-sandbox'])
             try:
+                exercise_rejected_order_reload(browser, base, smoke.new_page)
+                exercise_mechanic_payout(browser, base, smoke.new_page)
+                for kind in ('mechanic', 'mechanic_unpaid'):
+                    exercise_recipient_reload(browser, base, smoke.new_page, kind)
                 check_equal_preview(browser, base)
                 check_roster_refresh(browser, base)
                 fixture = PayFixture()

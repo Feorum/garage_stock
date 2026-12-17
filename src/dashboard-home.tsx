@@ -11,7 +11,7 @@ const dateKinds: Record<DashboardOrder['dateKind'], string> = {
 };
 
 function Visit({ order }: { order: DashboardOrder }) {
-  const tone = order.inReview ? 'review' : order.status === 'cancelled' ? 'cancelled' : order.tone;
+  const tone = order.returned ? 'returned' : order.inReview ? 'review' : order.status === 'cancelled' ? 'cancelled' : order.tone;
   const work = order.works[0];
   return <li>
     <a href={order.href} class={'home-visit visit-tone-' + tone}>
@@ -21,7 +21,7 @@ function Visit({ order }: { order: DashboardOrder }) {
       </span>
       <strong>{order.vehicle}</strong>
       {work && <span class="home-visit-work">{work.name}{order.works.length > 1 && ' +' + (order.works.length - 1)}</span>}
-      <span class="home-visit-status">{order.inReview ? 'На проверке' : order.phaseLabel}</span>
+      <span class="home-visit-status">{order.returned ? 'Возврат' : order.inReview ? 'На проверке' : order.phaseLabel}</span>
     </a>
   </li>;
 }
@@ -44,7 +44,7 @@ function Schedule({ orders, start, today }: { orders: DashboardOrder[]; start: s
     <div class="home-schedule-dates">
       {days.map(({ day, weekdayLabel, dateLabel, shortDateLabel, visits }) =>
         <a class="home-day-link" key={day} href={dashboardScopeHref(start, 'orders', day)}
-          aria-label={'Заказы на ' + dateLabel} aria-description={visits.length ? 'Заказов ' + visits.length : 'Нет заказов'}
+          aria-description={dateLabel + ' · ' + (visits.length ? 'Заказов ' + visits.length : 'Нет заказов')}
           aria-current={day === today ? 'date' : undefined}>
           <time dateTime={day}>
             <span class="home-weekday">{weekdayLabel}</span>

@@ -1,5 +1,7 @@
 # Business ledger
 
+For paired order and settlement profiles, see [От заявки до «Выемки»](order-settlement.md).
+
 The Business ledger is an Owner-only editable working copy of an imported XLSX
 workbook. It is separate from workshop orders, mechanic completions and frozen
 task prices. Editing historical allocations does not change those records.

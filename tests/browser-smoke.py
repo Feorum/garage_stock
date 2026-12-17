@@ -154,8 +154,8 @@ def run(args):
         try:
             # Both roles load only their own workspace navigation.
             for role, name, expected_links, forbidden in [
-                ('admin', 'Test Owner', ['К закрытию', 'Главная', 'Все заказы', 'Отчёты и история', 'Механики'], 'История'),
-                ('mechanic', 'Test Mechanic', ['Мои работы', 'История'], 'Отчёты'),
+                ('admin', 'Test Owner', ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Финансы', 'Отчёты', 'Механики', 'Настройки'], 'История'),
+                ('mechanic', 'Test Mechanic', ['Мои работы', 'История', 'Мои выплаты'], 'Отчёты'),
             ]:
                 viewport = {'width': 320, 'height': 844} if role == 'mechanic' else None
                 context, page, errors, live = new_page(browser, {'profile': {'name': name, 'role': role}}, viewport)
@@ -177,11 +177,11 @@ def run(args):
                     page.screenshot(path=str(args.output / 'owner-workspace.png'), full_page=True)
                     expect(page.get_by_role('link', name='Approved works', exact=True)).to_have_count(0)
                     page.evaluate("location.hash = '#catalogue'")
-                    expect(page.get_by_role('heading', name='К закрытию', exact=True)).to_be_visible()
-                    nav.get_by_role('link', name='Главная', exact=True).click()
-                    expect(page.get_by_role('heading', name='Главная', exact=True)).to_be_visible()
+                    expect(page.get_by_role('heading', name='Мастерская', exact=True)).to_be_visible()
+                    nav.get_by_role('link', name='Расписание', exact=True).click()
+                    expect(page.get_by_role('heading', name='Расписание', exact=True)).to_be_visible()
                     page.get_by_role('link', name='Перейти к содержимому', exact=True).evaluate('link => link.click()')
-                    expect(nav.get_by_role('link', name='Главная', exact=True)).to_have_attribute('aria-current', 'page')
+                    expect(nav.get_by_role('link', name='Расписание', exact=True)).to_have_attribute('aria-current', 'page')
                     assert page.evaluate("document.activeElement.id === 'main-content'")
                     check_no_private_data(page, owner_home=True)
                 else:
@@ -223,6 +223,26 @@ def run(args):
             assert not live, live
             passed.append('mobile sign-in, error handling and in-flight submit guard')
             context.close()
+
+            for identifier, feedback, notification in [
+                ('fixture@example.invalid', 'Неверный адрес электронной почты или пароль.', 'TOKEN_REFRESHED'),
+                ('Тестовый механик', 'Неверное имя или пароль.', 'TOKEN_REFRESHED'),
+                ('fixture@example.invalid', 'Неверный адрес электронной почты или пароль.', 'SIGNED_IN'),
+                ('Тестовый механик', 'Неверное имя или пароль.', 'SIGNED_IN'),
+            ]:
+                context, page, errors, live = new_page(browser, {
+                    'signedIn': False, 'loginError': 'Invalid login credentials', 'notificationDuringLogin': notification,
+                })
+                page.goto(base + '/index.html')
+                page.get_by_label('Имя или электронная почта', exact=True).fill(identifier)
+                page.get_by_label('Пароль', exact=True).fill('not-a-real-password')
+                page.get_by_role('button', name='Войти', exact=True).click()
+                expect(page.get_by_text(feedback, exact=True)).to_be_visible()
+                expect(page.get_by_role('navigation')).to_have_count(0)
+                assert not page.evaluate("__garageCalls.some(c => c.method === 'rpc' || c.method === 'from')")
+                assert not errors and not live, (errors, live)
+                context.close()
+            passed.append('A passive session renewal cannot authorize rejected login by name or email')
 
             context, page, errors, live = new_page(browser, {
                 'signedIn': False, 'profile': {'name': 'Test Mechanic', 'role': 'mechanic'},
@@ -277,6 +297,44 @@ def run(args):
             assert not live, live
             passed.append('session expiry wins delayed-profile race')
             context.close()
+
+            # The SDK can announce another account just before the old profile resolves.
+            for existing_session in (True, False):
+                context, page, errors, live = new_page(browser, {
+                    'signedIn': existing_session,
+                    'profile': {'name': 'Previous Owner', 'role': 'admin'},
+                    'switchDuringProfile': {'id': 'second-account', 'profile': {'name': 'Next Mechanic', 'role': 'mechanic'}},
+                })
+                page.add_init_script("""(() => {
+                    window.__displayedProfiles = [];
+                    new MutationObserver(() => {
+                        const name = document.querySelector('.account-menu > summary')?.textContent;
+                        if (name) __displayedProfiles.push(name.trim());
+                    }).observe(document, { childList: true, subtree: true, characterData: true });
+                })()""")
+                page.goto(base + '/index.html#orders')
+                if not existing_session:
+                    page.get_by_label('Имя или электронная почта', exact=True).fill('fixture@example.invalid')
+                    page.get_by_label('Пароль', exact=True).fill('not-a-real-password')
+                    page.get_by_role('button', name='Войти', exact=True).click()
+                ready(page, 'Next Mechanic')
+                assert 'Previous Owner' not in page.evaluate('__displayedProfiles')
+                check_no_private_data(page)
+                assert not errors and not live, (errors, live)
+                context.close()
+            passed.append('Switching accounts during startup or manual sign-in cannot mount a stale Owner profile')
+
+            context, page, errors, live = new_page(browser, {})
+            page.goto(base + '/index.html#cash-flow')
+            ready(page, 'Test Owner')
+            expect(page.get_by_label('Месяц движения')).to_be_visible()
+            page.evaluate("__garageAuth.recover('second-account', {name:'Next Mechanic',role:'mechanic'})")
+            ready(page, 'Next Mechanic')
+            expect(page.get_by_label('Месяц движения')).to_have_count(0)
+            expect(page.get_by_role('link', name='Мои работы', exact=True)).to_be_visible()
+            assert not errors and not live, (errors, live)
+            context.close()
+            passed.append('A recovery session for another account replaces the open Owner cash register')
 
             # The account callback remains verified, scrubbed and usable after configuration refactor.
             for flow in ('invite', 'recovery'):

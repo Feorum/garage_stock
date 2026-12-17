@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { alfortColumns, sourceText, type AlfortSource } from './alfort-source';
+import { useState } from 'preact/hooks';
+import { CircleAlert } from 'lucide-preact';
+import { Modal, PanelActions, Status } from './interface';
+import { alfortColumns, alfortCompletion, sourceText, type AlfortSource } from './alfort-source';
 import { AlfortFields } from './alfort-source-view';
-import { sheetRowStatus } from './alfort-order-journal';
+import { duplicateObservations, sheetRowStatus } from './alfort-order-journal';
 import './owner-alfort-mirror.css';
 
 type OrderSnapshot = {
@@ -46,30 +48,47 @@ function displaySource(row: AlfortMirrorRow) {
   return row.raw.date_display === undefined ? row.raw : { ...row.raw, date: row.raw.date_display };
 }
 
-export function AlfortMirrorCard({ row, openOrder, dismiss }: {
-  row: AlfortMirrorRow; openOrder: boolean; dismiss(): void;
+function SourceDifferences({ rows }: { rows: AlfortMirrorRow[] }) {
+  const fields = [...alfortColumns, ['G', 'wrapping_note', 'Заметка к оклейке'] as const,
+    ['H', 'tint_note', 'Заметка к тонировке'] as const];
+  const differences = fields.filter(([, field]) =>
+    new Set(rows.map(row => sourceText(row.raw[field]))).size > 1);
+  return <details class="source-differences">
+    <summary>Сравнить строки · {rows.length}</summary>
+    {differences.length ? differences.map(([letter, field, label]) => <section key={field}>
+      <h3>{letter} · {label}</h3>
+      <dl>{rows.map(item => <div key={item.id}>
+        <dt>Строка {item.row_number}</dt>
+        <dd>{(field === 'completion' ? alfortCompletion(item.raw[field]) : sourceText(item.raw[field])) || 'Пусто'}</dd>
+      </div>)}</dl>
+    </section>) : <p>Поля и заметки в этих строках совпадают.</p>}
+    <p>Сверьте дату, VIN и заметки в исходном листе. После исправления дождитесь следующего обновления таблицы.</p>
+  </details>;
+}
+
+export function AlfortMirrorCard({ row, source, openOrder, dismiss }: {
+  row: AlfortMirrorRow; source: AlfortMirrorData; openOrder: boolean; dismiss(): void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.showModal();
-    return () => { dialog.close(); trigger?.focus({ preventScroll: true }); };
-  }, []);
   const saved = row.order_snapshot;
-  return <dialog ref={ref} class="owner-alfort-dialog" aria-labelledby="alfort-card-heading"
-    onCancel={event => { event.preventDefault(); dismiss(); }}
-    onClick={event => { if (event.target === event.currentTarget) dismiss(); }}>
+  const title = sourceText(row.raw.vehicle) || saved?.vehicle || 'Автомобиль не указан';
+  const review = row.state === 'review';
+  const duplicates = duplicateObservations(row, source);
+  return <Modal title={title} className="owner-alfort-dialog" dismiss={dismiss}>
     <article>
-      <header>
+      <header data-panel-start tabIndex={-1}>
         <div>
-          <h2 id="alfort-card-heading">{sourceText(row.raw.vehicle) || saved?.vehicle || 'Автомобиль не указан'}</h2>
-          <p role={row.state === 'removed' ? 'status' : undefined}>{sheetRowStatus[row.state]}</p>
+          <h2>{title}</h2>
+          <p role={row.state === 'removed' ? 'status' : undefined}>
+            <Status tone={review ? 'attention' : row.state === 'completed' ? 'ready' : 'neutral'}
+              icon={review ? CircleAlert : undefined}>{sheetRowStatus[row.state]}</Status>
+            <span>Строка {row.row_number}</span>
+          </p>
         </div>
-        <button type="button" class="button" onClick={dismiss}>Закрыть</button>
+        <PanelActions close={dismiss} closeLabel="Закрыть строку" />
       </header>
       {row.issues.length > 0 && <ul>{[...new Set(row.issues.map(issue => issueLabel[issue] || 'Сверьте поля исходной строки.'))]
         .map(issue => <li key={issue}>{issue}</li>)}</ul>}
+      {duplicates.length > 0 && <SourceDifferences rows={[row, ...duplicates]} />}
       <AlfortFields source={displaySource(row)} />
       {saved && <section aria-label="Снимок заказа">
         <h3>{row.state === 'removed' ? 'Последний снимок заказа' : 'Заказ в приложении'}</h3>
@@ -84,7 +103,7 @@ export function AlfortMirrorCard({ row, openOrder, dismiss }: {
         : row.intake_id && <a class="button" href={'#orders/intake-' + encodeURIComponent(row.intake_id)
           + (row.state === 'review' ? '/review' : '')} onClick={dismiss}>Открыть заявку</a>)}
     </article>
-  </dialog>;
+  </Modal>;
 }
 
 export function OwnerAlfortMirror({ data, openRow, refresh, failed }: {

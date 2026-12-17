@@ -4,9 +4,20 @@
 .pay-workspace label { display: grid; gap: .35rem; margin: 0; }
 .pay-workspace input, .pay-workspace select, .pay-workspace textarea { width: 100%; min-width: 0; margin: 0; }
 .pay-list, .pay-lines, .pay-revisions { padding: 0; margin: 0; list-style: none; }
-.pay-list { display: grid; gap: var(--gap-control); }
-.pay-card,.pay-empty { padding: var(--gap-card); border: 1px solid var(--line); border-radius: var(--radius, 12px); background: var(--surface); }
-.pay-card h2 { margin: .25rem 0; font-size: 1.1rem; }
+.pay-list { display: grid; border-top: 1px solid var(--line); }
+.pay-workspace > [role=status]:empty { display: none; }
+.pay-card,.pay-empty { padding: 1rem 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.pay-card h2 { margin: .25rem 0; font-size: 1.05rem; }
+.pay-summary p { font-size: .87rem; }
+.pay-summary time, .pay-summary > strong { font-variant-numeric: tabular-nums; }
+.pay-summary > strong { font-size: .91rem; }
+@media (min-width: 1020px) {
+  .pay-card:has(> .pay-buttons) {
+    display: grid; align-items: center; gap: .75rem 1.35rem; grid-template-columns: minmax(0,1fr) minmax(11rem,auto);
+  }
+  .pay-list .pay-card > .pay-buttons { grid-area: 1/2; margin: 0; justify-content: end; }
+  .pay-card > :not(.pay-buttons,.pay-summary) { grid-column: 1/-1; }
+}
 .pay-summary, .pay-lines li, .pay-buttons { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
 .pay-summary > div { min-width: 0; overflow-wrap: anywhere; }
 .pay-buttons { justify-content: flex-start; margin-top: var(--gap-control); }

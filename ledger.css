@@ -4,7 +4,11 @@
 .ledger-control label { color: var(--muted); font-size: .8rem; font-weight: 600; }
 .ledger-control input, .ledger-control select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid var(--control-line); border-radius: .4rem; background: var(--inset); color: var(--ink); }
 .ledger-toolbar > .button { flex: 0 0 auto; }
-.ledger-source { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--gap-control) var(--gap-card); padding: var(--gap-control) var(--gap-card); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: .88rem; }
+.ledger-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding-bottom: .55rem; font-size: .89rem; }
+.ledger-source strong { font-size: 1.06rem; }
+.ledger-source span { color: var(--muted); }
+.ledger-workspace > [role=status]:has(> strong:empty:only-child), .ledger-workspace > div:empty { display: none; }
+.ledger-selectors > label[hidden] { display: none; }
 .ledger-source p { margin: 0; }
 .ledger-source small { display: block; margin-top: 3px; color: var(--muted); }
 .ledger-counts { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
@@ -13,7 +17,7 @@
 .ledger-counts dd { font-size: 1.2rem; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0 0; }
 .ledger-notice { font-size: .88rem; line-height: 1.65; color: var(--muted); }
 .ledger-notice code { padding: 2px 5px; background: var(--inset); border-radius: 4px; }
-.ledger-list { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; overflow: clip; min-width: 0; }
+.ledger-list { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); overflow: clip; min-width: 0; }
 .ledger-column-headings, .ledger-summary { display: grid; grid-template-columns: 55px 90px minmax(150px,1fr) 105px 100px 16px; gap: 12px; align-items: center; }
 .ledger-column-headings { padding: 9px 14px; background: var(--surface-raised); color: var(--muted); font-size: .78rem; font-weight: 650; }
 .ledger-record { border-top: 1px solid var(--line); }
@@ -41,12 +45,14 @@
 .ledger-cell-note code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ledger-cell-note.is-warning { color: var(--warning); }
 .ledger-source-detail { margin-top: 12px; border: 1px solid var(--line); border-radius: 7px; padding: 0 12px; }
-.ledger-source-detail > summary { min-height: 44px; display: flex; align-items: center; font-size: .8rem; color: var(--green); cursor: pointer; }
+.ledger-source-detail > summary { min-height: 44px; align-content: center; font-size: .85rem; color: var(--body-ink); cursor: pointer; }
+.ledger-workspace > .ledger-source-detail { background: var(--paper); border: none; margin-block: .35rem; }
 .ledger-form { padding: var(--gap-card); background: var(--surface); border: 1px solid var(--control-line); border-radius: 10px; }
 .ledger-form fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
 .ledger-form legend { font-size: 1.05rem; font-weight: 650; margin-bottom: 10px; }
 .ledger-form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--gap-control) var(--gap-card); margin: var(--gap-control) 0; }
-.ledger-form-grid .ledger-control { min-width: 0; }
+.ledger-form-grid .ledger-control { min-width: 0; align-content: start; }
+.ledger-form-grid .ledger-control textarea { margin-top: 4px; }
 .ledger-form input, .ledger-form textarea, .ledger-form select { max-width: 100%; }
 .ledger-form textarea { display: block; width: 100%; min-height: 80px; border: 1px solid var(--line); border-radius: 7px; padding: 10px; font: inherit; font-size: .88rem; color: var(--ink); background: var(--surface); }
 .ledger-form label { font-size: .8rem; font-weight: 600; }
@@ -102,3 +108,17 @@
 .ledger-summary .ledger-row-amount { overflow-wrap: anywhere; }
 .ledger-toolbar > .button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 650px) { .ledger-summary::after { grid-area: chevron; } }
+
+@media (max-width: 650px) {
+  .ledger-toolbar.ledger-selectors, .ledger-toolbar.ledger-filters {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem .6rem;
+  }
+  .ledger-selectors label:first-child, .ledger-filters label:first-child { grid-column: 1/-1; }
+  .ledger-toolbar select { text-overflow: ellipsis; min-width: 0; padding-inline: .5rem; }
+  .ledger-toolbar .button { font-size: .84rem; padding-inline: .5rem; min-height: 46px; }
+  .ledger-toolbar .button[aria-pressed=true] { background: var(--accent-soft); }
+}
+@media (max-width: 355px) {
+  .ledger-toolbar.ledger-filters > *, .ledger-selectors > label { grid-column: 1/-1; }
+  .ledger-selectors > .button { min-height: 55px; }
+}

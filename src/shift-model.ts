@@ -1,5 +1,5 @@
 import { matchingAlfortFields, type AlfortSource } from './alfort-source';
-import { workshopDay, type Navigate } from './workspace-types';
+import { workshopDay } from './workspace-types';
 import { compareOrderDays, newestFirst, orderDay, workshopOrderDay } from './order-calendar';
 
 export type ParticipantStatus = 'assigned' | 'working' | 'blocked' | 'confirmed';
@@ -84,31 +84,9 @@ export interface Order {
   source_missing?: boolean;
   tasks: Task[];
 }
-export interface TaskRow { order: Order; task: Task }
-export interface Intake {
-  id: string;
-  status: string;
-  order_id?: string;
-  row_numbers?: number[];
-  source_name?: string;
-  latest?: { vehicle?: string; vin?: string };
-  original?: { vehicle?: string; vin?: string };
-  suggested_order?: Pick<Order, 'planned_date' | 'due_date'>;
-}
-export type Section = 'shift' | 'assigned' | 'manager-orders' | 'my-work' | 'history';
-export type TeamAction = 'start' | 'join' | 'confirm' | 'block' | 'resume' | 'leave' | 'note';
-export interface Profile { id: string; name: string; role: string }
 export interface GarageClient {
   rpc(name: string, params?: Record<string, unknown>): PromiseLike<{data: unknown; error?: { code?: string; message?: string } | null}>;
 }
-export interface ShiftProps {
-  client: GarageClient;
-  profile: Profile;
-  section: Section;
-  recordId?: string;
-  navigate: Navigate;
-}
-
 export const participantLabel: Record<ParticipantStatus, string> = {
   assigned: 'Назначено', working: 'В работе', blocked: 'Приостановлено', confirmed: 'Подтверждено'
 };
@@ -123,6 +101,12 @@ export function taskName(task: Pick<Task, 'work_name' | 'work_code' | 'options'>
   const tint = task.work_code === 'W19' && task.options?.tint_percent;
   return tint ? `${task.work_name} · ${tint}%` : task.work_name;
 }
+export function wasReturned(order: Order) {
+  const flow = order.vehicle_workflow;
+  if (order.status !== 'published' || (flow && flow.state !== 'available' && flow.state !== 'active')) return false;
+  return flow?.returned_at ? newestFirst(flow.returned_at, flow.handed_at) < 0 : Boolean(flow?.return_note);
+}
+
 export function isTerminal(task: Task) { return task.status === 'completed' || task.status === 'cancelled'; }
 
 // During an additive rollout an older reader can still return the single-mechanic fields.
@@ -138,25 +122,6 @@ export function mine(task: Task, id: string) {
   if (task.my_status !== undefined) return task.my_status;
   return participants(task).find(member => member.mechanic_id === id)?.status ?? null;
 }
-export function confirmations(task: Task) {
-  const team = participants(task);
-  return { count: team.filter(person => person.status === 'confirmed').length, total: team.length };
-}
-export function mayJoin({ order, task }: TaskRow, id: string) {
-  return order.vehicle_workflow?.state === 'active' && order.source === 'manager' && order.status === 'published' && !isTerminal(task) && !task.roster_locked && !mine(task, id);
-}
-export function primaryAction(row: TaskRow, id: string): TeamAction | null {
-  if (row.order.status !== 'published' || row.order.vehicle_workflow?.state !== 'active' || isTerminal(row.task)) return null;
-  const status = mine(row.task, id);
-  if (status === 'assigned') return 'start';
-  if (status === 'blocked') return 'resume';
-  if (status === 'working') return 'confirm';
-  return mayJoin(row, id) ? 'join' : null;
-}
-export const actionLabel: Record<TeamAction, string> = {
-  start: 'Начать работу', join: 'Присоединиться', confirm: 'Подтвердить свою работу', block: 'Приостановить',
-  resume: 'Продолжить работу', leave: 'Вернуть в очередь', note: 'Оставить заметку'
-};
 const localTimestamp = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export function today() { return workshopDay(); }
 export function dayLabel(date?: string) {
@@ -168,19 +133,6 @@ export function instantLabel(value?: string) {
   if (!value) return '';
   const instant = new Date(value);
   return Number.isNaN(instant.getTime()) ? '' : localTimestamp.format(instant);
-}
-const vehicleLabels: Record<VehicleState, string> = {
-  available: 'Можно взять', active: 'В работе', review: 'Передан владельцу', closed: 'Закрыт', cancelled: 'Отменён'
-};
-export function vehicleLabel(order: Order) {
-  const state = order.vehicle_workflow?.state;
-  if (state === 'available' && !order.vehicle_workflow?.can_take) return 'Ожидает механика';
-  if (state) return vehicleLabels[state];
-  return order.status === 'closed' ? 'Закрыт' : order.status === 'cancelled' ? 'Отменён' : 'Статус недоступен';
-}
-export function visibleProgress(order: Order) {
-  return { completed: order.vehicle_workflow?.completed_count ?? order.tasks.filter(task => task.status === 'completed').length,
-    unfinished: order.vehicle_workflow?.unfinished_count ?? order.tasks.filter(task => !isTerminal(task)).length };
 }
 export function sortVisits<T extends Order>(orders: T[]) {
   return orders.map(order => ({ order, day: orderDay(order) })).sort((a, b) =>
@@ -197,10 +149,6 @@ export function finishedAt(task: Task, id: string) {
   return participants(task).find(person => person.mechanic_id === id)?.confirmed_at || task.completed_at || '';
 }
 
-interface Group {
-  title: string;
-  orders: Order[];
-}
 export function hasMechanicHistory(order: Order, id: string) {
   const flow = order.vehicle_workflow;
   return order.tasks.some(task => mine(task, id) === 'confirmed') || flow?.handed_by === id ||
@@ -221,45 +169,4 @@ export function sortHistoryVisits<T extends Order>(orders: T[], mechanic: string
     .map(order => ({ order, ...historyOrderDate(order, mechanic) }))
     .sort((a, b) => b.day.localeCompare(a.day) || newestFirst(a.timestamp, b.timestamp) || a.order.id.localeCompare(b.order.id))
     .map(({ order }) => order);
-}
-export function vehicleGroups(section: Section, orders: Order[], id: string): Group[] {
-  if (section === 'history') return [{ title: 'История по автомобилям', orders: sortHistoryVisits(orders, id) }];
-  const groups = new Map<string, Order[]>();
-  function add(title: string, order: Order) {
-    const group = groups.get(title) || [];
-    group.push(order);
-    groups.set(title, group);
-  }
-  const queueTitles = ['Можно взять', 'Уже в работе', 'Переданы владельцу'];
-  const shiftTitles = [
-    'Мои автомобили в работе',
-    'Работаю в команде',
-    'Назначенные автомобили',
-    'Можно взять',
-    'Переданы владельцу',
-    'Завершённые автомобили',
-  ];
-  for (const order of sortVisits(orders)) {
-    const workflow = order.vehicle_workflow;
-    const member = order.tasks.some((task) => mine(task, id));
-    const holder = workflow?.holder_id === id;
-    if (section === 'manager-orders') {
-      if (order.source !== 'manager' || order.status !== 'published') continue;
-      if (workflow?.state === 'available' && workflow.can_take) add('Можно взять', order);
-      else if (workflow?.state === 'active') add('Уже в работе', order);
-      else if (workflow?.state === 'review' && (member || holder)) add('Переданы владельцу', order);
-      continue;
-    }
-    if (section === 'assigned' && order.source !== 'owner') continue;
-    if (order.status !== 'published') {
-      if (section === 'my-work' && hasMechanicHistory(order, id)) add('Завершённые автомобили', order);
-    } else if (workflow?.state === 'active' && holder) add('Мои автомобили в работе', order);
-    else if (workflow?.state === 'active' && member) add('Работаю в команде', order);
-    else if (workflow?.state === 'review' && (member || holder)) add('Переданы владельцу', order);
-    else if (workflow?.can_take) add(order.source === 'owner' ? 'Назначенные автомобили' : 'Можно взять', order);
-    else if (!workflow && member) add('Назначенные автомобили', order);
-  }
-  return (section === 'manager-orders' ? queueTitles : shiftTitles)
-    .filter((title) => groups.has(title))
-    .map((title) => ({ title, orders: groups.get(title)! }));
 }

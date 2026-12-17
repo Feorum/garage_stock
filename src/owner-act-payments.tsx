@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { paymentChannels, paymentStatuses, summarizeActPayments } from './act-payment-model.js';
 import { formatOrderDay } from './order-calendar';
-import { OwnerAlfortReceipts, type AlfortReceipt } from './owner-alfort-receipts';
+import { OwnerAlfortReceipts } from './owner-alfort-receipts';
+import type { AlfortReceipt } from './alfort-receipt-model';
 import { money } from './pay-model';
+import { useOwnerData } from './owner-data';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
 import './owner-act-payments.css';
@@ -61,7 +63,7 @@ function ActPaymentRow({ row, hasAlfortReceipt, client, update, reload }: {
       {' · '}<time dateTime={row.act_date}>{formatOrderDay(row.act_date)}</time>
     </div>
     <div><strong>{row.amount_kopeks == null ? 'Сумма акта неизвестна' : money(row.amount_kopeks)}</strong>
-      <div>{paymentChannels[row.channel]} · {paymentStatuses[row.status]}</div>
+      <div class={'act-status is-' + row.status}>{paymentChannels[row.channel]} · {paymentStatuses[row.status]}</div>
     </div>
     {hasAlfortReceipt ? <span>В поступлении ALFORT</span> : editing ? <form onSubmit={save} aria-label={'Оплата акта № ' + row.number}>
       <fieldset disabled={busy}>
@@ -81,7 +83,8 @@ function ActPaymentRow({ row, hasAlfortReceipt, client, update, reload }: {
   </article>;
 }
 
-export function OwnerActPayments({ client }: { client: Client }) {
+export function OwnerActPayments({ client, covered = false }: { client: Client; covered?: boolean }) {
+  const { financeChanges } = useOwnerData();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [receipts, setReceipts] = useState<AlfortReceipt[]>([]);
   const [failed, setFailed] = useState(false);
@@ -104,11 +107,19 @@ export function OwnerActPayments({ client }: { client: Client }) {
     }
   }
   useEffect(() => {
+    if (covered) return;
     const controller = new AbortController();
-    setRows(null);
-    void load(controller.signal);
-    return () => { controller.abort(); epoch.current++; };
-  }, [client]);
+    const refresh = () => { void load(controller.signal); };
+    financeChanges.addEventListener('receipts', refresh);
+    financeChanges.addEventListener('payment', refresh);
+    refresh();
+    return () => {
+      controller.abort();
+      epoch.current++;
+      financeChanges.removeEventListener('receipts', refresh);
+      financeChanges.removeEventListener('payment', refresh);
+    };
+  }, [client, covered, financeChanges]);
 
   const summary = summarizeActPayments(rows || [], channel);
   const outsideChannel = channel === 'all' || channel === 'unknown' ? 0
@@ -132,7 +143,7 @@ export function OwnerActPayments({ client }: { client: Client }) {
     </div>
     {failed ? <p role="alert">Не удалось загрузить оплаты. <button class="button" type="button" onClick={() => void load()}>Повторить</button></p>
       : rows == null ? <p role="status">Загружаем акты…</p> : <>
-        <OwnerAlfortReceipts client={client} rows={rows} receipts={receipts} reload={load} />
+        <OwnerAlfortReceipts client={client} rows={rows} receipts={receipts} covered={covered} />
         <div class="owner-board-card act-payment-summary" aria-live="polite">
           <strong>Неоплаченные по выбранному способу: {summary.unpaidCount}</strong>
           <span>{summary.unpaidMissing && summary.unpaidMissing === summary.unpaidCount
@@ -148,6 +159,7 @@ export function OwnerActPayments({ client }: { client: Client }) {
           update={mark => {
             setRows(current => current?.map(old => old.order_id === row.order_id && old.version <= mark.version ? { ...old, ...mark } : old) ?? null);
             setAnnouncement('Отметка по акту № ' + row.number + ' сохранена.');
+            financeChanges.dispatchEvent(new Event('payment'));
           }} />)}
           {!visible.length && <p>{rows.length ? 'По выбранным фильтрам актов нет.' : 'Акты ещё не выдавались.'}</p>}
         </div>

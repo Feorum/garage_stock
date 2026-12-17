@@ -1,0 +1,116 @@
+.ledger-reconciliation {
+  display: grid;
+  min-width: 0;
+  gap: var(--gap-control);
+}
+
+.ledger-reconciliation h3,
+.ledger-reconciliation h4,
+.ledger-reconciliation p {
+  margin: 0;
+}
+
+.ledger-reconciliation-intro,
+.ledger-reconciliation-body > p {
+  color: var(--muted);
+  font-size: .88rem;
+}
+
+.ledger-reconciliation-counts > div {
+  flex: 1 1 10rem;
+}
+
+.ledger-reconciliation-record + .ledger-reconciliation-record {
+  border-top: 1px solid var(--line);
+}
+
+.ledger-reconciliation-summary {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) minmax(0, 12rem) .75rem;
+  gap: var(--gap-control);
+  align-items: center;
+  min-height: 48px;
+  padding: var(--gap-row) var(--gap-card);
+  cursor: pointer;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+
+.ledger-reconciliation-summary::after {
+  width: .5rem;
+  height: .5rem;
+  border-inline-end: 1.5px solid var(--accent);
+  border-bottom: 1.5px solid var(--accent);
+  transform: rotate(45deg);
+  content: '';
+}
+
+.ledger-reconciliation-record[open] > .ledger-reconciliation-summary::after {
+  transform: rotate(225deg);
+}
+
+.ledger-reconciliation-summary:hover,
+.ledger-reconciliation-record[open] > .ledger-reconciliation-summary {
+  background: var(--surface-raised);
+}
+
+.ledger-reconciliation-summary > span,
+.ledger-reconciliation-summary small {
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.ledger-reconciliation-summary small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.ledger-reconciliation-body {
+  display: grid;
+  gap: var(--gap-control);
+  padding: var(--gap-control) var(--gap-card);
+  border-top: 1px solid var(--line);
+}
+
+.ledger-reconciliation-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--gap-card);
+}
+
+.ledger-reconciliation-side {
+  min-width: 0;
+}
+
+.ledger-reconciliation-side > .ledger-source-detail > .ledger-values {
+  margin-bottom: var(--gap-control);
+}
+
+.ledger-reconciliation .ledger-reconciliation-note {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: .8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 650px) {
+  .ledger-reconciliation-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ledger-reconciliation-summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) .75rem;
+  }
+
+  .ledger-reconciliation-summary > strong {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+
+  .ledger-reconciliation-summary::after {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+}

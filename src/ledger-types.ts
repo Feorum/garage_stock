@@ -6,14 +6,19 @@ export interface Cell {
   cached?: Value;
   override?: boolean;
   format?: string;
+  note?: string;
+  expression?: string;
+  origin_order?: string;
 }
 export type Cells = Record<string, Cell>;
 export interface LedgerRow {
   id: string;
   source_row: number | null;
   section: string;
+  original_section?: string;
   cells: Cells;
   original_cells?: Cells;
+  metadata?: { cell_sources?: Record<string, { formatted_value?: string; note?: string; formula_attributes?: Record<string, string> }> };
   archived: boolean;
   version: number;
 }
@@ -34,11 +39,17 @@ export interface Section {
 export interface Sheet {
   id: string;
   name: string;
-  metadata?: { source_period?: { year: number; month: number }; sections?: Section[]; warnings?: unknown[] };
+  metadata?: {
+    profile?: string;
+    source_period?: { year: number; month: number };
+    sections?: Section[];
+    warnings?: unknown[];
+  };
 }
 export interface Workbook {
   id: string;
   revision: number;
+  imported_at?: string;
   name?: string;
   filename?: string;
   sheets: Sheet[];

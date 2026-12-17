@@ -1,9 +1,8 @@
 import type { PrivatePricing, Payout } from './pay-model';
 import type { GarageClient, Order, Task } from './shift-model';
 import { isAlfortSource } from './alfort-source';
-import { isWrappingOperation, participants } from './shift-model';
+import { participants } from './shift-model';
 import { WORKS, AVAILABLE_WORKS } from './catalogue.js';
-import { compareOrderDays, orderDay } from './order-calendar';
 
 export interface OwnerOrder extends Order {
   vehicle_group_code: string;
@@ -58,18 +57,6 @@ export interface OrderFields {
   priority: string;
   instructions: string;
 }
-export interface Choice {
-  id?: string;
-  work_code: string;
-  options: { tint_percent?: number };
-  assigned_to: string | null;
-  mechanic_ids: string[];
-  instructions: string;
-}
-export interface Draft {
-  fields: OrderFields;
-  choices: Choice[];
-}
 export type Mode = 'new' | 'intake' | 'edit';
 export interface EditorSeed {
   promptGift?: boolean;
@@ -102,9 +89,10 @@ export interface Money {
   net_amount?: number | null;
 }
 export type Mutate = <T>(name: string, args: Record<string, unknown>) => Promise<T>;
-export const protectedTask = (t: Task) =>
-  ['in_progress', 'blocked', 'completed'].includes(t.status) || Boolean(t.working_mechanic_id);
 export const hood = new Set(['W01', 'W03', 'W04']);
+export function sameWorkOrHoodVariant(code: string, other: string | undefined) {
+  return code === other || (hood.has(code) && hood.has(other || ''));
+}
 export const availableWorks = (group: string): string[] =>
   (AVAILABLE_WORKS as Record<string, string[]>)[group] || [];
 export const workName = (code: string) => WORKS.find((w) => w.code === code)?.name || code;
@@ -133,19 +121,6 @@ export function orderPhase(order: OwnerOrder) {
 
 export const orderAuthor = (order: OwnerOrder) => order.source === 'manager' ? 'Менеджер' : 'Вы';
 export const isArchived = (order: OwnerOrder) => order.status === 'closed' || order.status === 'cancelled';
-export const fieldLabel: Record<keyof OrderFields, string> = {
-  vehicle: 'Автомобиль',
-  vin: 'VIN',
-  colour: 'Цвет',
-  source: 'Источник заказа',
-  manager_label: 'Менеджер',
-  vehicle_group_code: 'Группа автомобилей',
-  planned_date: 'Плановая дата',
-  due_date: 'Срок выполнения',
-  priority: 'Приоритет',
-  instructions: 'Указания',
-};
-
 export async function read<T>(
   client: GarageClient,
   name: string,
@@ -163,103 +138,4 @@ export function errorText(error: unknown) {
   if (code === 'P0001' || code === '23514' || code === '22P02')
     return 'Проверьте состав работ, команду и введённые данные.';
   return 'Не удалось подтвердить изменение. Проверьте подключение и повторите попытку.';
-}
-export function initialDraft({ mode, order, intake }: EditorSeed): Draft {
-  const seed =
-    order ||
-    (mode === 'intake'
-      ? { ...(intake?.latest || intake?.original || {}), ...intake?.suggested_order, source: 'manager' }
-      : {});
-  const fields: OrderFields = {
-    vehicle: '',
-    vin: '',
-    colour: '',
-    source: 'owner',
-    manager_label: '',
-    vehicle_group_code: '',
-    planned_date: '',
-    due_date: '',
-    priority: 'normal',
-    instructions: '',
-  };
-  for (const key of Object.keys(fields) as (keyof OrderFields)[]) {
-    const value = (seed as Record<string, unknown>)[key];
-    if (typeof value === 'string') fields[key] = value;
-  }
-  const tasks = order?.tasks || intake?.suggested_tasks || [];
-  return {
-    fields,
-    choices: tasks
-      .filter((t) => t.status !== 'cancelled' && t.work_code && !isWrappingOperation(t.work_code))
-      .map((t) => ({
-        ...(mode === 'edit' ? { id: t.id } : {}),
-        work_code: t.work_code!,
-        options: t.options || {},
-        assigned_to: t.assigned_to || null,
-        mechanic_ids: fields.source === 'owner' ? participants(t).map((m) => m.mechanic_id) : [],
-        instructions: t.instructions || '',
-      })),
-  };
-}
-export function quoteTasks(choices: Choice[]) {
-  return choices.map(({ mechanic_ids: _team, ...task }) => task);
-}
-export function listEntries(orders: OwnerOrder[], intakes: OwnerIntake[], query: string, filter: string) {
-  const needle = query.trim().toLocaleLowerCase('ru-RU');
-  const matches = (values: unknown[]) =>
-    values.some((v) =>
-      String(v || '')
-        .toLocaleLowerCase('ru-RU')
-        .includes(needle),
-    );
-  const rows: {
-    id: string;
-    source: string;
-    label: string;
-    row: number;
-    day: string;
-    order?: OwnerOrder;
-    intake?: OwnerIntake;
-  }[] = [];
-  for (const order of orders) {
-    if (
-      filter === 'review' ||
-      (filter === 'handoff' && order.vehicle_workflow?.state !== 'review') ||
-      (filter === 'open' && order.status !== 'published') ||
-      (filter === 'closed' && !isArchived(order))
-    )
-      continue;
-    if (
-      !matches([order.vehicle, order.vin, order.order_number, order.manager_label, order.vehicle_group_name])
-    )
-      continue;
-    rows.push({
-      id: order.id,
-      source: order.source_id || '',
-      label: order.source_name || 'Другие заказы',
-      row: order.source_row_number || 0,
-      day: orderDay(order),
-      order,
-    });
-  }
-  for (const intake of intakes) {
-    if (intake.order_id || intake.status !== 'pending' || ['closed', 'handoff'].includes(filter)) continue;
-    const raw = intake.latest || intake.original || {};
-    if (!matches([raw.vehicle, raw.vin, raw.manager_label, intake.source_name])) continue;
-    rows.push({
-      id: intake.id,
-      source: intake.source_id || '',
-      label: intake.source_name || 'Заявки менеджеров',
-      row: intake.row_numbers?.length ? Math.min(...intake.row_numbers) : 0,
-      day: orderDay(intake.suggested_order || {}),
-      intake,
-    });
-  }
-  return rows.sort(
-    (a, b) =>
-      compareOrderDays(a.day, b.day) || Number(!a.source) - Number(!b.source) ||
-      a.label.localeCompare(b.label, 'ru') ||
-      a.source.localeCompare(b.source) ||
-      (a.row || Infinity) - (b.row || Infinity) || a.id.localeCompare(b.id),
-  );
 }

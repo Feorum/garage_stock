@@ -1,91 +1,34 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatOrderDay } from './order-calendar';
-import { decimal, hundredths, money } from './pay-model';
+import { money } from './pay-model';
+import {
+  amounts, enterAmount, metricTotal, prepareResult, prepareTerms, resultDraft, termAmounts,
+  type Amount, type Metric, type MonthRow, type ResultChoice, type ResultDetail, type ResultDraft,
+  type ResultTerms, type SavedResult, type TermAmount, type TermsDraft,
+} from './owner-order-results-model';
 import { readRpc, uncertainWrite } from './workspace-rpc';
-import { workshopDay } from './workspace-types';
-import type { Client } from './workspace-types';
+import { workshopDay, type Client } from './workspace-types';
 import './owner-order-results.css';
 
-const amountLabels = {
+const amountLabels: Record<Amount, string> = {
   revenue_kopeks: 'Выручка, BYN',
   consumables_kopeks: 'Расходники, BYN',
   labor_kopeks: 'Начисления за работу, BYN',
   rent_kopeks: 'Аренда, BYN',
   other_kopeks: 'Другие расходы, BYN',
-} as const;
-type Amount = keyof typeof amountLabels;
-const amounts = Object.keys(amountLabels) as Amount[];
-type Values = Record<Amount, number | null> & { work_date: string; tint_assigned: boolean };
-type Draft = Record<Amount, string> & { work_date: string; tint_assigned: boolean };
-type Saved = Values & {
-  version: number; after_consumables_kopeks: number | null; result_kopeks: number | null;
-  tint_kopeks: number | null; tint_payee: string | null; total_labor_kopeks: number | null;
 };
-type Choice = {
-  order_id: string; custom: boolean; vehicle: string; order_number: string | null; order_date?: string; archived: boolean;
-};
-type Reference = {
-  work_date: string | null; revenue_kopeks: number | null; issued_act: boolean; film_kopeks: number | null;
-  labor_kopeks: number | null; separate_custom_amounts: boolean;
-};
-type Detail = { saved: Saved | null; reference: Reference };
-type Terms = { version: number; tint_payee: string | null; tint_kopeks: number | null; geely_film_kopeks: number | null; custom_film_kopeks: number | null };
-type TermAmount = 'tint_kopeks' | 'geely_film_kopeks' | 'custom_film_kopeks';
 const termLabels: Record<TermAmount, string> = {
   tint_kopeks: 'Тонировка за машину, BYN',
   geely_film_kopeks: 'Плёнка Geely за машину, BYN',
   custom_film_kopeks: 'Плёнка для нестандартного заказа, BYN',
 };
-const termAmounts = Object.keys(termLabels) as TermAmount[];
-type MonthRow = Choice & Saved;
-type Metric = 'after_consumables_kopeks' | 'result_kopeks';
 
-function orderKey(order: Choice) {
+function orderKey(order: ResultChoice) {
   return (order.custom ? 'custom/' : '') + order.order_id;
 }
 
-function orderTitle(order: Choice) {
+function orderTitle(order: ResultChoice) {
   return [order.vehicle, order.order_number || 'Нестандартный заказ', order.archived ? 'В архиве' : ''].filter(Boolean).join(' · ');
-}
-
-function enterAmount(value?: number | null) {
-  return value == null ? '' : decimal(value);
-}
-
-function resultDraft(detail: Detail): Draft {
-  const { saved, reference } = detail;
-  if (saved) return {
-    work_date: saved.work_date,
-    tint_assigned: saved.tint_assigned,
-    revenue_kopeks: enterAmount(saved.revenue_kopeks),
-    consumables_kopeks: enterAmount(saved.consumables_kopeks),
-    labor_kopeks: enterAmount(saved.labor_kopeks),
-    rent_kopeks: enterAmount(saved.rent_kopeks),
-    other_kopeks: enterAmount(saved.other_kopeks),
-  };
-  return {
-    work_date: reference.work_date || '',
-    tint_assigned: false,
-    revenue_kopeks: enterAmount(reference.revenue_kopeks),
-    consumables_kopeks: '',
-    labor_kopeks: reference.separate_custom_amounts ? '' : enterAmount(reference.labor_kopeks),
-    rent_kopeks: '',
-    other_kopeks: '',
-  };
-}
-
-function enterValues(draft: Draft): Values | null {
-  const values: Values = {
-    work_date: draft.work_date, tint_assigned: draft.tint_assigned,
-    revenue_kopeks: null, consumables_kopeks: null, labor_kopeks: null, rent_kopeks: null, other_kopeks: null,
-  };
-  for (const field of amounts) {
-    if (!draft[field].trim()) continue;
-    const value = hundredths(draft[field]);
-    if (value == null) return null;
-    values[field] = value;
-  }
-  return values;
 }
 
 function LoadingError({ message, retry }: { message: string; retry(): void }) {
@@ -93,9 +36,9 @@ function LoadingError({ message, retry }: { message: string; retry(): void }) {
 }
 
 function TermsEditor({ client, terms, refresh, saved }: {
-  client: Client; terms: Terms; refresh(): void; saved(value: Terms): void;
+  client: Client; terms: ResultTerms; refresh(): void; saved(value: ResultTerms): void;
 }) {
-  const [draft, setDraft] = useState<(Record<TermAmount, string> & { tint_payee: string; version: number }) | null>(null);
+  const [draft, setDraft] = useState<TermsDraft | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
@@ -117,29 +60,19 @@ function TermsEditor({ client, terms, refresh, saved }: {
       setStatus('Ставки обновились. Откройте настройки снова.');
       return;
     }
-    const input: Omit<Terms, 'version'> = {
-      tint_payee: draft.tint_payee.trim() || null, tint_kopeks: null, geely_film_kopeks: null, custom_film_kopeks: null,
-    };
-    for (const field of termAmounts) {
-      if (!draft[field].trim()) continue;
-      const number = hundredths(draft[field]);
-      if (number == null) {
-        setStatus('Проверьте суммы. Можно указать до двух знаков после запятой.');
-        return;
-      }
-      input[field] = number;
-    }
-    if ((input.tint_payee == null) !== (input.tint_kopeks == null)) {
-      setStatus('Для тонировки укажите исполнителя и ставку.');
+    const prepared = prepareTerms(draft);
+    if ('error' in prepared) {
+      setStatus(prepared.error);
       return;
     }
+    const { input } = prepared;
     const key = JSON.stringify([draft.version, input]);
     if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
     guard.current = true;
     setBusy(true);
     setStatus('');
     try {
-      const updated = await readRpc<Terms>(client, 'garage_save_order_result_terms', {
+      const updated = await readRpc<ResultTerms>(client, 'garage_save_order_result_terms', {
         p_expected_version: draft.version, p_terms: input, p_request_id: request.current.id,
       });
       request.current = null;
@@ -191,16 +124,16 @@ function TermsEditor({ client, terms, refresh, saved }: {
 }
 
 function ResultEditor({ client, order, terms, refreshTerms, afterSave, savingChanged }: {
-  client: Client; order: Choice; terms: Terms | null; refreshTerms(): void; afterSave(): void; savingChanged(saving: boolean): void;
+  client: Client; order: ResultChoice; terms: ResultTerms | null; refreshTerms(): void; afterSave(): void; savingChanged(saving: boolean): void;
 }) {
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [detail, setDetail] = useState<ResultDetail | null>(null);
+  const [draft, setDraft] = useState<ResultDraft | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [filmTermsVersion, setFilmTermsVersion] = useState<number | null>(null);
-  const [tintTerms, setTintTerms] = useState<Terms | null>(null);
+  const [tintTerms, setTintTerms] = useState<ResultTerms | null>(null);
   const request = useRef<{ key: string; id: string } | null>(null);
   const guard = useRef(false);
 
@@ -212,7 +145,7 @@ function ResultEditor({ client, order, terms, refreshTerms, afterSave, savingCha
     setFilmTermsVersion(null);
     setTintTerms(null);
     const params = { p_order_id: order.order_id, p_custom: order.custom };
-    void readRpc<Detail>(client, 'garage_order_result', params, controller.signal).then(result => {
+    void readRpc<ResultDetail>(client, 'garage_order_result', params, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       setDetail(result);
       setDraft(resultDraft(result));
@@ -225,18 +158,12 @@ function ResultEditor({ client, order, terms, refreshTerms, afterSave, savingCha
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (guard.current || !detail || !draft) return;
-    const values = enterValues(draft);
-    if (!values || !values.work_date) {
-      setStatus('Проверьте дату и суммы. В сумме можно указать до двух знаков после запятой.');
+    const prepared = prepareResult(draft, detail.saved, tintTerms, filmTermsVersion);
+    if ('error' in prepared) {
+      setStatus(prepared.error);
       return;
     }
-    const version = detail.saved?.version ?? 0;
-    const tintVersion = values.tint_assigned && !detail.saved?.tint_assigned ? tintTerms?.version : null;
-    const expectedTerms = tintVersion ?? filmTermsVersion;
-    if (tintVersion != null && filmTermsVersion != null && tintVersion !== filmTermsVersion) {
-      setStatus('Плёнка и тонировка выбраны по разным версиям ставок. Проверьте подстановки.');
-      return;
-    }
+    const { version, expectedTerms, values } = prepared;
     const key = JSON.stringify([version, expectedTerms, values]);
     if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
     guard.current = true;
@@ -244,7 +171,7 @@ function ResultEditor({ client, order, terms, refreshTerms, afterSave, savingCha
     savingChanged(true);
     setStatus('');
     try {
-      await readRpc<Saved>(client, 'garage_save_order_result', {
+      await readRpc<SavedResult>(client, 'garage_save_order_result', {
         p_order_id: order.order_id, p_custom: order.custom, p_expected_version: version,
         p_result: values, p_request_id: request.current.id, p_expected_terms_version: expectedTerms,
       });
@@ -339,25 +266,11 @@ const totalLabel: Record<Metric, string> = {
   after_consumables_kopeks: 'Выручка минус расходники',
   result_kopeks: 'Результат после начислений, аренды и других расходов',
 };
-const rubles = new Intl.NumberFormat('ru-RU');
 function totalMoney(value: bigint) {
-  const absolute = value < 0n ? -value : value;
-  return (value < 0n ? '−' : '') + rubles.format(absolute / 100n) + ',' + String(absolute % 100n).padStart(2, '0') + '\u00a0BYN';
+  return value < 0n ? '−' + money(-value) : money(value);
 }
-function metricTotal(rows: MonthRow[], field: Metric) {
-  let total = 0n;
-  let known = 0;
-  for (const row of rows) {
-    const value = row[field];
-    if (value == null) continue;
-    total += BigInt(value);
-    known++;
-  }
-  return { known, total };
-}
-
 function MonthReport({ client, revision, edit, busy }: {
-  client: Client; revision: number; edit(order: Choice): void; busy: boolean;
+  client: Client; revision: number; edit(order: ResultChoice): void; busy: boolean;
 }) {
   const [month, setMonth] = useState(() => workshopDay().slice(0, 7));
   const [rows, setRows] = useState<MonthRow[] | null>(null);
@@ -413,13 +326,13 @@ function MonthReport({ client, revision, edit, busy }: {
 
 export function OwnerOrderResults({ client }: { client: Client }) {
   const [term, setTerm] = useState('');
-  const [choices, setChoices] = useState<Choice[] | null>(null);
-  const [order, setOrder] = useState<Choice | null>(null);
+  const [choices, setChoices] = useState<ResultChoice[] | null>(null);
+  const [order, setOrder] = useState<ResultChoice | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [terms, setTerms] = useState<Terms | null>(null);
+  const [terms, setTerms] = useState<ResultTerms | null>(null);
   const [termsAttempt, setTermsAttempt] = useState(0);
   const [termsFailed, setTermsFailed] = useState(false);
   const editor = useRef<HTMLDivElement>(null);
@@ -429,7 +342,7 @@ export function OwnerOrderResults({ client }: { client: Client }) {
     setChoices(null);
     setFailed(false);
     const timer = window.setTimeout(() => {
-      void readRpc<Choice[]>(client, 'garage_order_result_choices', { p_query: term }, controller.signal).then(result => {
+      void readRpc<ResultChoice[]>(client, 'garage_order_result_choices', { p_query: term }, controller.signal).then(result => {
         if (!controller.signal.aborted) setChoices(result);
       }, () => {
         if (!controller.signal.aborted) setFailed(true);
@@ -441,7 +354,7 @@ export function OwnerOrderResults({ client }: { client: Client }) {
   useEffect(() => {
     const controller = new AbortController();
     setTermsFailed(false);
-    void readRpc<Terms>(client, 'garage_order_result_terms', {}, controller.signal).then(result => {
+    void readRpc<ResultTerms>(client, 'garage_order_result_terms', {}, controller.signal).then(result => {
       if (!controller.signal.aborted) setTerms(result);
     }, () => {
       if (!controller.signal.aborted) setTermsFailed(true);

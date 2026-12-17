@@ -85,3 +85,30 @@
   width: 1.15rem;
   min-height: 1.15rem;
 }
+
+.owner-order-results .order-result-card { border: 0; border-radius: 0; padding: 0; overflow: visible; }
+.owner-order-results > section.order-result-card, .owner-order-results article.order-result-card {
+  border-top: 1px solid var(--line); margin-block: 1.5rem; padding-block: 1.35rem 0;
+}
+.order-result-card h2 { font-size: 1.15rem; }
+.order-result-month { margin-top: .85rem; }
+.order-result-monthly-list time { font-size: .84rem; color: var(--muted); }
+.order-result-monthly-list h3 { font-size: 1rem; }
+.owner-order-results .order-result-totals {
+  background: var(--paper); border-radius: var(--radius); padding: 1rem 1.15rem; margin: 1rem 0;
+}
+.order-result-totals dd { font-size: 1.15rem; letter-spacing: -.02em; }
+.order-result-monthly-list dd, .order-result-totals dd { font-variant-numeric: tabular-nums; margin-top: .2rem; }
+.order-result-monthly-list dl > div { display: flex; align-items: baseline; gap: .35rem 1.2rem; justify-content: space-between; }
+.order-result-monthly-list dd { flex: none; font-size: .925rem; }
+@media (min-width: 780px) {
+  .order-result-picker { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .order-result-picker > p { grid-column: 1/-1; }
+  .order-result-monthly-list li {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr) auto; gap: 1.4rem; align-items: center;
+  }
+  .owner-order-results .order-result-monthly-list dl { margin: 0; }
+}
+@media (max-width: 400px) {
+  .order-result-monthly-list dl > div { flex-wrap: wrap; gap: .05rem; }
+}

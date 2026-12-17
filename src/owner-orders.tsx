@@ -12,7 +12,7 @@ import { OwnerDetail } from './owner-detail';
 import { OrderEditor } from './owner-editor';
 import { OwnerOrderEdit } from './owner-order-edit';
 import { Omission } from './owner-omission';
-import { OrderType } from './owner-custom-orders';
+import { OrderType } from './order-type';
 import { IntakeIssues, isHistoricalAlfortIntake, isPendingManagerIntake } from './owner-intakes';
 import { sourceText } from './alfort-source';
 
@@ -167,10 +167,11 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
           <section class="owner-order-pane" aria-label="Подробности заказа">
             {!loaded && !loadError && <p role="status">Загружаем заказ…</p>}
             {editor ? (<>
-              {editor.mode === 'new' && <OrderType custom={false} change={() => navigate('orders', 'custom-new')} />}
+              {editor.mode === 'new' && !data.staffReady && <OrderType change={() => navigate('orders', 'custom-new')} />}
               {(editor.mode !== 'new' || data.staffReady) && <OrderEditor
                 key={editor.mode + '-' + (editor.order?.id || editor.intake?.id || '')}
                 seed={editor}
+                changeType={editor.mode === 'new' ? () => navigate('orders', 'custom-new') : undefined}
                 offer={data.giftOffer}
                 giftError={data.giftError}
                 client={client}
@@ -225,13 +226,9 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                   navigate('orders', 'edit-' + activeOrder.id);
                 }}
                 omit={() => setOmission(activeOrder)}
-                back={back}
               />
             ) : pendingIntake && (!directReview || !data.staffReady) ? (
               <article class="owner-intake-detail">
-                <button type="button" class="button" onClick={back}>
-                  К списку заказов
-                </button>
                 <h2>
                   {String(
                     pendingIntake.latest?.vehicle || pendingIntake.original?.vehicle || 'Заявка менеджера',
@@ -247,7 +244,6 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
               </article>
             ) : activeIntake && alfort && !pendingIntake ? (
               <article class="owner-intake-detail alfort-intake-detail">
-                <button type="button" class="button" onClick={back}>К списку заказов</button>
                 <h2>{sourceText(alfort.vehicle) || 'Строка GPT ALFORT'}</h2>
                 <p>{isHistoricalAlfortIntake(activeIntake) ? 'История GPT ALFORT · только просмотр' :
                   activeIntake.source_missing ? 'Строка отсутствует в таблице' : 'Строка GPT ALFORT · только просмотр'}</p>
@@ -267,9 +263,6 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                 </>}
                 {directReview && pendingIntake && data.intakeReady && data.staffReady && <p role="status">Открываем проверку заявки…</p>}
                 {!directReview && <p>Запись недоступна. Проверьте список заказов.</p>}
-                <button type="button" class="button" onClick={back}>
-                  К списку заказов
-                </button>
               </div>
             ) : null}
           </section>

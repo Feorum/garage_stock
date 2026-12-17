@@ -3,24 +3,29 @@
 A mobile PWA for the Owner and Mechanics, using Supabase and GitHub Pages.
 Live app: https://feorum.github.io/garage_stock/.
 
+**[Как устроен Garage_stock](docs/how-garage-works.md)** — с чего начать, где менять
+подписи механика, как проверить округление и где ALFORT связывает строку с заказом.
+[Карта сценариев и решений](docs/garage-project-review.md) · [Локальные проверки](docs/garage-checks.md)
+
 ## Current functionality
 
-Mechanics open the Owner’s orders (B), switch to Manager orders (G), or review their history using the same three destinations in the desktop sidebar or mobile bottom bar. Each visit shows the scheduled date and a short service list. Expanding a vehicle leaves it available to other mechanics. The workshop uses Europe/Minsk for dates and reporting.
+Mechanics see assigned and shared visits together in **Мои работы** and can review **История**. Each visit shows the scheduled date and a short service list. Expanding a vehicle leaves it available to other mechanics. The workshop uses Europe/Minsk for dates and reporting.
 
 - Checking a service records the signed-in mechanic’s contribution. Multiple mechanics can check the same service and see each executor’s name and color. The vehicle and its other tasks remain usable while the check is being saved. Authorized private assignments continue to limit which Owner services a mechanic can see.
 - On an open vehicle, tapping a checked service again removes that mechanic’s own checkmark. The job stays complete while another mechanic’s check remains. Removing the last check reopens the job. Handoff freezes the checklist until the Owner returns the vehicle.
 - A contributor can send a vehicle to the Owner with completed or outstanding work. The Owner’s review tab lists each submitted vehicle with its jobs and agreed customer prices. The Owner can accept a completed vehicle or send it back with an optional note. A partial handoff shows which jobs are unfinished and can be returned directly to the mechanics.
 - Owners can create, interpret, edit and close orders, or record omitted work with its contributors and actual completion time. Source identities and the approved 19-work, 17-group catalogue still govern intake. The tinted package requires an explicit 5% or 15% option.
-- The Owner opens on **Главная** with the current workshop week, activity chart, indicators, and orders grouped by day. The overview uses the planned date, the deadline if no date is scheduled, or the visit date for a custom order. The price indicator uses frozen standard-order catalogue rates in BYN.
-- **Все заказы** combines standard and custom orders, including orders without a date. The Owner can filter and export the list. Each row opens a card with separate controls for pricing, mechanic pay, editing, photos and eligible documents. The overview contains a private order comment and the acceptance action when the order is ready to close.
+- With no route specified, the Owner opens **Сегодня** (`#today`) to see cars in progress, work remaining, the day's plan, submitted vehicles and the week’s visits. **К закрытию** (`#shift`) lists all submitted vehicles, including partial handoffs. **Расписание** (`#home`) shows two weeks and an optional weekly summary. Dates use the planned date, the deadline when there is no scheduled date, or the custom order’s visit date. The price indicator uses frozen standard-order catalogue rates in BYN.
+- **Финансы** groups act payments, cash flow, allocations, per-order results and the private ledger. **Настройки** groups the profile, sheet connections, mechanics and saved views. Within both menus the arrow next to the close icon goes up one level. Close or Escape returns to the underlying workspace. See the [interface guide](DESIGN.md) for role-specific routes and interaction rules.
+- **Заказы** combines standard and custom orders, including orders without a date. The Owner can filter and export the list. Each row opens a card with separate controls for pricing, mechanic pay, editing, photos and eligible documents. The overview contains a private order comment and the acceptance action when the order is ready to close.
 - Reports count each completed service once and distinguish individual participation. Operational team status is visible on shared vehicles. Task notes, private intake text and financial fields have separate audiences.
 - The Owner sees every job on one order screen, with its catalogue price, agreed customer price and mechanic pay side by side. A free job shows zero, and a missing rate is marked as unknown. Customer price adjustments and private notes can be edited within the order.
-- On a completed job, the Owner enters a BYN amount for each mechanic. The total updates as they type. An equal split is available, including for totals with an odd kopek. Earlier allocations remain available in the payment history. The Owner manages allocations. In **Мои выплаты** in the account menu, each signed-in mechanic can read their own saved accruals on closed orders, dated payouts and pending-payment marks.
+- On a completed job, the Owner enters a BYN amount for each mechanic. The total updates as they type. An equal split is available, including for totals with an odd kopek. Earlier allocations remain available in the payment history. The Owner manages allocations. In the **Мои выплаты** tab, each signed-in mechanic can read their own saved accruals on closed orders, dated payouts and pending-payment marks.
 - In **Механики**, the Owner creates mechanic accounts and sets dated percentage rates. Users can sign in with their profile name or confirmed email plus a password. **Учётная запись** opens their own profile and account controls.
-- On standard wrapping orders, preparation and heating appear under **Оплата механиков**. Each uses the existing 3% rule on completed wrapping work once an executor is assigned.
+- On standard wrapping orders, preparation and heating have separate checklist entries. **Расчёт механиков** shows the server calculation, including each stage’s 3% share of eligible completed wrapping work.
 - In a closed order, the Owner can download an editable Word act using the workshop’s private form. The act prints the brand before a catalogue model and groups completed customer work into ordinary services followed by window tinting. The first export saves the number, VIN and contract details. The number combines a cumulative order serial with the act’s two-digit month. The next order continues the count across months and years.
 
-The Owner can open three related tools under **Отчёты и история**.
+The Owner can open these related tools under **Финансы**. If a cash movement or an ALFORT receipt loses its acknowledgement, reopen the tool in the same owner session to retry the original request. Reloading the app or signing out clears that in-memory request.
 
 - **Оплата актов** lists issued documents, known unpaid amounts and acts needing clarification. To reconcile a bank receipt from ALFORT, enter its date and BYN amount, choose the acts on the statement and confirm when the difference reaches zero. The history keeps the receipt and its original lines.
 - **Результат по заказам** groups confirmed order calculations by work date. It shows revenue after consumables and the result after accrued labor, rent and other costs. For a manually assigned contractor tint, enter the other labor separately. The confirmed per-car rate is stored with the calculation.
@@ -140,6 +145,10 @@ for photo access and the private film history file.
 
 ## Validate
 
+Start with `npm run check:garage`. See [Garage local checks](docs/garage-checks.md)
+for the browser, finance, ALFORT, ledger and database suites. The individual commands
+below are useful when diagnosing a particular check.
+
 ```sh
 python3 scripts/build-pages.py
 python3 tests/browser-smoke.py
@@ -172,15 +181,25 @@ Workbook tests use synthetic fixtures and the optional dependency in
 | File | Responsibility |
 | --- | --- |
 | `index.html`, `styles.css` | Responsive shell and operational screens |
-| `src/app.tsx`, `src/account.tsx` | Sign-in, verified profile, role routing and account callbacks |
-| `src/shift.tsx`, `src/shift-task.tsx` | Personal shift, team queue, confirmations, history and Owner attention list |
-| `src/owner-orders.tsx`, `src/owner-editor.tsx` | Order intake, editing, per-task assignment, and private price preview |
-| `src/reports.tsx`, `src/pay.tsx` | Workshop completion reporting and separate Owner compensation |
-| `src/ledger-view.tsx`, `src/sheets-view.tsx` | Private business ledger and spreadsheet connections |
+| `src/app.tsx`, `src/auth.js`, `src/account.tsx` | Sign-in, verified profile, role routing and account callbacks |
+| `src/navigation.js`, `src/owner-workspace.tsx`, `src/owner-data.tsx` | Role routes, Owner boards, order dialog and shared reads |
+| `src/mechanic-board.tsx`, `src/mechanic-vehicle.tsx` | Mechanic queue, history, work rows and handoff form |
+| `src/mechanic-board-model.ts`, `src/mechanic-board-data.ts` | Pending checks and handoff comparison, then server reads and writes |
+| `src/owner-orders.tsx`, `src/owner-editor.tsx`, `src/owner-order-draft.ts` | Order intake, editing, conflict resolution, private quotes and save requests |
+| `src/owner-custom-orders.tsx`, `src/custom-order-model.ts` | Custom work, named payments, expenses and closing checks |
+| `src/owner-review-model.ts`, `src/owner-act-model.ts` | Owner verification before closing and frozen act previews |
+| `src/reports.tsx`, `src/work-report.ts`, `src/pay.tsx` | Workshop activity, participant counts and task allocations |
+| `src/order-payroll.tsx`, `src/order-payroll-model.ts` | Standard-order accrual editor, bonus fund preview and limit warnings |
+| `src/owner-cash-flow.tsx`, `src/my-earnings.tsx` | Dated movements and the recipient’s own statement. Each has a sibling `-model.ts` for its calculations. |
+| `src/finance-submission.ts` | Owner-session confirmation and explicit retries for cash movements and ALFORT receipts |
+| `src/alfort-receipt-model.ts`, `src/owner-order-results-model.ts` | Registering bank receipts against issued acts and reporting saved results by work date |
+| `src/ledger-view.tsx`, `src/ledger-row-draft.ts` | Private business ledger, source formulas and manual edits |
+| `src/sheets-view.tsx`, `src/sheet-review.ts` | Spreadsheet connections and visit-based review links |
 | `src/catalogue.js` | Approved operational catalogue and availability |
 | `supabase/migrations/` | Server-authorized workflow, RLS and data structures |
 | `supabase/functions/manager-orders/` | Source-authenticated import/status endpoint |
 | `supabase/functions/pull-manager-sheets/` | Existing-layout parser, private source reader and durable delivery |
+| `supabase/functions/alfort-direct/` | Optional exclusive ALFORT status and report writer |
 | `integrations/existing-google-sheet/` | Standalone sync worker for the approved operational copy |
 | `integrations/google-sheets/` | Historical optional separate-template integration |
 | `scripts/preview-workbooks.py` | Private source preview without database writes |

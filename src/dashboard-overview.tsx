@@ -145,8 +145,9 @@ function Chart({ orders, week, today, drillDown, title = 'Активность',
         const Column = drillDown ? 'a' : 'div';
         return <Column class={'dash-day' + (day === today ? ' dash-today' : '')}
           key={day} href={drillDown ? dashboardScopeHref(week, unit, day) : undefined}
-          role={drillDown ? undefined : 'img'} aria-label={name} title={name}>
-          <span class="dash-track" aria-hidden="true"><span class="dash-fill" style={{ height: (values[index] / (2 * step) * 100) + '%' }}>
+          role={drillDown ? undefined : 'img'} aria-label={drillDown ? undefined : name}
+          aria-description={drillDown ? name : undefined} title={name}>
+          <span class="dash-track"><span class="dash-fill" style={{ height: (values[index] / (2 * step) * 100) + '%' }}>
             {values[index] > 0 && <small>{values[index]}</small>}</span></span>
           <span class="dash-day-label">{days[index]}</span>
         </Column>;
@@ -206,10 +207,10 @@ function Completion({ title, current, metric, week }: {
   const Card = week ? 'a' : 'div';
   return <Card class="home-completion" href={week ? dashboardScopeHref(week, metric) : undefined}>
     <h3>{title}</h3>
-    <div class="home-progress-ring" style={{ '--completion': (total ? 100 * completed / total : 0) + '%' }}
-      aria-hidden="true">
-      <strong>{percent === null ? '—' : percent + '%'}</strong>
-    </div>
+    <strong>{percent === null ? '—' : percent + '%'}</strong>
+    {total > 0 && <span class="home-progress" aria-hidden="true">
+      <span style={{ width: (100 * completed / total) + '%' }} />
+    </span>}
     <p>{total ? <>{forWorks ? 'Выполнено' : 'Закрыто'} <b>{completed} из {total}</b></>
       : forWorks ? 'Работ пока нет' : 'Заказов пока нет'}</p>
   </Card>;

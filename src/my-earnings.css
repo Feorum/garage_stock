@@ -1,0 +1,19 @@
+.personal-statement { max-width: 46rem; margin-inline: auto; overflow-wrap: anywhere; }
+.personal-statement header, .personal-statement dl > div {
+  display: flex; justify-content: space-between; align-items: baseline; gap: .75rem;
+}
+.personal-statement header { align-items: center; margin-bottom: .45rem; }
+.personal-statement h1 { font-size: clamp(1.55rem, 7vw, 2rem); }
+.personal-statement p, .personal-statement ul { font-size: .88rem; line-height: 1.55; color: var(--muted); }
+.personal-statement > p { max-width: 60ch; margin-bottom: 1.3rem; }
+.personal-statement article { border-top: 1px solid var(--line); padding-block: 1.25rem 1.5rem; }
+.personal-statement h2 { font-size: 1.125rem; }
+.personal-statement dl { display: grid; gap: .6rem; margin: .8rem 0; }
+.personal-statement dt, .personal-statement dd { font-size: .9rem; }
+.personal-statement dd {
+  margin: 0; font-weight: 680; text-align: end; font-variant-numeric: tabular-nums; min-width: min-content;
+}
+.personal-statement .personal-balance { padding-top: .6rem; border-top: 1px solid var(--line); }
+.personal-balance dt { color: var(--ink); font-weight: 630; }
+.personal-statement ul { margin: 0; list-style: none; padding: 0; font-variant-numeric: tabular-nums; }
+.personal-statement li + li { margin-top: .35rem; }

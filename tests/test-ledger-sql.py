@@ -120,6 +120,8 @@ class LedgerSqlTests(unittest.TestCase):
         self.assertTrue(first['chunks'][-1].endswith('-activate.sql'))
         activation = (out / first['chunks'][-1]).read_text(encoding='utf-8')
         self.assertIn('actual_rows<>5', activation)
+        self.assertEqual(activation.count('r.source_row is not null'), 2)
+        self.assertIn('garage_ledger.validate_cells(r.original_cells)', activation)
         self.assertLess(activation.index('raise exception'), activation.index("status='ready'"))
 
     def test_checkout_output_and_invalid_source_fingerprint_are_rejected(self):
@@ -132,6 +134,33 @@ class LedgerSqlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             prepare(payload, out)
         self.assertFalse(out.exists())
+
+    def test_same_source_gets_distinct_profile_and_version_fingerprints(self):
+        base = sample_payload()
+        legacy = prepare(base, self.directory / 'legacy')
+        manifests = [legacy]
+        for profile, version in (('orders', 1), ('settlement', 1), ('orders', 2)):
+            payload = copy.deepcopy(base)
+            payload['source'].update(profile=profile, profile_version=version)
+            out = self.directory / f'{profile}-{version}'
+            manifest = prepare(payload, out)
+            self.assertEqual(prepare(payload, out), manifest)
+            self.assertEqual(manifest['source_sha256'], base['source']['sha256'])
+            sql = (out / manifest['chunks'][0]).read_text(encoding='utf-8')
+            self.assertIn(literal(manifest['import_fingerprint']), sql)
+            metadata = json.loads(decode_literal(sql, sql.index("E'{"))[0])
+            self.assertEqual(metadata['source'], payload['source'])
+            manifests.append(manifest)
+        self.assertEqual(len(set(manifest['import_id'] for manifest in manifests)), len(manifests))
+
+    def test_google_import_label_uses_workbook_title_and_preserves_filename(self):
+        payload = sample_payload()
+        payload['source'].update(profile='settlement', profile_version=1, format='google-sheets')
+        payload['metadata']['google_sheets'] = {'properties': {'title': 'Synthetic settlement workbook'}}
+        out = self.directory / 'profiled'
+        manifest = prepare(payload, out)
+        sql = (out / manifest['chunks'][0]).read_text(encoding='utf-8')
+        self.assertIn(literal('Synthetic settlement workbook') + ',' + literal(payload['source']['name']), sql)
 
     def snapshot(self):
         backup = self.directory / 'source.xlsx'

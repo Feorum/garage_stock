@@ -42,7 +42,11 @@ globalThis.__garageCreateLedgerFake = fixture => {
       const event = histories.get(row.id).find(item => String(item.id) === args.p_revision_id);
       if (!event) return error('Revision unavailable.');
       next = clone(event.after_state);
-    } else next = { cells: clone(args.p_cells), section: args.p_section, archived: args.p_archived };
+    } else {
+      const settlement = sheet.metadata?.profile === 'settlement';
+      if (settlement !== (args.p_cells?.format === 'garage-settlement-v1')) return error('Incompatible editor.', '0A000');
+      next = { cells: clone(settlement ? args.p_cells.cells : args.p_cells), section: args.p_section, archived: args.p_archived };
+    }
     if (row) {
       for (const [column, cell] of Object.entries(row.original_cells || {})) if (cell.formula && next.cells[column]?.formula !== cell.formula) return error('The source formula changed.');
       Object.assign(row, next); row.version++;

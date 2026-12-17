@@ -1,50 +1,6 @@
-import { decimal, hundredths, money } from './pay-model';
+import { hundredths, money } from './pay-model';
 import type { Staff } from './owner-model';
-
-type Kind = 'work' | 'preparation' | 'heat';
-type WorkPay = { mechanic_id: string; name: string; kopeks: number };
-export type CustomWork = { id: string; name: string; kind: Kind; wrapping: boolean; payments: WorkPay[] };
-type PayDraft = { key: string; mechanic_id: string; name: string; amount: string };
-export type WorkDraft = Omit<CustomWork, 'payments'> & { payments: PayDraft[] };
-
-const steps: WorkDraft[] = [
-  { id: '00000000-0000-4000-8000-000000000001', name: 'Подготовка', kind: 'preparation', wrapping: false, payments: [] },
-  { id: '00000000-0000-4000-8000-000000000002', name: 'Загрев', kind: 'heat', wrapping: false, payments: [] }
-];
-
-export function wrappingPresent(rows: WorkDraft[], services: string) {
-  return rows.some(row => row.wrapping) || [services, ...rows.map(row => row.name)].join('\n').split('\n').some(line =>
-    /(^|[^а-яё])(оклейка|поклейка)([^а-яё]|$)/iu.test(line) &&
-    !/(^|[^а-яё])(без|не)\s+(оклейк|поклейк)/iu.test(line));
-}
-
-export function ensureWorkSteps(rows: WorkDraft[], services: string): WorkDraft[] {
-  if (!wrappingPresent(rows, services)) return rows.filter(row => row.kind === 'work' || row.payments.length > 0);
-  // Reuse pinned IDs, retaining pay rows and eliminating duplicates on repeat.
-  return [...rows, ...steps.filter(step => !rows.some(row => row.id === step.id))];
-}
-
-export function asWorkDraft(works: CustomWork[]): WorkDraft[] {
-  return works.map(row => ({ ...row, payments: row.payments.map(p =>
-    ({ key: p.mechanic_id, mechanic_id: p.mechanic_id, name: p.name, amount: decimal(p.kopeks) })) }));
-}
-
-export function asWorks(rows: WorkDraft[], roster: Staff[]): CustomWork[] | null {
-  const works: CustomWork[] = [];
-  if (rows.length > 102) return null;
-  for (const row of rows) {
-    if (!row.name.trim() || (row.kind === "work" && /^(подготовка|загрев)$/iu.test(row.name.trim())) || row.payments.length > 50) return null;
-    const payments: WorkPay[] = [];
-    for (const pay of row.payments) {
-      const kopeks = hundredths(pay.amount);
-      const name = pay.name || roster.find(person => person.id === pay.mechanic_id)?.name;
-      if (!pay.mechanic_id || !name || kopeks === null || payments.some(p => p.mechanic_id === pay.mechanic_id)) return null;
-      payments.push({ mechanic_id: pay.mechanic_id, kopeks, name });
-    }
-    works.push({ id: row.id, kind: row.kind, wrapping: row.wrapping, name: row.name.trim(), payments });
-  }
-  return works;
-}
+import type { WorkDraft, PayDraft } from './custom-order-model';
 
 export function WorkFields({ rows, change, fixedSteps }: {
   rows: WorkDraft[]; change(rows: WorkDraft[]): void; fixedSteps: boolean;

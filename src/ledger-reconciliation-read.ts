@@ -9,25 +9,25 @@ export async function readLedgerSheetVersion(
   client: Client,
   sheetId: string,
   signal: AbortSignal,
+  latestRevision: (bookId: string) => number,
   reuse?: LedgerCalculation | null,
 ) {
   for (let tries = 0; tries < 3; tries++) {
     signal.throwIfAborted();
     const data = await readRpc<LedgerData>(client, 'garage_ledger_sheet', { p_sheet_id: sheetId }, signal);
     if (data?.sheet?.id !== sheetId || !data.import || !Array.isArray(data.rows)) throw new Error();
-    if (reuse?.id === data.import.id && reuse.revision === data.import.revision) {
+    const { id, revision } = data.import;
+    if (revision < latestRevision(id)) continue;
+    if (reuse?.id === id && reuse.revision === revision) {
       return { data, calculation: reuse };
     }
     signal.throwIfAborted();
     const context = await readRpc<{ revision: number }>(
-      client, 'garage_ledger_context', { p_import_id: data.import.id }, signal,
+      client, 'garage_ledger_context', { p_import_id: id }, signal,
     );
-    if (context?.revision === data.import.revision) {
-      return {
-        data,
-        calculation: { id: data.import.id, revision: context.revision, calculator: createLedgerCalculator(context) },
-      };
-    }
+    // Both replies may agree with each other while a newer workbook list has already arrived.
+    if (context?.revision !== revision || revision < latestRevision(id)) continue;
+    return { data, calculation: { id, revision, calculator: createLedgerCalculator(context) } };
   }
   throw { code: '40001' };
 }

@@ -1,10 +1,13 @@
+import type { ComponentChildren } from 'preact';
+import { ArrowDown, ArrowUp, Columns3 } from 'lucide-preact';
 import { useRef, useState } from 'preact/hooks';
 import { isVisibleOrderView, orderViewHref, type TableLayout,
   type OrderTableSettings, type OrderView } from './dashboard-order-table';
 
 type EditMode = 'rename' | 'delete';
 
-export function OrderViewControls<Column extends string>({ settings, view, layout, columns: choices, ready, changeColumns, saveSettings }: {
+export function OrderViewControls<Column extends string>({ settings, view, layout, columns: choices, ready, changeColumns, saveSettings, children }: {
+  children: ComponentChildren;
   settings: OrderTableSettings;
   view: OrderView | undefined;
   layout: TableLayout<Column>;
@@ -57,18 +60,19 @@ export function OrderViewControls<Column extends string>({ settings, view, layou
 
   return <>
     <div class="od-views">
-      <nav class="od-view-links" aria-label="Вкладки заказов">
+      {settings.views.some(isVisibleOrderView) && <nav class="od-view-links" aria-label="Вкладки заказов">
         <a href={orderViewHref()} aria-current={view ? undefined : 'page'}>Основная</a>
         {settings.views.filter(isVisibleOrderView).map(tab => <a key={tab.id} href={orderViewHref(tab.id)}
           aria-current={tab.id === view?.id ? 'page' : undefined}>{tab.name}</a>)}
-      </nav>
+      </nav>}
+      {children}
       <div class="od-view-actions">
-        <button type="button" disabled={!ready} aria-expanded={showColumns}
+        <button type="button" disabled={!ready} aria-label="Столбцы" title="Столбцы" aria-expanded={showColumns}
           aria-controls={showColumns ? 'od-column-settings' : undefined}
           onClick={() => {
             setMode(null);
             setShowColumns(!showColumns);
-          }}>Столбцы</button>
+          }}><Columns3 size={16} aria-hidden="true" /><span>Столбцы</span></button>
       </div>
     </div>
     <div ref={editor} class="od-view-editor" hidden={!mode}>
@@ -107,9 +111,9 @@ export function OrderViewControls<Column extends string>({ settings, view, layou
             </label>
             {shown && <span class="od-move-column">
               <button type="button" aria-label={label + ' · переместить вверх'} title="Переместить вверх"
-                disabled={index === 0} onClick={event => moveColumn(index, index - 1, event)}>↑</button>
+                disabled={index === 0} onClick={event => moveColumn(index, index - 1, event)}><ArrowUp size={16} aria-hidden="true" /></button>
               <button type="button" aria-label={label + ' · переместить вниз'} title="Переместить вниз"
-                disabled={index === layout.columns.length - 1} onClick={event => moveColumn(index, index + 1, event)}>↓</button>
+                disabled={index === layout.columns.length - 1} onClick={event => moveColumn(index, index + 1, event)}><ArrowDown size={16} aria-hidden="true" /></button>
             </span>}
           </li>;
         })}

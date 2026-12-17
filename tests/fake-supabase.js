@@ -18,6 +18,10 @@ export function createClient() {
     signOut: () => emit('SIGNED_OUT', null),
     signIn: () => emit('SIGNED_IN', { user }),
     refresh: () => emit('TOKEN_REFRESHED', session),
+    recover(id, nextProfile) {
+      fixture.profile = nextProfile;
+      emit('PASSWORD_RECOVERY', { user: { id } });
+    },
   };
 
   const profile = async () => {
@@ -25,6 +29,12 @@ export function createClient() {
       ? { name: 'Test Owner', role: 'admin' } : fixture.profile;
     const error = fixture.profileError;
     await pause(fixture.profileDelay);
+    if (fixture.switchDuringProfile) {
+      const { id, profile: next } = fixture.switchDuringProfile;
+      delete fixture.switchDuringProfile;
+      fixture.profile = next;
+      emit('SIGNED_IN', { user: { id } });
+    }
     return { data: row, error: error ? { message: error } : null };
   };
 
@@ -197,6 +207,7 @@ export function createClient() {
       context: new Response(JSON.stringify({ error: code, code }), { status }) } });
     if (body.action === 'login') {
       await pause(fixture.loginDelay);
+      if (fixture.notificationDuringLogin) emit(fixture.notificationDuringLogin, { user });
       if (fixture.loginError || body.identifier !== fixture.loginName || password !== fixture.namePassword) {
         return denied(401, 'invalid_credentials');
       }
@@ -243,6 +254,9 @@ export function createClient() {
     }
     if (!session && !(fixture.allowLateRpcResponse && authenticatedAtRequest)) return errorResult('Sign in to continue.', '42501');
     if (globalThis.__garageRpcFixture) return globalThis.__garageRpcFixture(name, args);
+    if (name === 'garage_submit_work' && fixture.invalidHandoffReplies?.length) {
+      return { data: fixture.invalidHandoffReplies.shift(), error: null };
+    }
     const owner = currentRole() === 'admin';
     if (name === 'garage_owner_preferences' || name === 'garage_save_owner_preference') {
       if (!owner) return errorResult('Owner access required.', '42501');
@@ -782,6 +796,7 @@ export function createClient() {
         // Do not record credentials, even the fake credentials used by tests.
         calls.push({ method: 'signInWithPassword' });
         await pause(fixture.loginDelay);
+        if (fixture.notificationDuringLogin) emit(fixture.notificationDuringLogin, { user });
         if (fixture.loginError) {
           return { data: { user: null, session: null }, error: { message: fixture.loginError } };
         }

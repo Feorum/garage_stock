@@ -73,6 +73,18 @@ async function hash(value: unknown): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(value => value.toString(16).padStart(2, '0')).join('');
 }
 function normalized(value: unknown): string { return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase(); }
+
+// A possible replacement needs Owner review. It never authorizes linking a different visit.
+function couldReplaceMissingVisit(previous: Entry, incoming: Entry, alfort: boolean) {
+  if (previous.origin === 'request' && !previous.external_order_id) return false;
+  if (previous.vin === incoming.vin) return true;
+
+  // Only ALFORT checks for a corrected VIN on a historical row as well as a submitted order.
+  if (previous.origin === 'completed' && !alfort) return false;
+  return previous.planned_date === incoming.planned_date
+    && normalized(previous.vehicle) === normalized(incoming.vehicle);
+}
+
 function sortedTasks(row: SourceRow) { return [...row.tasks].sort((a, b) => a.task_key.localeCompare(b.task_key)); }
 function reviewRow(row: SourceRow | Entry, reasons: string[]): Review {
   const source = 'source' in row ? row.source : row;
@@ -108,7 +120,6 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
     if (existing) existing.push(row);
     else observations.set(row.source_key, [row]);
   }
-  const currentKeys = new Set(observations.keys());
   const historicalRows = new Set(alfort ? dependencies.alfortHistoricalRows || [] : []);
   const historicalKeys = new Set(alfort ? dependencies.alfortHistoricalKeys || [] : []);
   if (alfort) {
@@ -199,17 +210,16 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
     }
     await deliver(entry);
   }
-  // Resolve every identity before creating requests: sorting has no meaning,
-  // and an absent previous visit plus a changed date is ambiguous rather than a
-  // new order. Distinct visits concurrently present in the source stay distinct.
-  const priorEntries = Object.values(state.entries);
   const newEntries: Entry[] = [];
   function clearCandidate(entry?: Entry) {
     if (entry?.candidate) { delete entry.candidate; changed = true; }
   }
-  // A missing/invalid row breaks the observed stable input. A failed whole-file
-  // read uses null and neither advances nor rewrites source observations.
-  if (parsed) for (const entry of priorEntries) if (!currentKeys.has(entry.source_key)) clearCandidate(entry);
+  // A failed read (null) cannot establish absence. Two dates present together are separate visits.
+  const missingVisits = parsed
+    ? Object.values(state.entries).filter(entry => !observations.has(entry.source_key))
+    : [];
+  for (const visit of missingVisits) clearCandidate(visit);
+
   for (const row of sourceRows) {
     if (managedRows.has(row.row_number) || (row.source_key
         && (managedKeys.has(row.source_key) || state.entries[row.source_key]?.owner_managed))) continue;
@@ -221,37 +231,33 @@ export async function runFeed(feed: Feed, parsed: ParsedSheet | null, dependenci
       continue;
     }
     const historical = row.state === 'completed' || historicalKeys.has(row.source_key);
+    const incoming: Entry = {
+      source_key: row.source_key, vin: String(row.source.vin || '').toUpperCase(),
+      planned_date: row.source.planned_date || null, row_number: row.row_number,
+      vehicle: String(row.source.vehicle || ''), origin: historical ? 'completed' : 'request',
+    };
+    let entry = state.entries[row.source_key];
     if ((observations.get(row.source_key)?.length || 0) > 1) {
       // A completed occurrence still reserves historical identity even where a
       // duplicate prevents any current request from being trusted.
-      if (historical && !state.entries[row.source_key]) {
-        state.entries[row.source_key] = { source_key: row.source_key, vin: String(row.source.vin || '').toUpperCase(),
-          planned_date: row.source.planned_date || null, row_number: row.row_number,
-          vehicle: String(row.source.vehicle || ''), origin: 'completed' };
+      if (historical && !entry) {
+        state.entries[row.source_key] = incoming;
         changed = true;
       }
-      clearCandidate(state.entries[row.source_key]);
+      clearCandidate(entry);
       addReview(row, ['DUPLICATE_SOURCE_IDENTITY']); continue;
     }
-    let entry = state.entries[row.source_key];
-    const vin = String(row.source.vin || '').toUpperCase();
-    const missingPrior = !entry && priorEntries.some(previous => previous.source_key !== row.source_key
-      && !currentKeys.has(previous.source_key)
-      && ((previous.vin === vin && (previous.origin === 'completed' || !!previous.external_order_id))
-        || (((previous.origin === 'request' && !!previous.external_order_id) || (alfort && previous.origin === 'completed'))
-          && previous.planned_date === (row.source.planned_date || null)
-          && normalized(previous.vehicle) === normalized(row.source.vehicle))));
-    if (missingPrior) {
-      addReview(row, ['SOURCE_IDENTITY_CHANGED']); continue;
-    }
     if (!entry) {
-      entry = { source_key: row.source_key, vin, planned_date: row.source.planned_date || null,
-        row_number: row.row_number, vehicle: String(row.source.vehicle || ''),
-        origin: historical ? 'completed' : 'request' };
-      state.entries[row.source_key] = entry; changed = true;
-    }
-    if (entry.row_number !== row.row_number || entry.vehicle !== String(row.source.vehicle || '')) {
-      entry.row_number = row.row_number; entry.vehicle = String(row.source.vehicle || ''); changed = true;
+      if (missingVisits.some(previous => couldReplaceMissingVisit(previous, incoming, alfort))) {
+        addReview(row, ['SOURCE_IDENTITY_CHANGED']); continue;
+      }
+      entry = incoming;
+      state.entries[row.source_key] = entry;
+      changed = true;
+    } else if (entry.row_number !== incoming.row_number || entry.vehicle !== incoming.vehicle) {
+      entry.row_number = incoming.row_number;
+      entry.vehicle = incoming.vehicle;
+      changed = true;
     }
     if (row.state === 'completed') {
       clearCandidate(entry);

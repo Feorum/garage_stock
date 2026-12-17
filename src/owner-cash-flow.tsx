@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { useSyncExternalStore } from 'preact/compat';
+import { useOwnerData } from './owner-data';
+import type { CashSubmission, CashOrder as Order } from './finance-submission';
 import { formatOrderDay } from './order-calendar';
-import { decimal, hundredths } from './pay-model';
-import { readRpc, uncertainWrite } from './workspace-rpc';
+import type { AlfortReceipt } from './alfort-receipt-model';
+import { cashFlowForMonth, payoutRecipients, type CashMovement, type PayoutAccount } from './owner-cash-flow-model';
+import { decimal, hundredths, money } from './pay-model';
+import { confirmedWrite, readRpc } from './workspace-rpc';
 import { workshopDay, type Client } from './workspace-types';
 import './owner-cash-flow.css';
 
-const kinds = {
+type Kind = CashMovement['kind'];
+const kinds: Record<Kind, string> = {
   customer_cash: 'Наличные от клиента',
   mechanic: 'Выплата механику',
   contractor: 'Выплата подрядчику',
@@ -14,54 +20,7 @@ const kinds = {
   other: 'Прочий расход',
   mechanic_unpaid: 'Выплата ожидается',
 };
-const methods = { cash: 'Наличные', bank_byn: 'Б/н BYN', none: 'Отметка без движения денег' };
-type Kind = keyof typeof kinds;
-type Method = keyof typeof methods;
-type Order = {
-  id: string;
-  custom: boolean;
-  number: string | null;
-  vehicle: string;
-  order_day: string;
-  customer_kopeks: number | null;
-};
-type Mechanic = { id: string; name: string; active: boolean; email?: string | null };
-type Movement = {
-  id: string;
-  moved_on: string;
-  kind: Kind;
-  amount_kopeks: number;
-  method: Method;
-  order_id: string | null;
-  custom: boolean;
-  order_number: string | null;
-  vehicle: string | null;
-  order_available: boolean;
-  payee: string | null;
-  note: string;
-  voided_at: string | null;
-  void_reason: string | null;
-};
-type Receipt = {
-  id: string;
-  received_on: string;
-  amount_kopeks: number;
-  cancelled: boolean;
-  lines: Array<{ order_id: string | null; number: string; vehicle: string; amount_kopeks: number }>;
-};
-type Activity = { month: string; movements: Movement[]; receipts: Receipt[] };
-
-const currencyFormat = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'BYN', currencyDisplay: 'code' });
-
-function cashMoney(kopeks: bigint | number) {
-  const total = BigInt(kopeks);
-  const whole = total / 100n;
-  const fraction = (total < 0n ? -(total % 100n) : total % 100n).toString().padStart(2, '0');
-  // Preserve the minus sign for negative amounts below one BYN, without rounding.
-  const signedWhole = whole === 0n && total < 0n ? -0 : whole;
-  return currencyFormat.formatToParts(signedWhole)
-    .map(part => part.type === 'fraction' ? fraction : part.value).join('');
-}
+const methods: Record<CashMovement['method'], string> = { cash: 'Наличные', bank_byn: 'Б/н BYN', none: 'Отметка без движения денег' };
 
 function orderKey(order: Order) {
   return (order.custom ? 'custom-' : 'standard-') + order.id;
@@ -80,39 +39,47 @@ function operationError(error: { code?: string }, kind: Kind) {
   return 'Не удалось сохранить движение. Проверьте заказ, дату и получателя.';
 }
 
-function MovementForm({ client, onSaved, onClose }: {
-  client: Client; onSaved(day: string, marker: boolean): void; onClose(): void;
+function MovementForm({ client, receipt, onClose }: {
+  client: Client; receipt: CashSubmission | null; onClose(): void;
 }) {
-  const [kind, setKind] = useState<Kind>('customer_cash');
-  const [method, setMethod] = useState<'cash' | 'bank_byn'>('cash');
-  const [day, setDay] = useState('');
-  const [amount, setAmount] = useState('');
-  const [query, setQuery] = useState('');
-  const [order, setOrder] = useState<Order | null>(null);
-  const [orders, setOrders] = useState<Order[] | null>(null);
-  const [roster, setRoster] = useState<Mechanic[] | null>(null);
-  const [mechanic, setMechanic] = useState('');
-  const [contractor, setContractor] = useState('');
-  const [note, setNote] = useState('');
-  const [sourceConfirmed, setSourceConfirmed] = useState(false);
+  const commands = useOwnerData().cashSubmission;
+  const args = receipt?.args;
+  const submitted = receipt?.state === 'rejected' ? null : receipt;
+  const [kind, setKind] = useState<Kind>(args?.p_kind ?? 'customer_cash');
+  const [method, setMethod] = useState<'cash' | 'bank_byn'>(args?.p_method === 'bank_byn' ? 'bank_byn' : 'cash');
+  const [day, setDay] = useState(args?.p_moved_on ?? '');
+  const [amount, setAmount] = useState(args ? decimal(args.p_amount_kopeks) : '');
+  const [query, setQuery] = useState(receipt?.query ?? '');
+  const [selection, setOrder] = useState<Order | null>(receipt?.order ?? null);
+  const [orders, setOrders] = useState<Order[] | null>(submitted?.order ? [submitted.order] : null);
+  const [recipients, setRecipients] = useState<ReturnType<typeof payoutRecipients> | null>(submitted?.mechanic ? [submitted.mechanic] : null);
+  const [mechanicId, setMechanicId] = useState(args?.p_mechanic_id ?? '');
+  const [contractor, setContractor] = useState(args?.p_contractor ?? '');
+  const [note, setNote] = useState(args?.p_note ?? '');
+  const [sourceConfirmed, setSourceConfirmed] = useState(args?.p_confirmed_from_source ?? false);
   const [message, setMessage] = useState('');
   const [ordersFailed, setOrdersFailed] = useState(false);
-  const [rosterFailed, setRosterFailed] = useState(false);
+  const [recipientsFailed, setRecipientsFailed] = useState(false);
   const [searchAttempt, setSearchAttempt] = useState(0);
-  const [rosterAttempt, setRosterAttempt] = useState(0);
-  const [writing, setWriting] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
-  const writingRef = useRef(false);
-  const request = useRef<{ key: string; id: string } | null>(null);
+  const [recipientsAttempt, setRecipientsAttempt] = useState(0);
+  const writing = receipt?.state === 'sending' || receipt?.state === 'saved';
+  const uncertain = receipt?.state === 'unknown';
+  const locked = writing || uncertain;
   const customerCash = kind === 'customer_cash';
   const marker = kind === 'mechanic_unpaid';
   const needsMechanic = kind === 'mechanic' || marker;
   const needsOrder = customerCash || needsMechanic || kind === 'contractor';
+  // A disabled select skips native validation. A remembered ID alone must not authorize a new entry.
+  const order = needsOrder && selection ? orders?.find(option =>
+    orderKey(option) === orderKey(selection) && (!customerCash || option.customer_kopeks === selection.customer_kopeks)
+  ) ?? null : null;
+  const recipient = needsMechanic ? recipients?.find(option => option.id === mechanicId) : undefined;
+  const missingSelection = (needsOrder && !order) || (needsMechanic && !recipient);
   const knownAmount = customerCash ? order?.customer_kopeks : null;
   const today = workshopDay();
 
   useEffect(() => {
-    if (!needsOrder) return;
+    if (!needsOrder || locked) return;
     const controller = new AbortController();
     setOrders(null);
     setOrdersFailed(false);
@@ -122,18 +89,18 @@ function MovementForm({ client, onSaved, onClose }: {
         .catch(() => { if (!controller.signal.aborted) setOrdersFailed(true); });
     }, query ? 180 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, kind, query, needsOrder, searchAttempt]);
+  }, [client, kind, query, needsOrder, searchAttempt, locked]);
 
   useEffect(() => {
-    if (!needsMechanic) return;
+    if (!needsMechanic || locked) return;
     const controller = new AbortController();
-    setRoster(null);
-    setRosterFailed(false);
-    void readRpc<Mechanic[]>(client, 'garage_mechanic_accounts', {}, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setRoster(result.filter(profile => profile.active)); })
-      .catch(() => { if (!controller.signal.aborted) setRosterFailed(true); });
+    setRecipients(null);
+    setRecipientsFailed(false);
+    void readRpc<PayoutAccount[]>(client, 'garage_mechanic_accounts', {}, controller.signal)
+      .then(accounts => { if (!controller.signal.aborted) setRecipients(payoutRecipients(accounts)); })
+      .catch(() => { if (!controller.signal.aborted) setRecipientsFailed(true); });
     return () => controller.abort();
-  }, [client, needsMechanic, rosterAttempt]);
+  }, [client, needsMechanic, recipientsAttempt, locked]);
 
   function selectOrder(next: Order | null) {
     setOrder(next);
@@ -151,47 +118,34 @@ function MovementForm({ client, onSaved, onClose }: {
     setMessage('');
   }
 
-  async function save(event: SubmitEvent) {
+  useEffect(() => {
+    if (receipt?.state !== 'rejected') return;
+    setMessage(operationError(receipt, receipt.args.p_kind));
+    if (customerCash && (receipt.code === '40001' || receipt.code === '23505')) selectOrder(null);
+  }, [receipt]);
+
+  function save(event: SubmitEvent) {
     event.preventDefault();
-    if (writingRef.current || (needsOrder && !order)) return;
+    if (uncertain) return commands.retry(receipt);
+    if (writing || missingSelection || (!receipt && commands.get())) return;
     const amountKopeks = marker ? 0 : hundredths(amount);
     if (amountKopeks === null || (!marker && amountKopeks <= 0)) {
       setMessage('Укажите сумму больше нуля с точностью до копейки.');
       return;
     }
-    const args = {
+    const started = commands.submit({
       p_kind: kind,
       p_moved_on: day,
       p_amount_kopeks: amountKopeks,
       p_method: marker ? 'none' : customerCash ? 'cash' : method,
-      p_order_id: needsOrder ? order?.id : null,
+      p_order_id: needsOrder && order ? order.id : null,
       p_custom: needsOrder && Boolean(order?.custom),
-      p_mechanic_id: needsMechanic ? mechanic : null,
+      p_mechanic_id: recipient?.id ?? null,
       p_contractor: kind === 'contractor' ? contractor.trim() : null,
       p_note: note.trim(),
       p_confirmed_from_source: customerCash && knownAmount == null && sourceConfirmed,
-    };
-    const key = JSON.stringify(args);
-    if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
-    writingRef.current = true;
-    setWriting(true);
-    setMessage('');
-    try {
-      await readRpc<string>(client, 'garage_add_cash_movement', { ...args, p_request_id: request.current.id });
-      onSaved(day, marker);
-    } catch (error) {
-      const problem = error as { code?: string; status?: number; message?: string };
-      const lost = uncertainWrite(problem);
-      setUncertain(lost);
-      setMessage(lost ? 'Сохранение не подтверждено. Повторите отправку той же записи.' : operationError(problem, kind));
-      if (!lost && (problem.code === '40001' || problem.code === '23505') && customerCash) {
-        selectOrder(null);
-        setSearchAttempt(number => number + 1);
-      }
-    } finally {
-      writingRef.current = false;
-      setWriting(false);
-    }
+    }, { order, mechanic: recipient ?? null, query });
+    if (started && !receipt) onClose();
   }
 
   return <form class="owner-board-card cash-form" aria-label="Добавить движение" onSubmit={save}>
@@ -224,16 +178,13 @@ function MovementForm({ client, onSaved, onClose }: {
         </p>}
         {orders?.length === 0 && <p>Подходящих заказов нет.</p>}
       </>}
-      {needsMechanic && <label>Учётная запись механика<select value={mechanic} required disabled={roster === null}
-        onChange={event => setMechanic(event.currentTarget.value)}>
-        <option value="">{roster === null ? 'Загрузка механиков…' : 'Выберите получателя'}</option>
-        {roster?.map(profile => <option key={profile.id} value={profile.id}>
-          {profile.name}{roster.some(other => other.name === profile.name && other.id !== profile.id)
-            ? ' · ' + (profile.email || profile.id.slice(0, 8)) : ''}
-        </option>)}
+      {needsMechanic && <label>Учётная запись механика<select value={recipient?.id ?? ''} required disabled={recipients === null}
+        onChange={event => setMechanicId(event.currentTarget.value)}>
+        <option value="">{recipients === null ? 'Загрузка механиков…' : 'Выберите получателя'}</option>
+        {recipients?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
       </select></label>}
-      {needsMechanic && rosterFailed && <p role="alert">Список механиков не загрузился.{' '}
-        <button type="button" class="button" onClick={() => setRosterAttempt(value => value + 1)}>Повторить загрузку</button>
+      {needsMechanic && recipientsFailed && <p role="alert">Список механиков не загрузился.{' '}
+        <button type="button" class="button" onClick={() => setRecipientsAttempt(value => value + 1)}>Повторить загрузку</button>
       </p>}
       {kind === 'contractor' && <label>Имя подрядчика<input required maxLength={120} value={contractor}
         onInput={event => setContractor(event.currentTarget.value)} /></label>}
@@ -251,16 +202,18 @@ function MovementForm({ client, onSaved, onClose }: {
     </fieldset>
     <div class="button-row">
       <button class="button button-primary" type="submit"
-        disabled={writing || (needsOrder && !order) || (needsMechanic && !mechanic)}>
-        {uncertain ? 'Повторить сохранение' : marker ? 'Сохранить отметку' : 'Сохранить движение'}
+        disabled={writing || (!uncertain && missingSelection)}>
+        {writing ? 'Сохраняем…' : uncertain ? 'Повторить сохранение' : marker ? 'Сохранить отметку' : 'Сохранить движение'}
       </button>
       <button class="button" type="button" disabled={writing || uncertain} onClick={onClose}>Закрыть форму</button>
     </div>
+    {uncertain && <p role="alert">Сохранение не подтверждено. Повторите отправку той же записи.</p>}
     {message && <p role="alert">{message}</p>}
   </form>;
 }
 
-function ManualRow({ client, row, refresh }: { client: Client; row: Movement; refresh(): Promise<void> }) {
+function ManualRow({ client, row }: { client: Client; row: CashMovement }) {
+  const { financeChanges } = useOwnerData();
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -276,19 +229,18 @@ function ManualRow({ client, row, refresh }: { client: Client; row: Movement; re
     setBusy(true);
     setMessage('');
     try {
-      await readRpc<string>(client, 'garage_void_cash_movement', { p_id: row.id, p_reason: reason.trim() });
+      await confirmedWrite(client, 'garage_void_cash_movement', { p_id: row.id, p_reason: reason.trim() }, row.id);
       setConfirming(false);
-      await refresh();
     } catch (error) {
       if ((error as { code?: string }).code === '40001') {
         setConfirming(false);
-        await refresh();
       } else {
         setMessage('Отмена не подтверждена. Повторите с той же причиной.');
       }
     } finally {
       guard.current = false;
       setBusy(false);
+      financeChanges.dispatchEvent(new Event('void'));
     }
   }
 
@@ -301,7 +253,7 @@ function ManualRow({ client, row, refresh }: { client: Client; row: Movement; re
       {row.note && <div>{row.note}</div>}
       {row.voided_at && <div>Запись отменена. {row.void_reason}</div>}
     </div>
-    {row.kind !== 'mechanic_unpaid' && <strong>{row.kind === 'customer_cash' ? '+' : '−'}{cashMoney(row.amount_kopeks)}</strong>}
+    {row.kind !== 'mechanic_unpaid' && <strong>{row.kind === 'customer_cash' ? '+' : '−'}{money(row.amount_kopeks)}</strong>}
     {!row.voided_at && (confirming
       ? <form onSubmit={cancel} aria-label="Подтверждение отмены">
         <label>Причина отмены<input required maxLength={240} value={reason} disabled={busy}
@@ -316,27 +268,29 @@ function ManualRow({ client, row, refresh }: { client: Client; row: Movement; re
   </article>;
 }
 
-function BankRow({ receipt }: { receipt: Receipt }) {
+function BankRow({ receipt }: { receipt: AlfortReceipt }) {
   return <article class="owner-board-card cash-activity-row" aria-label="Поступление ALFORT">
     <div>
       <strong>Поступление ALFORT</strong>
       <div>{movementDay(receipt.received_on)}{' · '}{methods.bank_byn}</div>
       {receipt.cancelled && <div>Поступление отменено</div>}
     </div>
-    <strong>+{cashMoney(receipt.amount_kopeks)}</strong>
+    <strong>+{money(receipt.amount_kopeks)}</strong>
     <details>
       <summary>Акты в платеже ({receipt.lines.length})</summary>
       <ul>{receipt.lines.map(line => <li key={line.number}>
-        Акт № {line.number}{' · '}{line.vehicle}{' · '}{cashMoney(line.amount_kopeks)}
+        Акт № {line.number}{' · '}{line.vehicle}{' · '}{money(line.amount_kopeks)}
       </li>)}</ul>
     </details>
   </article>;
 }
 
-export function OwnerCashFlow({ client }: { client: Client }) {
+export function OwnerCashFlow({ client, covered = false }: { client: Client; covered?: boolean }) {
   const [month, setMonth] = useState(() => workshopDay().slice(0, 7));
+  const { cashSubmission: commands, financeChanges } = useOwnerData();
+  const receipt = useSyncExternalStore(commands.subscribe, commands.get);
   const [adding, setAdding] = useState(false);
-  const [activity, setActivity] = useState<Activity | null>(null);
+  const [activity, setActivity] = useState<ReturnType<typeof cashFlowForMonth> | null>(null);
   const [failed, setFailed] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const epoch = useRef(0);
@@ -346,38 +300,41 @@ export function OwnerCashFlow({ client }: { client: Client }) {
     setFailed(false);
     try {
       const [movements, receipts] = await Promise.all([
-        readRpc<Movement[]>(client, 'garage_cash_movements', { p_month: month + '-01' }, signal),
-        readRpc<Receipt[]>(client, 'garage_alfort_receipts', {}, signal),
+        readRpc<CashMovement[]>(client, 'garage_cash_movements', { p_month: month + '-01' }, signal),
+        readRpc<AlfortReceipt[]>(client, 'garage_alfort_receipts', {}, signal),
       ]);
-      if (current === epoch.current) setActivity({
-        month, movements,
-        receipts: receipts.filter(receipt => receipt.received_on.startsWith(month + '-')),
-      });
+      if (current === epoch.current) setActivity(cashFlowForMonth(month, movements, receipts));
     } catch {
       if (current === epoch.current && !signal?.aborted) setFailed(true);
     }
   }
 
   useEffect(() => {
+    // The finance menu can change receipts while this month stays mounted underneath.
+    if (covered) return;
     const controller = new AbortController();
-    setActivity(null);
-    void load(controller.signal);
-    return () => { controller.abort(); epoch.current++; };
-  }, [client, month]);
+    // Keep an open cancellation form and its reason while revalidating this month.
+    const revalidate = () => { void load(controller.signal); };
+    financeChanges.addEventListener('receipts', revalidate);
+    financeChanges.addEventListener('void', revalidate);
+    revalidate();
+    return () => {
+      controller.abort();
+      epoch.current++;
+      financeChanges.removeEventListener('receipts', revalidate);
+      financeChanges.removeEventListener('void', revalidate);
+    };
+  }, [client, month, covered, financeChanges]);
 
-  let inflows = 0n;
-  let outflows = 0n;
-  const rows = [
-    ...(activity?.movements ?? []).map(row => {
-      if (!row.voided_at && row.kind === 'customer_cash') inflows += BigInt(row.amount_kopeks);
-      if (!row.voided_at && row.kind !== 'customer_cash' && row.kind !== 'mechanic_unpaid') outflows += BigInt(row.amount_kopeks);
-      return { key: 'manual:' + row.id, day: row.moved_on, element: <ManualRow client={client} row={row} refresh={load} /> };
-    }),
-    ...(activity?.receipts ?? []).map(receipt => {
-      if (!receipt.cancelled) inflows += BigInt(receipt.amount_kopeks);
-      return { key: 'bank:' + receipt.id, day: receipt.received_on, element: <BankRow receipt={receipt} /> };
-    }),
-  ].sort((a, b) => b.day.localeCompare(a.day));
+  useEffect(() => {
+    if (covered || receipt?.state !== 'saved') return;
+    const confirmation = receipt.args.p_kind === 'mechanic_unpaid' ? 'Отметка сохранена.' : 'Движение сохранено.';
+    setAnnouncement(confirmation + (adding ? ' В форме остался другой черновик.' : ''));
+    const savedMonth = receipt.args.p_moved_on.slice(0, 7);
+    if (savedMonth === month) void load();
+    else setMonth(savedMonth);
+    commands.clear(receipt);
+  }, [receipt, covered]);
 
   return <section class="owner-board owner-cash-flow">
     <h1 data-route-heading tabIndex={-1}>Движение денег</h1>
@@ -386,26 +343,27 @@ export function OwnerCashFlow({ client }: { client: Client }) {
       <label>Месяц движения<input type="month" value={month} onChange={event => {
         if (/^\d{4}-\d{2}$/.test(event.currentTarget.value)) setMonth(event.currentTarget.value);
       }} /></label>
-      {!adding && <button class="button button-primary" type="button" onClick={() => setAdding(true)}>Добавить движение</button>}
+      {!adding && !receipt && <button class="button button-primary" type="button" onClick={() => { setAnnouncement(''); setAdding(true); }}>Добавить движение</button>}
     </div>
-    {adding && <MovementForm client={client} onClose={() => setAdding(false)} onSaved={(day, marker) => {
-      setAdding(false);
-      setAnnouncement(marker ? 'Отметка сохранена.' : 'Движение сохранено.');
-      const savedMonth = day.slice(0, 7);
-      if (savedMonth === month) void load();
-      else setMonth(savedMonth);
-    }} />}
-    <p class="sr-only" role="status">{announcement}</p>
+    {adding && <div hidden={!!receipt}>
+      <MovementForm client={client} receipt={null} onClose={() => setAdding(false)} />
+    </div>}
+    {receipt && <MovementForm key={receipt.args.p_request_id + (receipt.state === 'rejected' ? '/edit' : '')}
+      client={client} receipt={receipt} onClose={() => commands.clear(receipt)} />}
+    {announcement && <p class="cash-confirmation" role="status">{announcement}</p>}
     {failed ? <p role="alert">Отчёт не загрузился.{' '}
       <button class="button" type="button" onClick={() => void load()}>Повторить</button>
     </p> : activity?.month !== month ? <p role="status">Загружаем движения…</p> : <>
       <dl class="owner-board-card cash-totals" aria-label="Итого за месяц">
-        <div><dt>Поступления</dt><dd>{cashMoney(inflows)}</dd></div>
-        <div><dt>Выплаты и расходы</dt><dd>{cashMoney(outflows)}</dd></div>
-        <div><dt>Разница</dt><dd>{cashMoney(inflows - outflows)}</dd></div>
+        <div><dt>Поступления</dt><dd>{money(activity.inflowKopeks)}</dd></div>
+        <div><dt>Выплаты и расходы</dt><dd>{money(activity.outflowKopeks)}</dd></div>
+        <div><dt>Разница</dt><dd>{money(activity.netKopeks)}</dd></div>
       </dl>
-      {rows.length ? <ul class="cash-activity-list">{rows.map(row => <li key={row.key}>{row.element}</li>)}</ul>
-        : <p>В этом месяце записей нет.</p>}
+      {activity.rows.length ? <ul class="cash-activity-list">
+        {activity.rows.map(row => <li key={row.key}>
+          {'movement' in row ? <ManualRow client={client} row={row.movement} /> : <BankRow receipt={row.receipt} />}
+        </li>)}
+      </ul> : <p>В этом месяце записей нет.</p>}
     </>}
   </section>;
 }

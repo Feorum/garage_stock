@@ -21,13 +21,13 @@ export const paymentStatuses = { unknown: 'Не отмечен', unpaid: 'Не �
  */
 export function summarizeActPayments(rows, channel) {
   const relevant = rows.filter(row => channel === 'all' || row.channel === channel);
-  let unpaidTotal = 0, unpaidCount = 0, unpaidMissing = 0, unmarked = 0;
+  let unpaidTotal = 0n, unpaidCount = 0, unpaidMissing = 0, unmarked = 0;
   for (const row of relevant) {
     if (row.status === 'unknown') unmarked++;
     if (row.status !== 'unpaid') continue;
     unpaidCount++;
-    if (row.amount_kopeks == null) unpaidMissing++;
-    else unpaidTotal += row.amount_kopeks;
+    if (row.amount_kopeks == null || !Number.isSafeInteger(row.amount_kopeks)) unpaidMissing++;
+    else unpaidTotal += BigInt(row.amount_kopeks);
   }
   return { relevant, unpaidTotal, unpaidCount, unpaidMissing, unmarked };
 }

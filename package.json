@@ -7,11 +7,13 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "python3 scripts/build-pages.py",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:garage": "bash scripts/check-garage.sh"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.45.4",
     "jszip": "3.10.1",
+    "lucide-preact": "1.91.0",
     "preact": "10.29.8"
   },
   "devDependencies": {

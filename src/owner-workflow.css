@@ -10,9 +10,7 @@
   background: var(--surface-raised);
   min-width: 0;
 }
-.owner-handoff {
-  border-inline-start: 0.25rem solid var(--accent);
-}
+.owner-handoff { border: 0; border-radius: var(--radius); }
 .owner-handoff label,
 .owner-handoff fieldset,
 .owner-task-price fieldset {

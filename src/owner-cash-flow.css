@@ -1,11 +1,4 @@
-.owner-cash-flow .cash-toolbar,
-.owner-cash-flow .cash-activity-row,
-.owner-cash-flow .cash-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .75rem 1rem;
-  align-items: end;
-}
+.owner-cash-flow .cash-toolbar { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; }
 
 .owner-cash-flow label {
   display: grid;
@@ -23,6 +16,8 @@
 
 .owner-cash-flow .cash-form {
   margin-block: 1rem;
+  padding: 1.15rem;
+  overflow: visible;
 }
 
 .owner-cash-flow .cash-form fieldset {
@@ -39,34 +34,37 @@
   grid-column: 1 / -1;
 }
 
+.cash-confirmation { margin-top: .8rem; color: var(--green); font-weight: 630; }
 .owner-cash-flow .cash-totals {
-  align-items: start;
-  gap: .65rem 2rem;
-  margin: 1rem 0;
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem 1rem; padding: 1.15rem;
+  margin: 1.35rem 0 .45rem; border: 0; background: var(--paper);
 }
-
-.owner-cash-flow .cash-totals dd {
-  margin: 0;
-  font-weight: 700;
+.cash-totals dd {
+  margin: .25rem 0 0; font-size: clamp(1.05rem,2vw,1.3rem); font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em; font-weight: 730;
 }
-
-.owner-cash-flow .cash-activity-list {
-  display: grid;
-  gap: .5rem;
-  list-style: none;
-  padding: 0;
-}
-
+.cash-activity-list { display: grid; margin: 0; list-style: none; padding: 0; }
 .owner-cash-flow .cash-activity-row {
-  align-items: start;
-  justify-content: space-between;
+  display: grid; grid-template-columns: minmax(0,1fr) minmax(7rem,auto) minmax(12rem,auto);
+  align-items: center; gap: .65rem 1.5rem;
+  border: none; border-bottom: 1px solid var(--line); border-radius: 0;
+  padding-block: 1rem; font-size: .875rem; overflow: visible;
 }
-
-.owner-cash-flow .cash-activity-row details,
-.owner-cash-flow .cash-activity-row form {
-  flex: 0 0 100%;
+.cash-activity-row > div { display: grid; gap: .25rem; }
+.cash-activity-row strong { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.cash-activity-row > strong, .cash-activity-row > button { justify-self: end; }
+.cash-activity-row > div > div { color: var(--muted); }
+.cash-activity-row > details, .cash-activity-row > form { grid-column: 1/-1; }
+.cash-activity-row form .button-row { margin-top: .7rem; }
+.owner-cash-flow summary { cursor: pointer; padding-block: .65rem; }
+@media (max-width: 760px) {
+  .owner-cash-flow .cash-totals { grid-template-columns: 1fr; padding: .9rem 1rem; }
+  .cash-totals > div { display: flex; gap: .4rem .8rem; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+  .cash-totals dd { font-size: .98rem; margin: 0; }
+  .owner-cash-flow .cash-activity-row { grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .8rem; }
+  .cash-activity-row > button { grid-column: 1/-1; justify-self: start; }
+  .owner-cash-flow .cash-form { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 1rem 0; }
 }
-
-.owner-cash-flow summary {
-  cursor: pointer;
+@media (max-width: 480px) {
+  .cash-toolbar > * { flex: 1 1 auto; }
 }

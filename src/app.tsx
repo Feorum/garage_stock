@@ -1,17 +1,17 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createAuthController } from './auth.js';
-import { getSections, isOwnerOrderDetail, resolveRoute } from './navigation.js';
+import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
 import { installRussianValidation } from './locale.js';
-import type { Section as ShiftSection } from './shift-model';
-import { MechanicBoard } from './mechanic-board';
-import { OwnerOrderDialog, OwnerReviewCount, OwnerWorkspace, TabWidgets } from './owner-workspace';
+import { clearOtherHandoffDrafts } from './handoff-draft';
+import { MechanicBoard, type BoardSection } from './mechanic-board';
+import { OwnerOrderDialog, OwnerWorkspace, TabWidgets } from './owner-workspace';
 import { isVisibleOrderView, orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
 import { OwnerData } from './owner-data';
-import { OwnerQuickAccess } from './owner-quick-access';
+import { OwnerMenu, WorkspaceNavigation } from './workspace-navigation';
+import { Brand } from './interface';
 import { useWorkspaceRoute } from './workspace-route';
-import { ExecutorMarker } from './executor-marker';
 import { MechanicSettings } from './mechanic-settings';
 import { accountRequest } from './mechanic-accounts';
 import { PayView } from './pay';
@@ -21,17 +21,13 @@ import { OwnerCashFlow } from './owner-cash-flow';
 import { OwnerActPayments } from './owner-act-payments';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
-import type { Client, Profile } from './workspace-types';
+import type { Client, Navigate, Profile } from './workspace-types';
 
 type Auth = ReturnType<typeof createAuthController>;
 type State =
   | { status: 'loading' | 'signed_out' | 'error'; message?: string }
   | { status: 'ready'; profile: Profile };
-const brand = (
-  <span class="wordmark" aria-label="Garage">
-    <span class="brand-mark" aria-hidden="true"><i /><i /><i /></span>Garage
-  </span>
-);
+const brand = <Brand />;
 
 function SignIn({ auth, client, message }: { auth: Auth; client: Client; message?: string }) {
   const [feedback, setFeedback] = useState(message || '');
@@ -111,35 +107,51 @@ function SignIn({ auth, client, message }: { auth: Auth; client: Client; message
   );
 }
 
-function TabIcon({ icon }: { icon: string }) {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-      {icon === 'team' && <><circle cx="9" cy="8" r="3.3" /><path d="M2.5 20v-2a6.5 6.5 0 0 1 13 0v2M16 5a3.2 3.2 0 0 1 0 6M17.5 14a5 5 0 0 1 4 4.9V20" /></>}
-      {icon === 'home' && <><path d="m3 10 9-7.5 9 7.5M5.5 9v11h13V9" /><path d="M10 20v-6h4v6" /></>}
-      {icon === 'review' && <><rect x="3.5" y="3.5" width="17" height="17" rx="3" /><path d="m7.5 12 3 3 6-6" /></>}
-      {icon === 'orders' && <><path d="M8 5H5v16h14V5h-3" /><rect x="8" y="3" width="8" height="4" rx="1" /><path d="M8 11h8m-8 4h5" /></>}
-      {icon === 'book' && <path d="M12 5.5C9 3.8 5.5 3.7 2.5 4.5v15c3-.8 6.5-.7 9.5 1 3-1.7 6.5-1.8 9.5-1v-15c-3-.8-6.5-.7-9.5 1Zm0 0v15" />}
-      {icon === 'history' && <path d="M3 12a9 9 0 1 0 2.7-6.4L3 8.3m0-4.5v4.6h4.6M12 7v5l3.4 2" />}
-    </svg>
-  );
+function OwnerTool({ client, profile, route, navigate, inMenu = false, covered = false }: {
+  client: Client; profile: Profile; route: ReturnType<typeof resolveRoute>; navigate: Navigate; inMenu?: boolean; covered?: boolean;
+}) {
+  if (profile.role !== 'admin') return null;
+  let content;
+  switch (route.id) {
+    case 'mechanics': content = <MechanicSettings client={client} />; break;
+    case 'ledger': content = <LedgerView client={client} />; break;
+    case 'sheets': content = <SheetsView client={client} navigate={navigate} />; break;
+    case 'order-results': content = <OwnerOrderResults client={client} />; break;
+    case 'cash-flow': content = <OwnerCashFlow client={client} covered={covered} />; break;
+    case 'act-payments': content = <OwnerActPayments client={client} covered={covered} />; break;
+    case 'pay': content = <PayView client={client} profile={profile} recordId={route.record} />; break;
+    default: return null;
+  }
+  return <div class="workspace-tool">
+    {!inMenu && ['pay', 'ledger', 'sheets'].includes(route.id) && <h1 data-route-heading tabIndex={-1}>{route.label}</h1>}
+    {['pay', 'sheets', 'ledger'].includes(route.id) && <TabWidgets tab={route.id === 'pay' && route.record ? 'pay-detail' : route.id} />}
+    {content}
+    {route.id === 'mechanics' && <TabWidgets tab="mechanics" />}
+  </div>;
 }
 
 function Workspace({ auth, client, profile }: { auth: Auth; client: Client; profile: Profile }) {
-  const { hash, origin, positions, navigate, dismiss } = useWorkspaceRoute(profile.role);
+  const { hash, origin, positions, navigate, dismiss, menu, dismissMenu } = useWorkspaceRoute(profile.role);
   const [online, setOnline] = useState(navigator.onLine);
-  const behind = useRef<HTMLDivElement>(null);
+  const [displayName, setDisplayName] = useState(profile.name);
+  useEffect(() => setDisplayName(profile.name), [profile.name]);
   const main = useRef<HTMLElement>(null);
   const previous = useRef(hash);
   const route = resolveRoute(profile.role, hash);
   const drawer = profile.role === 'admin' && isOwnerOrderDetail(route.id, route.record);
-  const visibleRoute = drawer ? resolveRoute(profile.role, origin) : route;
+  const frontRoute = drawer ? resolveRoute(profile.role, origin) : route;
+  const visibleRoute = menu ? resolveRoute(profile.role, menu.origin) : frontRoute;
+  const previousMenuOrigin = useRef(menu?.origin);
   const [savedTables, , tablesReady] = useOwnerPreference('orderTable', orderTableDefaults);
   const savedViews = readOrderTableSettings(savedTables).views;
   const views = savedViews.filter(isVisibleOrderView);
   const view = visibleRoute.id === 'orders' && !visibleRoute.record
     ? views.find(v => v.id === new URLSearchParams(visibleRoute.query).get('view')) : undefined;
-  const pageLabel = view?.name || visibleRoute.label;
+  const pageLabel = menu ? frontRoute.label
+    : visibleRoute.id === 'orders' && visibleRoute.record === 'new' ? 'Новый заказ'
+    : visibleRoute.id === 'orders' && visibleRoute.record === 'custom-new' ? 'Новый кастомный заказ'
+    : visibleRoute.id === 'reports' && visibleRoute.record ? 'Отчёт по работам'
+    : view?.name || visibleRoute.label;
   useEffect(() => {
     if (!tablesReady || profile.role !== 'admin' || route.id !== 'orders' || route.record) return;
     const params = new URLSearchParams(route.query);
@@ -165,6 +177,8 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
     if (previous.current === hash) return;
     const prior = resolveRoute(profile.role, previous.current);
     previous.current = hash;
+    const returnedFromMenu = previousMenuOrigin.current === hash;
+    previousMenuOrigin.current = menu?.origin;
     // Inline rows retain their focus and scroll position when opened or folded.
     if (profile.role === 'mechanic' && prior.id === route.id) return;
     // Moving the selected week updates the same calendar in place.
@@ -178,119 +192,37 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
         window.dispatchEvent(new Event('garage-order-drawer-closed'));
         return;
       }
+      if (menu || returnedFromMenu) return;
     }
     const target = main.current?.querySelector<HTMLElement>('[data-route-heading]') || main.current;
     target?.focus({ preventScroll: true });
     window.scrollTo(0, positions.get(hash) ?? 0);
   }, [hash, profile.role, origin, pageLabel]);
-  let screen;
+  const owner = profile.role === 'admin';
   const props = { client, profile, navigate, section: visibleRoute.id, recordId: visibleRoute.record };
-  if (profile.role === 'admin') {
-    switch (visibleRoute.id) {
-      case 'mechanics':
-        screen = <MechanicSettings client={client} />;
-        break;
-      case 'ledger':
-        screen = <LedgerView client={client} />;
-        break;
-      case 'sheets':
-        screen = <SheetsView client={client} navigate={navigate} />;
-        break;
-      case 'order-results':
-        screen = <OwnerOrderResults client={client} />;
-        break;
-      case 'cash-flow':
-        screen = <OwnerCashFlow client={client} />;
-        break;
-      case 'act-payments':
-        screen = <OwnerActPayments client={client} />;
-        break;
-      case 'pay':
-        screen = <PayView client={client} profile={profile} recordId={visibleRoute.record} />;
-        break;
-      default:
-        screen = <OwnerWorkspace {...props} title={view?.name} viewId={view?.id} query={visibleRoute.query} />;
-    }
-  } else if (route.id === 'my-pay') screen = <MyEarnings client={client} profileId={profile.id} />;
-  else screen = <MechanicBoard {...props} section={route.id as ShiftSection} />;
-  const roleName = profile.role === 'admin' ? 'Владелец' : 'Механик';
-  const cabinet = profile.role === 'admin' ? 'Кабинет владельца' : 'Кабинет механика';
-  const name = profile.name || roleName;
-  const today = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Minsk',
-  }).format(new Date());
+  const showTool = ['mechanics', 'ledger', 'sheets', 'order-results', 'cash-flow', 'act-payments', 'pay'].includes(visibleRoute.id);
+  const expanded = !owner && !!route.record && ['my-work', 'history'].includes(route.id);
   return (
-    <div class="workspace">
-      <header class="workspace-header">
-        {brand}
-        <div class="nav-group">
-          <span class="nav-caption">{cabinet}</span>
-          <nav class="workspace-nav" aria-label={cabinet} data-workspace-role={profile.role}>
-            {getSections(profile.role).map(item => (
-              <a key={item.id} class="nav-link" href={'#' + item.id} aria-label={item.label} title={item.label}
-                aria-describedby={profile.role === 'admin' && item.id === 'shift' ? 'nav-review-status' : undefined}
-                aria-current={visibleRoute.section.id === item.id && !view ? 'page' : undefined}>
-                <TabIcon icon={item.icon} /><span class="nav-label">{item.label}</span>
-                {profile.role === 'admin' && item.id === 'shift' && <OwnerReviewCount />}
-              </a>
-            ))}
-            {profile.role === 'admin' && views.map(tab => <a key={tab.id} class="nav-link nav-order-view" href={orderViewHref(tab.id)}
-              title={tab.name} aria-current={view?.id === tab.id ? 'page' : undefined}>
-              <TabIcon icon="orders" /><span class="nav-label">{tab.name}</span>
-            </a>)}
-          </nav>
+    <div class={'workspace ' + (owner ? 'owner-space' : 'mechanic-space') + (expanded ? ' has-visit' : '')}>
+      <WorkspaceNavigation profile={{ ...profile, name: displayName }} active={frontRoute.section.id} views={views}
+        signOut={() => void auth.signOut()} online={online} expanded={expanded} navigate={navigate} />
+      <main ref={main} tabIndex={-1} id="main-content" class="workspace-main">
+        <div class="workspace-page">
+        <OwnerPreferenceStatus />
+        {owner ? <>
+          {showTool
+            ? <OwnerTool client={client} profile={profile} route={visibleRoute} navigate={navigate} covered={!!menu} />
+            : <OwnerWorkspace {...props} online={online} title={view?.name} viewId={view?.id} query={visibleRoute.query} />}
+        </> : route.id === 'my-pay'
+          ? <MyEarnings client={client} profileId={profile.id} />
+          : <MechanicBoard {...props} section={route.id as BoardSection} />}
         </div>
-        <div class="account-identity">
-          <div class="account-controls">
-            <details class="account-menu">
-              <summary>
-                {profile.role === 'mechanic'
-                  ? <ExecutorMarker name={name} color={profile.color} id={profile.id} />
-                  : name}
-              </summary>
-              <div>
-                {profile.role === 'mechanic' && <a class="account-link" href="#my-pay" onClick={e => {
-                  const menu = e.currentTarget.closest('details');
-                  if (menu) menu.open = false;
-                }}>Мои выплаты</a>}
-                <a class="account-link" href="account.html">Учётная запись</a>
-                <button class="button button-small" type="button" onClick={() => auth.signOut()}>Выйти</button>
-              </div>
-            </details>
-            <span class="profile-role">{roleName}</span>
-          </div>
-        </div>
-      </header>
-      <div class="workspace-body">
-        <div class={'workspace-topbar' + (profile.role === 'admin' ? ' has-quick-access' : '')}>
-          {profile.role === 'admin' ? <OwnerQuickAccess views={views} /> : <span class="workspace-path">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 20V7l9-4 9 4v13h-3V10H6v10z M6 14h12 M6 17h12" />
-            </svg>
-            Мастерская <span class="path-divider" aria-hidden="true">/</span> <b>{pageLabel}</b>
-          </span>}
-          <div class="workspace-status">
-            <span class="workshop-date">{today}</span>
-            <span class={'connection' + (online ? '' : ' is-offline')} role="status">
-              {online ? 'В сети' : 'Нет сети'}
-            </span>
-          </div>
-        </div>
-        <main ref={main} tabIndex={-1} id="main-content" class="workspace-main">
-          <div ref={behind}>
-            <OwnerPreferenceStatus />
-            {profile.role === 'admin' && ['pay', 'ledger', 'sheets'].includes(visibleRoute.id) && (
-              <div class="page-heading"><h1>{visibleRoute.label}</h1></div>
-            )}
-            {profile.role === 'admin' && (['mechanics', 'pay', 'sheets', 'ledger'].includes(visibleRoute.id)
-              || visibleRoute.id === 'reports' && visibleRoute.record) && <TabWidgets tab={visibleRoute.record ? visibleRoute.id + '-detail' : visibleRoute.id} />}
-            {screen}
-          </div>
-          {drawer && route.record && <OwnerOrderDialog client={client} profile={profile} navigate={navigate}
-            recordId={route.record} directReview={route.view === 'review'} behind={behind} dismiss={dismiss} returnHash={origin || '#shift'} />}
-        </main>
-      </div>
+        {owner && menu && <OwnerMenu entry={menu} dismiss={dismissMenu} views={views} profileId={profile.id} onNameSaved={setDisplayName}>
+          <OwnerTool key={frontRoute.id} client={client} profile={profile} route={frontRoute} navigate={navigate} inMenu />
+        </OwnerMenu>}
+        {drawer && route.record && <OwnerOrderDialog client={client} profile={profile} navigate={navigate}
+          recordId={route.record} directReview={route.view === 'review'} dismiss={dismiss} toolLabel={menu ? frontRoute.label : undefined} returnHash={origin || '#today'} />}
+      </main>
     </div>
   );
 }
@@ -308,7 +240,10 @@ function App() {
         client.current = sb;
         auth.current = createAuthController(sb, {
           onChange: (next: State) => {
-            if (mounted) setState(next);
+            if (!mounted) return;
+            if (next.status === 'ready') clearOtherHandoffDrafts(next.profile);
+            if (next.status === 'signed_out') clearOtherHandoffDrafts();
+            setState(next);
           },
         });
         await auth.current.start();
@@ -358,4 +293,6 @@ document.querySelector('.skip-link')?.addEventListener('click', (event) => {
 });
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('./sw.js').catch(() => {});
-render(<App />, document.getElementById('app')!);
+const app = document.getElementById('app')!;
+app.replaceChildren();
+render(<App />, app);

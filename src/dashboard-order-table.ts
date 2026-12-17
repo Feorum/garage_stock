@@ -1,5 +1,6 @@
 import type { DashboardOrder, dashboardWorkRows } from './dashboard-model';
 import { alfortColumnIds, type AlfortColumn } from './alfort-order-journal';
+import { workSummary } from './workshop-model';
 import { taskLabel } from './shift-model';
 
 const priorities = new Map([
@@ -13,6 +14,13 @@ export const orderColumns = {
   vehicle: { label: 'Автомобиль', minWidth: 7.5, weight: 1.35, value: (o: DashboardOrder) => o.vehicle },
   date: { label: 'Дата', minWidth: 5.5, weight: .8, value: (o: DashboardOrder) => o.date },
   people: { label: 'Исполнители', minWidth: 8, weight: 1.4, value: (o: DashboardOrder) => peopleNames(o.people) },
+  progress: { label: 'Готовность', minWidth: 6.2, weight: .9, value: (o: DashboardOrder) => {
+    const { done, total } = workSummary(o);
+    return total ? done + '/' + total : '';
+  }, sortValue: (o: DashboardOrder) => {
+    const { done, total } = workSummary(o);
+    return total ? done / total : null;
+  } },
   phase: { label: 'Состояние', minWidth: 7, weight: 1, value: (o: DashboardOrder) =>
     [o.phaseLabel, o.inReview ? 'На проверке' : ''].filter(Boolean).join(', ') },
   amount: { label: 'По прайсу', minWidth: 5.5, weight: .85, value: (o: DashboardOrder) => o.catalogueKopeks },
@@ -62,7 +70,7 @@ export interface OrderTableSettings {
 }
 
 export const orderTableDefaults: OrderTableSettings = {
-  main: { columns: ['vin', 'vehicle', 'date', 'people', 'phase', 'amount', 'colour', 'source'],
+  main: { columns: ['vehicle', 'date', 'phase', 'progress', 'people', 'amount'],
     sort: { column: 'date', direction: 'asc' } },
   alfortMain: { columns: ['vin', 'vehicle', 'date', 'people', 'completion', 'colour'], sort: null },
   views: [],

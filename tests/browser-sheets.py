@@ -220,6 +220,33 @@ def run(args):
             passed.append('Review opens the stable intake identity after its spreadsheet row moves')
             finish(context, errors, live)
 
+            check_alfort_review_move(browser, base)
+            passed.append('ALFORT reviews follow the unique visit after sorting and never open the occupant of an old row')
+
+            context, page, errors, live = open_sheets(browser, base, {
+                'sheetSources': [source(summary={'alfort_read_only': 1}, review_count=6)],
+                'sheetReviews': {SOURCE_ID: [
+                    {'row_number': 23, 'vehicle': 'Unverified'},
+                    {'source_key': '2026-11-14|12345678901234567', 'row_number': 24, 'vehicle': 'Another day'},
+                    {'source_key': key, 'row_number': 25, 'vehicle': 'Ambiguous'},
+                    {'source_key': key, 'row_number': 26, 'vehicle': 'Ambiguous'},
+                    {'source_key': '2026-11-14|NO-VIN', 'row_number': 27, 'vehicle': 'Invalid key'},
+                    {'source_key': '2026-11-15|12345678901234567', 'row_number': 28, 'vehicle': 'Date mismatch',
+                     'planned_date': '2026-12-15'},
+                ]},
+                'managerIntakes': [{'id': intake_id, 'source_id': SOURCE_ID, 'source_key': key,
+                                    'status': 'pending', 'issues': [], 'row_numbers': [23, 24, 25, 26],
+                                    'latest': {'vehicle': 'Previous visit'}},
+                                   {'id': 'bad', 'source_id': SOURCE_ID, 'source_key': '2026-11-14|NO-VIN'},
+                                   {'id': 'wrong-day', 'source_id': SOURCE_ID, 'source_key': '2026-11-15|12345678901234567'}],
+            })
+            page.get_by_role('button', name='Проверить строки', exact=True).click()
+            expect(page.locator('.sheet-review-area article')).to_have_count(6)
+            expect(page.get_by_role('link', name='Открыть исходную строку', exact=True)).to_have_count(6)
+            expect(page.get_by_role('button', name='Проверить в заказах', exact=True)).to_have_count(0)
+            passed.append('ALFORT never resolves a missing, stale or ambiguous visit by physical row number')
+            finish(context, errors, live)
+
             context, page, errors, live = open_sheets(browser, base, {
                 'sheetSources': [source(last_success_at='2026-11-13T11:00:00Z', last_error_code='INTERNAL_PAYLOAD_DO_NOT_DISPLAY')],
             })
@@ -247,9 +274,9 @@ def run(args):
             })
             expect(page.get_by_text('Ожидается настройка загрузчика', exact=True)).to_be_visible()
             page.get_by_role('button', name='Проверить строки', exact=True).click()
-            page.get_by_role('link', name='Все заказы', exact=True).click()
+            page.get_by_role('link', name='Заказы', exact=True).click()
             page.wait_for_timeout(800)
-            expect(page.get_by_role('heading', name='Все заказы', exact=True)).to_be_visible()
+            expect(page.get_by_role('heading', name='Заказы', exact=True)).to_be_visible()
             assert 'Synthetic late private row' not in page.locator('body').inner_text()
             passed.append('late review response cannot repaint a different route')
             finish(context, errors, live)
@@ -289,10 +316,10 @@ def run(args):
             page.get_by_role('button', name='Показать ключ', exact=True).click()
             expect(page.get_by_label('Секретный ключ', exact=True)).to_have_attribute('type', 'text')
             page.get_by_role('button', name='Скрыть ключ', exact=True).click()
-            page.get_by_role('link', name='Все заказы', exact=True).click()
+            page.get_by_role('link', name='Заказы', exact=True).click()
             expect(page.get_by_label('Секретный ключ', exact=True)).to_have_count(0)
-            page.get_by_role('link', name='Отчёты и история', exact=True).click()
-            page.get_by_role('link', name='Подключения таблиц', exact=True).click()
+            page.get_by_role('link', name='Настройки', exact=True).click()
+            page.get_by_role('link', name='Подключения таблиц').click()
             expect(page.get_by_label('Секретный ключ', exact=True)).to_have_count(0)
             no_persisted_secret(page, secret)
             passed.append('private reader settings are one-time, copy-scoped, masked and cleared on navigation without browser persistence')
@@ -346,6 +373,47 @@ def run(args):
     result = {'passed': passed, 'count': len(passed), 'live_service_requests': 0}
     (args.output / 'sheets-result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
+
+
+def check_alfort_review_move(browser, base):
+    vin = 'TEST0000000000001'
+    visit = '2026-11-13|' + vin
+    expected_id = 'aaaa0000-0000-4000-8000-000000000001'
+
+    def intake(number, key, row, vehicle):
+        return {'id': f'aaaa0000-0000-4000-8000-{number:012d}', 'source_id': SOURCE_ID, 'source_key': key,
+                'status': 'pending', 'issues': [], 'row_numbers': [row], 'latest': {'vehicle': vehicle}}
+
+    reviews = [
+        {'source_key': visit, 'row_number': 23, 'vehicle': 'Moved car'},
+        {'source_key': None, 'row_number': 24, 'vehicle': 'No verified key', 'reason_codes': ['INVALID_VIN']},
+        {'source_key': '2026-11-16|' + vin, 'row_number': 25, 'vehicle': 'Different visit'},
+        {'source_key': '2026-11-18|' + vin, 'row_number': 26, 'vehicle': 'Uncertain visit',
+         'reason_codes': ['ALFORT_REPORT_IDENTITY_REVIEW']},
+    ]
+    context, page, errors, live = open_sheets(browser, base, {
+        'sheetSources': [source(summary={'alfort_read_only': 1}, review_count=len(reviews))],
+        'sheetReviews': {SOURCE_ID: reviews},
+        'managerIntakes': [
+            intake(1, visit, 28, 'Moved car'),
+            intake(2, '2026-11-14|' + vin, 23, 'Another day'),
+            intake(3, '2026-11-15|TEST0000000000002', 24, 'Other vehicle'),
+            intake(4, '2026-11-17|' + vin, 25, 'Another visit'),
+            intake(5, '2026-11-18|' + vin, 26, 'Uncertain visit'),
+        ],
+    })
+    page.get_by_role('button', name='Проверить строки', exact=True).click()
+    cards = page.locator('.sheet-review-area article')
+    expect(cards).to_have_count(4)
+    action = 'Проверить в заказах'
+    expect(cards.nth(3)).to_contain_text('Сверьте визит')
+    for index in (1, 2, 3):
+        expect(cards.nth(index).get_by_role('button', name=action)).to_have_count(0)
+        expect(cards.nth(index).get_by_role('link', name='Открыть исходную строку')).to_be_visible()
+    cards.first.get_by_role('button', name=action).click()
+    expect(page).to_have_url(base + '/index.html#orders/' + expected_id)
+    expect(page.get_by_role('heading', name='Moved car', exact=True)).to_be_visible()
+    finish(context, errors, live)
 
 
 if __name__ == '__main__':

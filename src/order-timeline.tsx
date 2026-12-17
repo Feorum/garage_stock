@@ -1,3 +1,4 @@
+import { History as HistoryIcon } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { instantLabel } from './shift-model';
@@ -49,12 +50,12 @@ function History({ client, orderId }: { client: Client; orderId: string }) {
   )}</ol> : <p>История передачи пока пуста.</p>;
 }
 
-export function OrderTimeline({ client, orderId, version, children }: {
-  client: Client; orderId: string; version: number; children?: ComponentChildren;
+export function OrderTimeline({ client, orderId, version, children, compact }: {
+  client: Client; orderId: string; version: number; children?: ComponentChildren; compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return <details class="order-timeline" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>История заказа</summary>
+    <summary>{compact && <HistoryIcon size={17} aria-hidden="true" />}История<span class={compact ? 'sr-only' : undefined}> заказа</span></summary>
     {open && <History key={orderId + '/' + version} client={client} orderId={orderId} />}
     {open && children}
   </details>;

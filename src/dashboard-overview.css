@@ -67,9 +67,9 @@
   background: var(--line);
   overflow: hidden;
 }
-.dash-week-volume i { display: block; height: 100%; background: #9993d8; border-radius: inherit; }
+.dash-week-volume i { display: block; height: 100%; background: var(--muted); border-radius: inherit; }
 .dash-week[data-summary-week] .dash-week-volume i { background: var(--dash-accent); }
-.dash-week[data-summary-week] ~ .dash-week .dash-week-volume i { background: #71b397; }
+.dash-week[data-summary-week] ~ .dash-week .dash-week-volume i { background: var(--progress); }
 .dash-step {
   width: 34px;
   flex: none;
@@ -261,7 +261,7 @@ a.dash-day:hover .dash-day-label, a.dash-day:focus-visible .dash-day-label { col
   font-size: clamp(1.55rem, 2.75cqw, 2.08rem);
   line-height: 1.14;
   font-weight: 550;
-  letter-spacing: -.055em;
+  letter-spacing: -.035em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -277,8 +277,7 @@ a.dash-day:hover .dash-day-label, a.dash-day:focus-visible .dash-day-label { col
 .dash-owner-widgets :is(.dash-activity, .dash-metric, .home-completion) {
   background: var(--dash-card);
   border: 1px solid var(--dash-border);
-  border-radius: 13px;
-  box-shadow: 0 2px 6px #243b5510;
+  border-radius: var(--radius);
 }
 .dash-owner-widgets .dash-activity {
   grid-column: 1/-1;
@@ -292,7 +291,7 @@ a.dash-day:hover .dash-day-label, a.dash-day:focus-visible .dash-day-label { col
 .dash-owner-widgets .dash-unit button[aria-pressed=true] {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 4px #29394720;
+  outline: 1px solid var(--control-line);
 }
 .dash-owner-widgets .dash-plot { margin-top: 24px; gap: 12px; }
 .dash-owner-widgets .dash-bars::before {
@@ -306,39 +305,15 @@ a.dash-day:hover .dash-day-label, a.dash-day:focus-visible .dash-day-label { col
 .dash-owner-widgets a:is(.dash-metric, .home-completion) { color: var(--ink); text-decoration: none; }
 .dash-owner-widgets a:is(.dash-metric, .home-completion):hover { border-color: var(--coral); }
 .dash-owner-widgets a:is(.dash-metric, .home-completion):hover h3 { color: var(--accent); }
-.dash-owner-widgets .dash-change.dash-loss { color: #ae4d62; }
+.dash-owner-widgets .dash-change.dash-loss { color: var(--danger); }
 .home-completion {
-  grid-row: span 2;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 14px 8px;
-  text-align: center;
+  display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; grid-column: 1/-1;
+  gap: .45rem .8rem; padding: .95rem 1rem; min-width: 0; font-variant-numeric: tabular-nums;
 }
-.home-completion h3 { margin: 0; color: var(--muted); font-size: .86rem; font-weight: 500; }
-.home-progress-ring {
-  display: grid;
-  place-items: center;
-  position: relative;
-  border-radius: 50%;
-  width: clamp(76px, 10cqw, 102px);
-  aspect-ratio: 1;
-  flex: none;
-  isolation: isolate;
-  background: conic-gradient(from -90deg, var(--coral) var(--completion), #e7eaec var(--completion));
-}
-.home-progress-ring::before {
-  position: absolute;
-  inset: 7px;
-  z-index: -1;
-  content: '';
-  border-radius: inherit;
-  background: var(--surface);
-}
-.home-progress-ring strong { font-size: 1.4rem; font-weight: 600; line-height: 1; letter-spacing: -.045em; }
+.home-completion h3 { margin: 0; font-size: .9rem; font-weight: 630; }
+.home-completion > strong { grid-area: 1/2; font-size: 1.1rem; }
+.home-progress { display: block; grid-column: 1/-1; height: 6px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.home-progress span { display: block; height: 100%; background: var(--progress); }
 .home-completion p { color: var(--muted); font-size: .76rem; }
 .home-completion b { color: var(--ink); font-weight: 560; }
 @container dashboard-summary (max-width: 900px) {
@@ -360,11 +335,8 @@ a.dash-day:hover .dash-day-label, a.dash-day:focus-visible .dash-day-label { col
 @container dashboard-summary (max-width: 780px) {
   .dash-owner-widgets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .dash-owner-widgets .dash-metric-label svg { display: none; }
-  .home-completion { grid-column: 1/-1; grid-row: auto; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 14px; }
-  .home-progress-ring { order: -1; width: 48px; }
-  .home-progress-ring::before { inset: 4px; }
-  .home-progress-ring strong { font-size: .87rem; }
-  .home-completion p { margin-left: auto; }
+  .home-completion { padding: .9rem; }
+  .dash-owner-widgets .dash-unit button { min-height: 44px; }
 }
 @container dashboard-summary (max-width: 660px) {
   .dash-owner-overview .dash-period-heading { flex-wrap: wrap; gap: .65rem; }

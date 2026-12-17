@@ -11,7 +11,8 @@ import {
 import type { Calc, LedgerData, LedgerRow, Save, Section, Workbook } from './ledger-types';
 import { LedgerForm, LedgerHistory } from './ledger-form';
 import { LedgerRecord, needsReview, Totals } from './ledger-record';
-import { newestSheet, useOwnerData } from './owner-data';
+import { LedgerReconciliation, ledgerBookLabel, ledgerProfile } from './ledger-reconciliation';
+import { useOwnerData, newestSheet } from './owner-data';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
 
@@ -27,6 +28,7 @@ export function LedgerView({ client }: { client: Client }) {
   const [archive, setArchive] = useState('active');
   const [query, setQuery] = useState('');
   const [issuesOnly, setIssuesOnly] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
@@ -55,7 +57,9 @@ export function LedgerView({ client }: { client: Client }) {
       setData(next);
       setStale(false);
       const sections = sectionsFor(next);
+      const profile = ledgerProfile(next.sheet);
       const fallback =
+        sections.find((s) => s.id === profile)?.id ||
         sections.find((s) => ['ledger', 'entries'].includes(s.id) || s.kind === 'entries')?.id ||
         sections[0]?.id ||
         '';
@@ -63,6 +67,7 @@ export function LedgerView({ client }: { client: Client }) {
         data?.sheet.id === next.sheet.id && sections.some((v) => v.id === s) ? s : fallback,
       );
       if (data?.sheet.id !== next.sheet.id) {
+        setReconciling(false);
         setIssuesOnly(false);
         setPage(0);
       }
@@ -100,7 +105,7 @@ export function LedgerView({ client }: { client: Client }) {
       scope.current.abort();
       receipts.current.clear();
     };
-  }, [client, store]);
+  }, [client]);
   function close() {
     setEditor(null);
     setConflict(undefined);
@@ -119,7 +124,15 @@ export function LedgerView({ client }: { client: Client }) {
     if (!data || locked.current || scope.current.signal.aborted) return false;
     locked.current = true;
     setPending(true);
-    const payload = name === 'garage_ledger_save_row' ? { ...args, p_sheet_id: data.sheet.id } : args;
+    // Both edits and archives send a full row. Only the settlement editor
+    // understands expressions and the derived S/T/U columns.
+    const payload = name === 'garage_ledger_save_row' ? {
+      ...args,
+      p_sheet_id: data.sheet.id,
+      p_cells: data.sheet.metadata?.profile === 'settlement'
+        ? { format: 'garage-settlement-v1', cells: args.p_cells }
+        : args.p_cells,
+    } : args;
     const signature = JSON.stringify([name, payload]);
     const id = receipts.current.get(signature) || crypto.randomUUID();
     receipts.current.set(signature, id);
@@ -193,6 +206,10 @@ export function LedgerView({ client }: { client: Client }) {
   const book = books.find((b) => b.id === data?.import.id);
   const sections = data ? sectionsFor(data) : [];
   const selected = sections.find((s) => s.id === section);
+  const profile = data && ledgerProfile(data.sheet);
+  const profileSection = !!profile && profile === section;
+  const showReconciliation = profileSection && reconciling;
+  const reconciliationSource = useMemo(() => data && { data, calc }, [data, calc]);
   const busy = loading || pending;
   const frozen = busy || !!editor;
   const canAdd =
@@ -202,8 +219,12 @@ export function LedgerView({ client }: { client: Client }) {
     !/summary|totals|header|template/i.test(section);
   return (
     <section class="ledger-workspace" aria-busy={busy} aria-label="Учёт бизнеса для владельца">
-      <div class="ledger-toolbar">
-        <label>
+      {data && <div class="ledger-source">
+        <strong>{ledgerBookLabel(book || data.import, books)}</strong>
+        <span>{data.sheet.name} · версия {data.import.revision}</span>
+      </div>}
+      <div class="ledger-toolbar ledger-selectors">
+        <label hidden={books.length === 1 && !!data}>
           Версия книги
           <select
             value={book?.id || ''}
@@ -218,7 +239,7 @@ export function LedgerView({ client }: { client: Client }) {
           >
             {books.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name || b.filename}
+                {ledgerBookLabel(b, books)}
               </option>
             ))}
           </select>
@@ -248,6 +269,7 @@ export function LedgerView({ client }: { client: Client }) {
             disabled={frozen}
             onChange={(e) => {
               setSection(e.currentTarget.value);
+              setReconciling(false);
               setPage(0);
               setIssuesOnly(false);
             }}
@@ -262,13 +284,23 @@ export function LedgerView({ client }: { client: Client }) {
         <button class="button" disabled={busy} onClick={() => (data ? load(data.sheet.id, true, true) : initialize(true))}>
           Обновить журнал
         </button>
-        <button
+        {profileSection && <button
+          type="button"
+          class="button"
+          disabled={frozen || stale}
+          aria-controls={showReconciliation ? 'ledger-reconciliation' : undefined}
+          aria-expanded={showReconciliation}
+          onClick={() => setReconciling(!reconciling)}
+        >
+          {showReconciliation ? 'Вернуться к журналу' : 'Сверка заказов и расчёта'}
+        </button>}
+        {!showReconciliation && <button
           class="button button-primary"
           disabled={!canAdd || frozen || stale}
           onClick={() => open(null)}
         >
           Добавить запись
-        </button>
+        </button>}
       </div>
       {data && calc && !busy && !stale && <LedgerBookTotal data={data} calc={calc} />}
       <div role="status">
@@ -278,12 +310,6 @@ export function LedgerView({ client }: { client: Client }) {
       </div>
       {data && (
         <>
-          <div class="ledger-source">
-            <strong>{data.import.name || data.import.filename}</strong>
-            <span>
-              {data.sheet.name} · версия {data.import.revision}
-            </span>
-          </div>
           {!!data.sheet.metadata?.warnings?.length && (
             <details class="ledger-source-detail">
               <summary>Замечания к исходным данным: {data.sheet.metadata.warnings.length}</summary>
@@ -292,121 +318,134 @@ export function LedgerView({ client }: { client: Client }) {
               ))}
             </details>
           )}
-          <div class="ledger-toolbar">
-            <label>
-              Поиск по журналу
-              <input
-                type="search"
-                disabled={frozen}
-                value={query}
-                onInput={(e) => {
-                  setQuery(e.currentTarget.value);
-                  setPage(0);
-                }}
-              />
-            </label>
-            <label>
-              Записи
-              <select
-                value={archive}
-                disabled={frozen}
-                onChange={(e) => {
-                  setArchive(e.currentTarget.value);
-                  setPage(0);
-                }}
-              >
-                <option value="active">Действующие записи</option>
-                <option value="all">Включая архив</option>
-                <option value="archived">Только архив</option>
-              </select>
-            </label>
-            <button
-              class="button"
-              disabled={frozen}
-              aria-pressed={issuesOnly}
-              onClick={() => {
-                setIssuesOnly(!issuesOnly);
-                setPage(0);
-                if (!issuesOnly) setArchive('active');
-              }}
-            >
-              Требуют проверки · {flagged.size}
-            </button>
-          </div>
-          <div ref={panel}>
-            {editor &&
-              (editor.history && editor.row ? (
-                <LedgerHistory
-                  client={client}
-                  row={conflict || editor.row}
-                  busy={busy}
-                  save={save}
-                  close={close}
-                />
-              ) : (
-                <LedgerForm
-                  sheet={data.sheet}
-                  row={editor.row}
-                  latest={conflict}
-                  section={section}
-                  samples={rows}
-                  headers={headers}
-                  calc={calc}
-                  save={save}
-                  close={close}
-                  busy={busy}
-                />
-              ))}
-          </div>
-          <div class="ledger-list">
-            {!shown.length && <p>Подходящих записей нет</p>}
-            {shown.slice(currentPage * 40, (currentPage + 1) * 40).map((row) => (
-              <LedgerRecord
-                key={row.id}
-                {...{
-                  sheet: data.sheet,
-                  row,
-                  headers,
-                  calc,
-                  locked: frozen || stale,
-                  edit: () => open(row),
-                  history: () => open(row, true),
-                }}
-              />
-            ))}
-          </div>
-          {(selected?.totalable === true ||
-            selected?.kind === 'entries' ||
-            /^(ledger|entries|work_entries|main)$/.test(section)) && (
-            <Totals sheet={data.sheet} {...{ rows, headers, calc }} />
-          )}
-          <div class="ledger-pagination">
-            <p>
-              {shown.length
-                ? currentPage * 40 +
-                  1 +
-                  '–' +
-                  Math.min((currentPage + 1) * 40, shown.length) +
-                  ' из ' +
-                  shown.length +
-                  ' записей'
-                : 'Записей: 0'}
-            </p>
-            {shown.length > 40 && (
-              <div>
-                <button class="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-                  Предыдущие
-                </button>
+          {showReconciliation && profile && reconciliationSource ? (
+            <LedgerReconciliation
+              client={client}
+              source={reconciliationSource}
+              profile={profile}
+              books={books}
+              disabled={busy}
+            />
+          ) : (
+            <>
+              <div class="ledger-toolbar ledger-filters">
+                <label>
+                  Поиск по журналу
+                  <input
+                    type="search"
+                    disabled={frozen}
+                    value={query}
+                    onInput={(e) => {
+                      setQuery(e.currentTarget.value);
+                      setPage(0);
+                    }}
+                  />
+                </label>
+                <label>
+                  Записи
+                  <select
+                    value={archive}
+                    disabled={frozen}
+                    onChange={(e) => {
+                      setArchive(e.currentTarget.value);
+                      setPage(0);
+                    }}
+                  >
+                    <option value="active">Действующие</option>
+                    <option value="all">Включая архив</option>
+                    <option value="archived">Только архив</option>
+                  </select>
+                </label>
                 <button
                   class="button"
-                  disabled={(currentPage + 1) * 40 >= shown.length}
-                  onClick={() => setPage(currentPage + 1)}
+                  disabled={frozen}
+                  aria-pressed={issuesOnly}
+                  onClick={() => {
+                    setIssuesOnly(!issuesOnly);
+                    setPage(0);
+                    if (!issuesOnly) setArchive('active');
+                  }}
                 >
-                  Следующие
+                  Требуют проверки · {flagged.size}
                 </button>
               </div>
-            )}
-          </div>
+              <div ref={panel}>
+                {editor &&
+                  (editor.history && editor.row ? (
+                    <LedgerHistory
+                      client={client}
+                      row={conflict || editor.row}
+                      busy={busy}
+                      save={save}
+                      close={close}
+                    />
+                  ) : (
+                    <LedgerForm
+                      client={client}
+                      sheet={data.sheet}
+                      row={editor.row}
+                      latest={conflict}
+                      section={section}
+                      samples={rows}
+                      headers={headers}
+                      calc={calc}
+                      save={save}
+                      close={close}
+                      busy={busy}
+                    />
+                  ))}
+              </div>
+              <div class="ledger-list">
+                {!shown.length && <p>Подходящих записей нет</p>}
+                {shown.slice(currentPage * 40, (currentPage + 1) * 40).map((row) => (
+                  <LedgerRecord
+                    key={row.id}
+                    {...{
+                      sheet: data.sheet,
+                      row,
+                      headers,
+                      calc,
+                      locked: frozen || stale,
+                      edit: () => open(row),
+                      history: () => open(row, true),
+                    }}
+                  />
+                ))}
+              </div>
+              {(selected?.totalable === true ||
+                selected?.kind === 'entries' ||
+                /^(ledger|entries|work_entries|main|settlement)$/.test(section)) && (
+                <Totals sheet={data.sheet} {...{ rows, headers, calc }} />
+              )}
+              <div class="ledger-pagination">
+                <p>
+                  {shown.length
+                    ? currentPage * 40 +
+                      1 +
+                      '–' +
+                      Math.min((currentPage + 1) * 40, shown.length) +
+                      ' из ' +
+                      shown.length +
+                      ' записей'
+                    : 'Записей: 0'}
+                </p>
+                {shown.length > 40 && (
+                  <div>
+                    <button class="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+                      Предыдущие
+                    </button>
+                    <button
+                      class="button"
+                      disabled={(currentPage + 1) * 40 >= shown.length}
+                      onClick={() => setPage(currentPage + 1)}
+                    >
+                      Следующие
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </>
       )}
     </section>

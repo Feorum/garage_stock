@@ -1,26 +1,27 @@
 import { GiftDialog, qualifies, type GiftOffer } from './owner-gift';
-import { useCallback, useEffect, useState, useRef } from 'preact/hooks';
+import { useEffect, useState, useRef } from 'preact/hooks';
 import { WORKS, VEHICLE_GROUPS } from './catalogue.js';
-import { findVehicleChoice, orderVehicleChoices, requiresOkavangoYear, vehicleGroupLabel } from './vehicle-models';
+import { orderVehicleChoices, vehicleGroupLabel } from './vehicle-models';
 import type { GarageClient } from './shift-model';
 import {
   availableWorks,
   errorText,
-  fieldLabel,
-  hood,
-  initialDraft,
+  sameWorkOrHoodVariant,
   isConflict,
-  protectedTask,
   workName,
-  type Choice,
-  type Draft,
   type EditorSeed,
   type Mutate,
   type Money,
   type OrderFields,
   type Staff,
 } from './owner-model';
+import {
+  giftAfterConflict, initialDraft, mergeOrderDraft, prepareOrderSave, protectedTask,
+  type Choice, type Draft, type SelectedGift,
+} from './owner-order-draft';
 import { Quote, SourceReference } from './owner-summary';
+import { OrderType } from './order-type';
+import { formatOrderDay } from './order-calendar';
 import { IntakeIssues } from './owner-intakes';
 
 interface EditorProps {
@@ -34,65 +35,7 @@ interface EditorProps {
   close: () => void;
   saved: (id: string, message: string) => Promise<void>;
   quoteRevision?: string;
-}
-type ConflictRow = { key: string; title: string; mine: string; latest: string; choose: boolean };
-function compareDraft(
-  base: Draft,
-  mine: Draft,
-  remote: Draft,
-  seed: EditorSeed,
-  takeMine: Record<string, boolean>,
-) {
-  const result: Draft = structuredClone(remote);
-  const changes: ConflictRow[] = [];
-  for (const key of Object.keys(fieldLabel) as (keyof OrderFields)[]) {
-    const localChanged = mine.fields[key] !== base.fields[key];
-    const savedChanged = remote.fields[key] !== base.fields[key];
-    const locked = key === 'vehicle_group_code' && seed.order?.tasks.some(protectedTask);
-    const choose = Boolean(!locked && localChanged && savedChanged);
-    if (mine.fields[key] !== remote.fields[key]) {
-      changes.push({
-        key,
-        title: fieldLabel[key],
-        mine: mine.fields[key],
-        latest: remote.fields[key],
-        choose,
-      });
-    }
-    if (!localChanged || locked || (choose && !takeMine[key])) continue;
-    result.fields[key] = mine.fields[key];
-  }
-  const codes = new Set([...base.choices, ...mine.choices, ...remote.choices].map((c) => c.work_code));
-  const describe = (c: Choice | undefined) =>
-    c
-      ? [workName(c.work_code), c.options.tint_percent ? c.options.tint_percent + '%' : '', c.instructions]
-          .filter(Boolean)
-          .join(' · ')
-      : 'Работа исключена';
-  const equal = (a: Choice | undefined, b: Choice | undefined) => JSON.stringify(a) === JSON.stringify(b);
-  for (const code of codes) {
-    const previous = base.choices.find((c) => c.work_code === code),
-      local = mine.choices.find((c) => c.work_code === code),
-      latest = remote.choices.find((c) => c.work_code === code);
-    const key = 'work-' + code;
-    const localChanged = !equal(previous, local);
-    const locked = seed.order?.tasks.some((t) => t.work_code === code && protectedTask(t));
-    const choose = Boolean(!locked && localChanged && !equal(previous, latest));
-    if (!equal(latest, local)) {
-      changes.push({ key, title: workName(code), mine: describe(local), latest: describe(latest), choose });
-    }
-    if (!localChanged || locked || (choose && !takeMine[key])) continue;
-    result.choices = result.choices.filter((c) => c.work_code !== code);
-    if (local && availableWorks(result.fields.vehicle_group_code).includes(code)) {
-      const choice = { ...local, id: latest?.id };
-      if (latest?.id) {
-        choice.mechanic_ids = latest.mechanic_ids;
-        choice.assigned_to = latest.assigned_to;
-      }
-      result.choices.push(choice);
-    }
-  }
-  return { result, changes };
+  changeType?(): void;
 }
 export function OrderEditor({
   seed,
@@ -105,9 +48,12 @@ export function OrderEditor({
   offer,
   giftError,
   quoteRevision,
+  changeType,
 }: EditorProps) {
   const [base, setBase] = useState(seed);
   const [draft, setDraft] = useState<Draft>(() => initialDraft(seed));
+  const [firstDraft] = useState(() => JSON.stringify(draft));
+  const [narrow] = useState(() => matchMedia('(max-width: 660px)').matches);
   const [defaultWorker, setDefaultWorker] = useState('');
   const [pending, setPending] = useState(false),
     busy = useRef(false);
@@ -126,35 +72,35 @@ export function OrderEditor({
   const ambiguous = resolving && (base.intake?.row_numbers?.length || 0) > 1;
   const options = availableWorks(draft.fields.vehicle_group_code);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [gift, setGift] = useState<{ code: string; added: boolean } | null>(null);
+  const [gift, setGift] = useState<SelectedGift | null>(null);
   const touchedWork = useRef(false);
   const wasEligible = useRef(false);
   const requestedGift = useRef(Boolean(seed.promptGift));
-  const quote = useRef<Money | null>(null);
-  const acceptQuote = useCallback((value: Money | null) => {
-    quote.current = value;
-  }, []);
-  const eligible = qualifies(
+  const [quote, setQuote] = useState<Money | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+  const eligible = !giftError && qualifies(
     offer,
     draft.fields.vehicle_group_code,
     draft.choices.map((c) => c.work_code),
   );
+  const giftAvailable = eligible && gift?.code === offer?.work_code;
+  const reviewGift = gift && (gift.needsConfirmation || !giftAvailable) ? gift : null;
   useEffect(() => {
-    if (eligible && !wasEligible.current && (requestedGift.current || !editing || touchedWork.current)) {
+    if (stale) return;
+    if (eligible && !gift && !wasEligible.current && (requestedGift.current || !editing || touchedWork.current)) {
       setDialogOpen(true);
       requestedGift.current = false;
     }
     wasEligible.current = eligible;
-    if (!eligible) {
-      setDialogOpen(false);
-      if (gift) {
-        if (gift.added)
-          setDraft((d) => ({ ...d, choices: d.choices.filter((c) => c.work_code !== gift.code) }));
-        setGift(null);
-        setMessage('Состав заказа изменился. Предложение подарка снято.');
-      }
+    if (!eligible) setDialogOpen(false);
+    if (gift && !draft.choices.some(choice => choice.work_code === gift.code)) {
+      setGift(null);
+    } else if (gift?.added && !giftAvailable && !giftError) {
+      setDraft(d => ({ ...d, choices: d.choices.filter(choice => choice.work_code !== gift.code) }));
+      setGift(null);
+      setMessage('Состав заказа изменился. Предложение подарка снято.');
     }
-  }, [eligible, editing, gift]);
+  }, [eligible, editing, gift, giftAvailable, giftError, stale, draft.choices]);
   function chooseGift(accept: boolean) {
     setDialogOpen(false);
     if (!accept || !eligible || !offer) return;
@@ -204,8 +150,8 @@ export function OrderEditor({
     touchedWork.current = true;
     if (!checked && gift?.code === code) setGift(null);
     setDraft((d) => {
-      let choices = d.choices.filter(
-        (c) => c.work_code !== code && !(checked && hood.has(code) && hood.has(c.work_code)),
+      const choices = d.choices.filter(
+        (c) => checked ? !sameWorkOrHoodVariant(code, c.work_code) : c.work_code !== code,
       );
       if (checked) {
         const previous = initialDraft(base).choices.find((c) => c.work_code === code);
@@ -239,72 +185,19 @@ export function OrderEditor({
   }
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy.current || stale || ambiguous) return;
-    const recognized = findVehicleChoice(draft.fields.vehicle, orderVehicleChoices);
-    const originalVehicle = editing && base.order?.vehicle === draft.fields.vehicle
-      && base.order?.vehicle_group_code === draft.fields.vehicle_group_code;
-    if (!originalVehicle && !recognized && requiresOkavangoYear(draft.fields.vehicle)) {
-      setMessage('Укажите год OKAVANGO из актуального прайса. Для этого года ценовая группа ещё не выбрана.');
-      return;
-    }
-    if (!originalVehicle && recognized && recognized.group !== draft.fields.vehicle_group_code) {
-      setMessage('Для выбранной модели укажите соответствующую группу прайса или выберите модель из списка.');
-      return;
-    }
-    const missing = draft.choices.find((c) => mandatory && !c.mechanic_ids.length);
-    if (!draft.fields.vehicle.trim() || !draft.choices.length || missing) {
-      setMessage(
-        !draft.fields.vehicle.trim()
-          ? 'Укажите автомобиль.'
-          : !draft.choices.length
-            ? 'Выберите хотя бы одну доступную работу.'
-            : 'Назначьте механика для работы «' + workName(missing!.work_code) + '».',
-      );
-      requestAnimationFrame(() =>
-        document
-          .getElementById(
-            !draft.fields.vehicle.trim()
-              ? 'new-vehicle'
-              : missing
-                ? 'team-' + missing.work_code
-                : 'work-legend',
-          )
-          ?.focus(),
-      );
+    if (busy.current || stale || ambiguous || reviewGift) return;
+    const request = prepareOrderSave(base, draft, gift?.code, quote);
+    if ('error' in request) {
+      setMessage(request.error);
+      const { focus } = request;
+      if (focus) requestAnimationFrame(() => document.getElementById(focus)?.focus());
       return;
     }
     busy.current = true;
     setPending(true);
     setMessage('');
     try {
-      const selectedGift =
-        eligible && gift ? draft.choices.find((c) => c.work_code === gift.code) : undefined;
-      let giftVersion = 0;
-      if (selectedGift?.id) {
-        const current = quote.current?.items?.find((item) => item.task_id === selectedGift.id);
-        if (current?.private_version == null) {
-          setMessage('Дождитесь актуального расчёта цены подарка и повторите сохранение.');
-          return;
-        }
-        giftVersion = current.private_version;
-      }
-      const result = await mutate<{ order_id: string }>(
-        selectedGift ? 'garage_save_order_with_gift' : 'garage_save_team_order',
-        {
-          ...(selectedGift ? { p_gift_expected_version: giftVersion } : {}),
-          p_mode: base.mode,
-          p_id: base.order?.id || base.intake?.id || null,
-          p_expected_version: base.order?.version || base.intake?.version || null,
-          p_order: {
-            ...draft.fields,
-            vehicle: !originalVehicle && recognized ? recognized.label : draft.fields.vehicle,
-            planned_date: draft.fields.planned_date || null,
-            due_date: draft.fields.due_date || null,
-            manager_label: mandatory ? '' : draft.fields.manager_label,
-          },
-          p_tasks: draft.choices.map((c) => (mandatory ? c : { ...c, assigned_to: null, mechanic_ids: [] })),
-        },
-      );
+      const result = await mutate<{ order_id: string }>(request.name, request.args);
       await saved(
         result.order_id,
         editing
@@ -326,7 +219,7 @@ export function OrderEditor({
     }
   }
   const merged = conflict
-    ? compareDraft(initialDraft(base), draft, initialDraft(conflict), conflict, takeMine)
+    ? mergeOrderDraft(base, draft, conflict, takeMine)
     : null;
   const textInput = (key: keyof OrderFields, label: string, max: number, required = false) => (
     <label>
@@ -341,14 +234,32 @@ export function OrderEditor({
       />
     </label>
   );
+  const foldExtras = narrow && !!changeType;
+  const extras = <>
+    {textInput('vin', resolving ? 'VIN' : 'VIN (необязательно)', 40, resolving)}
+    {textInput('colour', 'Цвет (необязательно)', 80)}
+    <label>
+      Приоритет
+      <select
+        value={draft.fields.priority}
+        onChange={(e) => field('priority', e.currentTarget.value)}
+      >
+        <option value="normal">Обычный</option>
+        <option value="high">Высокий</option>
+        <option value="urgent">Срочный</option>
+      </select>
+    </label>
+  </>;
   return (
     <form
       class="new-order-form"
       onSubmit={submit}
       aria-label={resolving ? 'Проверка заявки менеджера' : editing ? 'Изменение заказа' : 'Новый заказ'}
     >
+      {changeType && <OrderType change={changeType} disabled={pending}
+        dirty={!!defaultWorker || JSON.stringify(draft) !== firstDraft} />}
       <fieldset disabled={pending} class="order-form-fields">
-        <legend>
+        <legend class={!resolving && !editing ? 'sr-only' : undefined}>
           {resolving
             ? 'Проверка заявки менеджера'
             : editing
@@ -396,8 +307,6 @@ export function OrderEditor({
                 ))}
               </select>
             </label>}
-            {textInput('vin', resolving ? 'VIN' : 'VIN (необязательно)', 40, resolving)}
-            {textInput('colour', 'Цвет (необязательно)', 80)}
             <label>
               Источник заказа
               <select
@@ -429,18 +338,12 @@ export function OrderEditor({
                 onInput={(e) => field('due_date', e.currentTarget.value)}
               />
             </label>
-            <label>
-              Приоритет
-              <select
-                value={draft.fields.priority}
-                onChange={(e) => field('priority', e.currentTarget.value)}
-              >
-                <option value="normal">Обычный</option>
-                <option value="high">Высокий</option>
-                <option value="urgent">Срочный</option>
-              </select>
-            </label>
+            {!foldExtras && extras}
           </div>
+          {foldExtras && <details class="vehicle-options">
+            <summary>VIN, цвет и приоритет</summary>
+            <div class="form-grid">{extras}</div>
+          </details>}
         </fieldset>
         <fieldset class="ordered-works">
           <legend id="work-legend" tabIndex={-1}>
@@ -476,7 +379,7 @@ export function OrderEditor({
           <div class="work-choices">
             {WORKS.map((w) => {
               const choice = draft.choices.find((c) => c.work_code === w.code);
-              const retained = fixed.some((t) => t.work_code === w.code);
+              const retained = fixed.some(t => sameWorkOrHoodVariant(w.code, t.work_code));
               return (
                 <div key={w.code} class="work-choice-item">
                   <label class="work-choice">
@@ -485,12 +388,7 @@ export function OrderEditor({
                       type="checkbox"
                       value={w.code}
                       checked={Boolean(choice)}
-                      disabled={
-                        !options.includes(w.code) ||
-                        retained ||
-                        (hood.has(w.code) &&
-                          fixed.some((t) => t.work_code !== w.code && hood.has(t.work_code || '')))
-                      }
+                      disabled={retained || (!choice && !options.includes(w.code))}
                       onChange={(e) => toggleWork(w.code, e.currentTarget.checked)}
                     />
                     {w.name}
@@ -555,6 +453,11 @@ export function OrderEditor({
         </fieldset>
         <fieldset>
           <legend>Проверка и отправка</legend>
+          {changeType && draft.fields.vehicle && <p class="order-check-vehicle">
+            <strong>{draft.fields.vehicle}</strong>
+            {draft.fields.planned_date && <time dateTime={draft.fields.planned_date}>{formatOrderDay(draft.fields.planned_date)}</time>}
+            {draft.fields.vin && <span>VIN {draft.fields.vin}</span>}
+          </p>}
           <label>
             Указания (необязательно)
             <textarea
@@ -565,7 +468,18 @@ export function OrderEditor({
             />
           </label>
           {giftError && <p role="status">Не удалось проверить предложения для этого заказа.</p>}
-          {eligible &&
+          {reviewGift ? (
+            <div class="gift-selection">
+              <p role="alert">Заказ изменился. Проверьте стоимость работы «{workName(reviewGift.code)}» и выберите, как её сохранить.</p>
+              {giftAvailable && <button type="button" class="button" disabled={!quote}
+                onClick={() => setGift({ ...reviewGift, needsConfirmation: false })}>
+                Подтвердить подарок
+              </button>}
+              <button type="button" class="button" disabled={!reviewGift.added && !quote} onClick={undoGift}>
+                {reviewGift.added ? 'Убрать работу' : 'Оставить работу по текущей цене'}
+              </button>
+            </div>
+          ) : eligible &&
             offer &&
             (gift ? (
               <div class="gift-selection">
@@ -581,9 +495,9 @@ export function OrderEditor({
             ))}
           {dialogOpen && eligible && offer && <GiftDialog offer={offer} choose={chooseGift} />}
           <Quote
-            key={quoteRevision}
-            giftCode={eligible && gift ? gift.code : undefined}
-            onQuote={acceptQuote}
+            key={`${quoteRevision ?? ''}/${quoteAttempt}`}
+            giftCode={gift && !reviewGift ? gift.code : undefined}
+            onQuote={setQuote}
             client={client}
             group={draft.fields.vehicle_group_code}
             choices={draft.choices}
@@ -626,7 +540,10 @@ export function OrderEditor({
                   type="button"
                   class="button"
                   onClick={() => {
-                    setGift(null);
+                    setGift(giftAfterConflict(gift, merged.result, conflict));
+                    // A private price can change without advancing the order version or changing the tasks.
+                    setQuote(null);
+                    setQuoteAttempt(n => n + 1);
                     setBase(conflict);
                     setDraft(merged.result);
                     setConflict(null);
@@ -649,7 +566,7 @@ export function OrderEditor({
           </p>
         )}
         <div class="button-row">
-          <button class="button button-primary" disabled={stale || pending || ambiguous} type="submit">
+          <button class="button button-primary" disabled={stale || pending || ambiguous || Boolean(reviewGift)} type="submit">
             {resolving ? 'Опубликовать заказ' : editing ? 'Сохранить изменения' : 'Отправить заказ'}
           </button>
           <button class="button" type="button" onClick={close}>

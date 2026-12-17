@@ -33,6 +33,7 @@ begin
   return output;
 end $$;
 
+savepoint fresh_source;
 do $$
 declare source constant uuid:='af000000-0000-4000-8000-000000000001';
   admin constant uuid:='00000000-0000-4000-8000-000000000001';
@@ -170,5 +171,67 @@ begin
   assert exists(select from jsonb_array_elements(public.garage_list_orders()) x where x->>'id'=old_order::text);
   assert exists(select from jsonb_array_elements(public.garage_custom_orders()) x where x->>'id'=custom_old::text);
   assert exists(select from jsonb_array_elements(public.garage_custom_orders()) x where x->>'id'=custom_new::text);
+end $$;
+
+-- Two actual visits of one car. Reuse the registered test source without the prior scenario's history.
+rollback to savepoint fresh_source;
+do $$
+declare
+  source constant uuid:='af000000-0000-4000-8000-000000000001';
+  car constant text:='TEST0000000000099';
+  first_order uuid:=gen_random_uuid(); second_order uuid:=gen_random_uuid();
+  first_visit jsonb; second_visit jsonb; expected jsonb; snapshot jsonb; visible jsonb;
+begin
+  insert into public.garage_orders(id,vehicle,vin,planned_date,vehicle_group_code,source,created_by) values
+    (first_order,'Repeat car',car,'2026-11-25','VG01','manager',auth.uid()),
+    (second_order,'Repeat car',car,'2026-11-27','VG01','manager',auth.uid());
+  insert into public.garage_sheet_orders(source_id,external_order_id,order_id,last_revision,last_order_version) values
+    (source,gen_random_uuid(),first_order,1,1),(source,gen_random_uuid(),second_order,1,1);
+  first_visit:=jsonb_set(pg_temp.observation(3,car,false,'Repeat car','2026-11-25'),'{raw,notes}','"First note"');
+  second_visit:=jsonb_set(pg_temp.observation(4,car,false,'Repeat car','2026-11-27'),'{raw,notes}','"Second note"');
+  expected:=jsonb_build_array(
+    jsonb_build_object('order_id',first_order,'raw',first_visit->'raw'),
+    jsonb_build_object('order_id',second_order,'raw',second_visit->'raw'));
+  perform pg_temp.capture(jsonb_build_array(first_visit,second_visit),'complete',0);
+  assert public.garage_alfort_mirror()->'rows' @> expected, 'each date binds its own order and note';
+  perform public.garage_apply_alfort_cutover(source,public.garage_alfort_cutover_audit(source)->>'fingerprint');
+
+  -- The second visit now occupies the first visit's former row.
+  second_visit:=jsonb_set(second_visit,'{row_number}','3');
+  first_visit:=jsonb_set(first_visit,'{row_number}','4');
+  perform pg_temp.capture(jsonb_build_array(second_visit,first_visit),'complete',1);
+  snapshot:=public.garage_alfort_mirror();
+  assert snapshot->'rows' @> expected and snapshot#>>'{rows,0,order_id}'=second_order::text,
+    'sorting changes position only';
+
+  perform pg_temp.capture(jsonb_build_array(second_visit #- '{raw,wrapping_note}' #- '{raw,tint_note}'),'values',2);
+  assert public.garage_alfort_mirror()->'rows' @> expected, 'a values-only read preserves both dates and notes';
+  perform pg_temp.capture(jsonb_build_array(second_visit),'notes',2);
+  assert exists(select from public.garage_manager_intake where order_id=first_order and source_missing),
+    'the partial intake did not see the first visit';
+  assert public.garage_alfort_mirror()->'rows' @> expected
+    and public.garage_alfort_mirror()->'complete_read_at'=snapshot->'complete_read_at',
+    'a notes-only read cannot replace the last complete mirror';
+
+  perform pg_temp.capture(jsonb_build_array(second_visit),'complete',3);
+  snapshot:=public.garage_alfort_mirror();
+  assert jsonb_array_length(snapshot->'rows')=1 and snapshot->'rows' @> jsonb_build_array(expected->1),
+    'a complete read hides the absent visit without archiving a VIN that is still present';
+  visible:=public.garage_list_orders();
+  assert not exists(select from jsonb_array_elements(visible) o where o->>'id'=first_order::text)
+    and exists(select from jsonb_array_elements(visible) o where o->>'id'=second_order::text);
+  assert (select count(*)=2 from public.garage_orders where id in (first_order,second_order)
+    and status='published' and deleted_at is null), 'neither order was cancelled or deleted';
+
+  perform pg_temp.capture(jsonb_build_array(second_visit,pg_temp.observation(4,car,false,'Repeat car','2026-11-28')),'complete',4);
+  snapshot:=public.garage_alfort_mirror();
+  assert snapshot#>>'{rows,0,order_id}'=second_order::text
+    and snapshot#>>'{rows,1,state}'='review' and snapshot#>'{rows,1,order_id}'='null'::jsonb
+    and snapshot#>'{rows,1,issues}' ? 'SOURCE_IDENTITY_CHANGED', 'a replacement date needs review';
+  perform pg_temp.capture(jsonb_build_array(second_visit,first_visit),'complete',5);
+  snapshot:=public.garage_alfort_mirror();
+  assert jsonb_array_length(snapshot->'rows')=2 and snapshot->'rows' @> expected,
+    'the returning date restores the original binding';
+  assert exists(select from jsonb_array_elements(public.garage_list_orders()) o where o->>'id'=first_order::text);
 end $$;
 rollback;

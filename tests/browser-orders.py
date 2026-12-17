@@ -103,6 +103,8 @@ def check_quick_access(browser, base):
                                ('Подключения таблиц', '#sheets'), ('Отчёт по работам', '#reports/activity'),
                                ('Новый кастомный заказ', '#orders/custom-new')]:
             launch.click()
+            expect(panel.get_by_role('link')).to_have_count(3)
+            panel.get_by_role('button', name='Все действия', exact=True).click()
             panel.get_by_role('link', name=action, exact=True).click()
             expect(page).to_have_url(base + '/index.html' + target)
             expect(panel).to_have_count(0)
@@ -148,7 +150,7 @@ def check_preloaded_workspace(browser, base):
     page.wait_for_function('names => names.every(n => __garageCalls.some(c => c.name === n))', arg=sources)
     counts = {name: len(rpc_calls(page, name)) for name in sources}
     nav = page.get_by_role('navigation', name='Кабинет владельца')
-    for name in ['Главная', 'К закрытию', 'Механики', 'Отчёты и история', 'Все заказы']:
+    for name in ['Расписание', 'К закрытию', 'Механики', 'Отчёты', 'Заказы']:
         nav.get_by_role('link', name=name, exact=True).click()
         expect(page.get_by_role('heading', name=name, exact=True, level=1)).to_be_visible()
     assert {name: len(rpc_calls(page, name)) for name in sources} == counts
@@ -167,7 +169,7 @@ def check_preloaded_workspace(browser, base):
     assert not rpc_calls(page, 'garage_delete_order')
     page.evaluate("location.hash = '#orders/tools'")
     expect(page).to_have_url(base + '/index.html#orders')
-    expect(page.get_by_role('heading', name='Все заказы', level=1)).to_be_visible()
+    expect(page.get_by_role('heading', name='Заказы', level=1)).to_be_visible()
     finish_context(context, errors, live)
 
 
@@ -205,7 +207,7 @@ def check_drawer_return(browser, base):
     expect(dialog.get_by_role('heading', name=visit['vehicle'], exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     expect(page).to_have_url(base + '/index.html#orders')
-    expect(page.get_by_role('heading', name='Все заказы', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='Заказы', exact=True)).to_be_visible()
     finish_context(context, errors, live)
 
 
@@ -222,6 +224,8 @@ def run(args):
             passed.append('Owner navigation reuses preloaded data and archived URLs lead to the journal with permanent deletion')
             check_drawer_return(browser, base)
             passed.append('Closing an order restores the filtered report and opener, with a journal fallback after reload')
+            check_custom_close(browser, base)
+            passed.append('Custom orders distinguish a blank client price, invalid amounts and an explicit zero accrual at close')
             context, page, errors, live = smoke.new_page(browser, {})
             page.goto(base + '/index.html#orders')
             smoke.ready(page, 'Test Owner')
@@ -410,13 +414,15 @@ def run(args):
             page.goto(base + '/index.html#orders')
             smoke.ready(page, 'Test Owner')
             page.wait_for_function("(__garageCalls || []).some(call => call.name === 'garage_list_orders')")
-            page.get_by_role('link', name='Отчёты и история', exact=True).click()
-            page.get_by_role('link', name='Подключения таблиц', exact=True).click()
+            page.get_by_role('link', name='Отчёты', exact=True).click()
+            page.get_by_role('link', name='Настройки', exact=True).click()
+            page.get_by_role('link', name='Подключения таблиц').click()
             expect(page.get_by_role('heading', name='Подключения таблиц', exact=True)).to_be_visible()
             page.wait_for_timeout(750)
             expect(page.get_by_role('heading', name='Подключения таблиц', exact=True)).to_be_visible()
             expect(page.get_by_text('Synthetic vehicle 9', exact=True)).to_have_count(0)
-            navigate_section(page, 'Все заказы')
+            page.get_by_role('button', name='Закрыть окно').click()
+            navigate_section(page, 'Заказы')
             smoke.sign_out(page)
             expect(page.get_by_role('button', name='Войти', exact=True)).to_be_visible()
             page.wait_for_timeout(750)
@@ -481,6 +487,51 @@ def run(args):
     result = {'passed': passed, 'count': len(passed), 'live_database_requests': 0}
     (args.output / 'orders-result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
+
+
+def check_custom_close(browser, base):
+    custom = {'id': 'cccccccc-cccc-4ccc-8ccc-000000000091', 'vehicle': 'Тестовое купе',
+              'visit_date': '2026-12-01', 'version': 5, 'status': 'open', 'services': '',
+              'payments': [], 'allocations': [], 'customer_kopeks': None,
+              'works': [{'id': 'bbbbbbbb-bbbb-4bbb-8bbb-000000000091', 'kind': 'work',
+                         'name': 'Полировка', 'wrapping': False, 'payments': []}]}
+    context, page, errors, live = smoke.new_page(browser, {
+        'customOrders': [custom], 'rpcErrors': {'garage_save_custom_order': 'Synthetic interruption'},
+    })
+    page.goto(base + '/index.html#orders/custom-' + custom['id'])
+    smoke.ready(page, 'Test Owner')
+    card = page.locator('.custom-order-form')
+    close = card.get_by_role('button', name='Принять и закрыть заказ')
+    prices = card.get_by_role('button', name='Цены', exact=True)
+    overview = card.get_by_role('button', name='Обзор', exact=True)
+    prices.click()
+    customer = card.get_by_label('Сумма для клиента, BYN')
+    balance = card.get_by_text('Свободный остаток')
+    expect(balance).to_have_count(0)
+    customer.fill('3,456')
+    overview.click()
+    expect(close).to_be_disabled()
+    prices.click()
+    customer.fill('0')
+    expect(balance).to_contain_text('0,00 BYN')
+    customer.clear()
+    overview.click()
+    close.click()
+    expect(card.get_by_role('alert')).to_contain_text('Укажите фактических исполнителей')
+    assert not rpc_calls(page, 'garage_save_custom_order')
+    work = card.get_by_role('group', name='Полировка', exact=True)
+    work.get_by_role('button', name='Добавить механика').click()
+    work.get_by_label('Механик 1').select_option(index=1)
+    work.get_by_label('Сумма начисления, BYN').fill('0')
+    card.get_by_role('button', name='Изменить заказ', exact=True).click()
+    card.get_by_label('Состояние').select_option('closed')
+    card.get_by_role('button', name='Сохранить заказ').click()
+    expect(card.get_by_role('alert')).to_contain_text('Проверьте состав работ')
+    [request] = rpc_calls(page, 'garage_save_custom_order')
+    payload = request['args']['p_order']
+    assert payload['customer_kopeks'] is None and payload['status'] == 'closed'
+    assert payload['payments'] == [] and payload['works'][0]['payments'][0]['kopeks'] == 0
+    finish_context(context, errors, live)
 
 
 if __name__ == '__main__':

@@ -159,9 +159,9 @@ export function MechanicSettings({ client }: { client: Client }) {
         {accounts === null ? !rosterError && <p role="status">Загружаем механиков…</p> : !roster.length ? <p>Механиков пока нет.</p> :
           <ul>{roster.map(person => {
             const rate = currentRates.get(person.id);
-            return <li key={person.id}><button type="button" disabled={writing} aria-label={'Настроить ' + person.name}
+            return <li key={person.id}><button type="button" disabled={writing}
               aria-pressed={!creating && selected?.id === person.id} onClick={() => { pick(person.id); setCreating(false); setNotice(''); focusPanel(); }}>
-              <span><strong>{person.name}</strong><small>{!person.active ? 'Доступ отключён' : person.email || 'Почта не указана'}</small></span>
+              <span><span class="sr-only">Настроить </span><strong>{person.name}</strong><small>{!person.active ? 'Доступ отключён' : person.email || 'Почта не указана'}</small></span>
               <span class="ms-percent" title="Действующая ставка">{rate ? percent.format(rate.rate_bp / 10000) : '—'}</span>
             </button></li>;
           })}</ul>}

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { ChevronRight, X } from 'lucide-preact';
 import { getSections, ownerReportTools } from './navigation.js';
 import { matchesOrder } from './dashboard-model';
 import { orderViewHref, type OrderView } from './dashboard-order-table';
@@ -23,6 +24,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [allActions, setAllActions] = useState(false);
   const rows = useDashboardRows();
   const store = useOwnerData();
   const regular = useResource(store.orders);
@@ -36,7 +38,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
     ...shortcuts,
     ...getSections('admin').map(item => ({ href: '#' + item.id, label: item.label })),
     ...views.map(view => ({ href: orderViewHref(view.id), label: view.name })),
-  ].filter(item => item.label.toLocaleLowerCase('ru-RU').includes(needle)) : shortcuts;
+  ].filter(item => item.label.toLocaleLowerCase('ru-RU').includes(needle)) : allActions ? shortcuts : shortcuts.slice(0, 3);
 
   useLayoutEffect(() => {
     const panel = dialog.current!;
@@ -57,11 +59,11 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
       if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.current?.close();
     }}>
     <div class="quick-panel">
-      <header class="quick-heading"><h2>Поиск и действия</h2>
-        <button type="button" class="quick-close" aria-label="Закрыть поиск" onClick={() => dialog.current?.close()}>×</button>
-      </header>
+      <div class="quick-heading"><h2>Поиск и действия</h2>
+        <button type="button" class="quick-close" aria-label="Закрыть поиск" onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>
+      </div>
       <label class="quick-input"><SearchIcon />
-        <input type="search" aria-label="Поиск по заказам и действиям" placeholder="Автомобиль, номер или действие"
+        <input type="search" aria-label="Поиск по заказам и действиям" placeholder="Авто, номер, VIN или действие"
           value={query} onInput={event => { setQuery(event.currentTarget.value); setShowAll(false); }}
           onKeyDown={event => {
             if (event.isComposing || !needle) return;
@@ -87,7 +89,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
               order.isCustom ? 'Кастомный' : order.number,
               order.date && formatOrderDay(order.date),
               order.inReview ? 'На проверке' : order.phaseLabel,
-            ].filter(Boolean).join(' · ')}</small></span><i aria-hidden="true">›</i>
+            ].filter(Boolean).join(' · ')}</small></span><ChevronRight size={16} aria-hidden="true" />
           </a>)}
           {visible.length < matches.length && <button class="quick-more" type="button"
             onClick={() => setShowAll(true)}>Показать все ({matches.length})</button>}
@@ -96,8 +98,10 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
         {actions.length > 0 && <section aria-label="Действия">
           <h3>Действия</h3>
           <div class="quick-actions">{actions.map(item => <a href={item.href} key={item.href}>
-            {item.label}<i aria-hidden="true">›</i>
+            {item.label}<ChevronRight size={16} aria-hidden="true" />
           </a>)}</div>
+          {!needle && <button class="quick-more" type="button" aria-expanded={allActions}
+            onClick={() => setAllActions(!allActions)}>{allActions ? 'Свернуть действия' : 'Все действия'}</button>}
         </section>}
       </div>
     </div>
@@ -107,10 +111,21 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
 export function OwnerQuickAccess({ views }: { views: OrderView[] }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+          event.code !== 'KeyK' || event.isComposing || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      trigger.current?.click();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
   return <>
     <button ref={trigger} class="quick-launch" type="button" aria-haspopup="dialog"
+      aria-keyshortcuts="Meta+k Control+k" title="Поиск и действия" aria-label="Поиск и действия"
       onClick={() => { trigger.current?.focus({ preventScroll: true }); setOpen(true); }}>
-      <SearchIcon />Поиск и действия
+      <SearchIcon /><span>Поиск и действия</span><kbd aria-hidden="true" data-keys={navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'} />
     </button>
     {open && <QuickAccessDialog views={views} dismiss={() => setOpen(false)} />}
   </>;

@@ -195,6 +195,18 @@ test('changed VIN plausibly replacing an absent registered same-date vehicle req
   assert.equal(b.calls.length, 0); assert.deepEqual(result.review[0].reason_codes, ['SOURCE_IDENTITY_CHANGED']);
 });
 
+test('legacy history reserves the VIN but not the vehicle name and date for a different VIN', async () => {
+  const s = setup();
+  const history = await runFeed(feed(), parsed([row({ state: 'completed' })]), s.deps);
+  const next = { ...feed(history.state), version: history.version };
+  const changedDate = await runFeed(next, parsed([row({ date: '2026-11-02' })]), s.deps);
+  assert.deepEqual(changedDate.review[0].reason_codes, ['SOURCE_IDENTITY_CHANGED']);
+  assert.equal(s.calls.length, 0);
+  const differentCar = await runFeed(next, parsed([row({ vin: 'TEST0000000000002' })]), s.deps);
+  assert.deepEqual(differentCar.review, []);
+  assert.equal(s.calls.length, 1);
+});
+
 test('new VIN is a new request when earlier same-date vehicle remains in source', async () => {
   const a = setup(); const first = await runFeed(feed(), parsed([row()]), a.deps);
   const b = setup({ state: first.state, startVersion: first.version });

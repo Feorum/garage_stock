@@ -37,7 +37,8 @@ def run(args):
             ]
             context, page, errors, live = garage.smoke.new_page(browser,
                 {'orders': [first, second, last], 'customOrders': [custom], 'reviewPrices': prices,
-                 'ownerPreferences': {'orderTable': {'views': saved_views}}})
+                 'ownerPreferences': {'orderTable': {'views': saved_views,
+                    'main': {'columns': saved_views[0]['columns'], 'sort': {'column': 'date', 'direction': 'asc'}}}}})
             url = base + '/index.html#orders'
             page.goto(url)
             garage.smoke.ready(page, 'Test Owner')
@@ -118,9 +119,9 @@ def run(args):
             page.set_viewport_size({'width': 320, 'height': 840})
             expect(first_row.get_by_text('Константин Александрович Тестовый', exact=True)).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            journal.get_by_role('combobox', name='Столбец сортировки').select_option('vehicle')
+            journal.get_by_role('combobox', name='Столбец сортировки').select_option('vehicle:asc')
             expect(rows.nth(0)).to_contain_text('Автомобиль 2')
-            journal.get_by_role('button', name='Сортировать по убыванию').click()
+            journal.get_by_role('combobox', name='Столбец сортировки').select_option('vehicle:desc')
             expect(rows.nth(0)).to_contain_text('Кастомная машина')
             journal.get_by_role('button', name='Столбцы', exact=True).click()
             panel.get_by_role('button', name='Удалить вкладку').click()
@@ -128,9 +129,13 @@ def run(args):
             expect(page).to_have_url(url)
             expect(tabs.get_by_role('link', name='Приёмка и осмотр')).to_have_count(0)
             expect(tabs.get_by_role('link', name='Проверка', exact=True)).to_be_visible()
-            saved = page.evaluate('''() => Object.keys(localStorage)
-                .filter(key => key.startsWith('fixture-preferences-'))
-                .map(key => JSON.parse(localStorage[key]).orderTable.views)[0]''')
+            # Navigation is optimistic. Wait for the fake persistence layer to
+            # acknowledge deletion before comparing the complete surviving views.
+            saved = page.wait_for_function('''() => {
+                const key = Object.keys(localStorage).find(k => k.startsWith('fixture-preferences-'));
+                const views = key && JSON.parse(localStorage[key]).orderTable?.views;
+                return views && !views.some(v => v.id === 'intake') && views;
+            }''').json_value()
             assert saved == [{'id': 'hidden', 'name': 'п', 'columns': ['vehicle'],
                               'sort': {'column': 'vehicle', 'direction': 'asc'}},
                              {'id': 'preserved', 'name': 'Проверка', 'columns': ['date', 'vehicle'],
@@ -138,10 +143,10 @@ def run(args):
 
             page.goto(url + '?week=2026-11-23&metric=works')
             works = page.get_by_role('region', name='Работы', exact=True)
-            works.get_by_role('combobox', name='Столбец сортировки').select_option('name')
+            works.get_by_role('combobox', name='Столбец сортировки').select_option('name:asc')
             work_rows = works.locator('[data-work-id]')
             expect(work_rows.nth(0)).to_contain_text('Бампер')
-            works.get_by_role('button', name='Сортировать по убыванию').click()
+            works.get_by_role('combobox', name='Столбец сортировки').select_option('name:desc')
             expect(work_rows.nth(0)).to_contain_text('Зеркала')
             garage.finish_context(context, errors, live)
         finally:

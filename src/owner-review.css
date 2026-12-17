@@ -22,13 +22,45 @@
 .owner-review-warning button { margin-top: .35rem; }
 .owner-review-feedback { margin: 0 0 var(--gap-control); color: var(--green); }
 .owner-closure {
-  display: grid; gap: var(--gap-control); min-width: 0; padding: var(--gap-card);
-  background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius);
+  display: grid; min-width: 0; gap: 1.25rem; align-items: start;
 }
+.closure-work, .closure-decision { min-width: 0; }
+.closure-work { padding-top: .55rem; }
+.closure-work > h3 { margin-bottom: .95rem; }
+.closure-decision {
+  container: closure / inline-size;
+  display: grid; gap: .75rem; padding: 1.25rem; background: var(--paper);
+  border: 1px solid var(--line); border-radius: .625rem;
+}
+.closure-decision > .muted { font-size: .805rem; margin: -.35rem 0 0; }
 .owner-closure :is(.owner-review-controls, .owner-review-jobs, .owner-review-note) { padding-inline: 0; }
-.owner-closure .field-hint { font-size: .82rem; }
-.owner-order-detail .order-facts.review-facts { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
-.review-facts > div { min-width: 0; max-width: 100%; }
+.owner-closure .owner-review-note { background: transparent; padding-block: 1rem 0; }
+.owner-closure .owner-review-note h3 { color: var(--muted); font-weight: 640; font-size: .845rem; }
+.owner-closure .owner-review-jobs li { padding-block: .9rem; align-items: center; min-height: 3.6rem; }
+.owner-closure .owner-review-jobs li:last-child { border-bottom: 1px solid var(--line); }
+.owner-closure .owner-review-service { grid-template-columns: minmax(0, 1.2fr) minmax(0,1fr); align-items: center; gap: .5rem; font-size: .92rem; }
+.owner-closure .owner-review-amount { font-size: .89rem; }
+.owner-closure .field-hint { font-size: .8rem; }
+.owner-closure .owner-review-controls { padding-bottom: 0; }
+.closure-decision .work-decisions { max-width: none; }
+.closure-decision .financial-summary { background: none; padding: .4rem 0 1rem; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+.closure-decision .financial-summary dl > div {
+  display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .12rem .75rem;
+}
+.closure-decision .financial-summary dl dd {
+  min-width: 0; max-width: 100%; margin: 0; line-height: 1.25; font-size: 1.6rem;
+  letter-spacing: -.035em; font-weight: 750; text-align: start; overflow-wrap: break-word;
+}
+@container closure (max-width: 19.5rem) {
+  .closure-decision .financial-summary dl > div { display: grid; grid-template-columns: minmax(0,1fr); gap: .35rem; }
+}
+@media (min-width: 945px) {
+  .owner-closure { grid-template-columns: minmax(0,1fr) minmax(20rem,31%); gap: clamp(1.3rem,3vw,3.8rem); }
+}
+@media (max-width: 650px) {
+  .closure-decision { padding: .9rem; }
+  .owner-closure .owner-review-service { grid-template-columns: 1fr; gap: .35rem; }
+}
 .owner-closure .financial-summary dl div, .closing-amounts > div { font-size: .9rem; }
 .owner-closure .order-handoff-history { font-size: .86rem; margin-bottom: .45rem; }
 .closing-amounts > div {
@@ -43,3 +75,46 @@
   background: var(--warning-soft); color: var(--warning); border-radius: .4rem;
 }
 .owner-attention-group + .owner-attention-group { margin-top: var(--gap-card); }
+
+/* The queue compares the same three columns across handoffs. */
+.owner-attention-group > h2 { font-size: 1.18rem; padding-block: .45rem; }
+.owner-attention-group > h2 > span { color: var(--muted); font-size: .9rem; font-weight: 600; }
+.owner-attention-group .owner-board-list { gap: 0; border-top: 1px solid var(--line); }
+.owner-attention .owner-review-card {
+  display: grid; align-items: start; gap: .75rem; min-width: 0; padding-block: 1rem;
+  border: none; border-bottom: 1px solid var(--line); border-radius: 0; overflow: visible;
+}
+.owner-review-card.order-weekday::before { content: none; }
+.owner-review-card .owner-review-title, .owner-review-card .owner-review-jobs { padding: 0; }
+.owner-review-card .owner-review-title h2 { font-size: 1.06rem; }
+.owner-review-card .owner-review-meta { line-height: 1.5; row-gap: 0; }
+.owner-review-card .owner-review-controls { padding: 0; border-top: 0; }
+.owner-review-card .owner-review-controls .work-decisions { margin-top: 0; }
+.owner-review-card .owner-review-note { padding: .7rem .8rem; border: 0; border-radius: var(--radius); }
+.owner-review-card .owner-review-amount { max-width: 9.5rem; }
+@media (min-width: 910px) {
+  .owner-attention .owner-review-card {
+    grid-template-columns: minmax(0, .68fr) minmax(0,1.35fr) minmax(10rem, .65fr);
+    gap: .75rem clamp(.8rem,2.4vw,2.5rem); padding-block: 1.4rem;
+  }
+  .owner-review-card .owner-review-title { grid-area: 1/1; }
+  .owner-review-card .owner-review-meta time { white-space: nowrap; }
+  .owner-review-card :is(.owner-review-jobs, .owner-review-no-jobs) { grid-area: 1/2; }
+  .owner-review-card .owner-review-controls { grid-area: 1/3; }
+  .owner-review-card .owner-review-controls:has(form) { grid-area: auto/2/auto/-1; }
+  .owner-review-card .owner-review-note { grid-column: 2/-1; }
+  .owner-review-card .owner-review-jobs li:first-child { padding-top: 0; border-top: 0; }
+  .owner-review-card .owner-review-jobs li:last-child { padding-bottom: 0; }
+  .owner-review-card .owner-review-jobs li { font-size: .875rem; }
+  .owner-review-card .owner-review-controls > .work-decisions { display: flex; flex-wrap: wrap; }
+  .owner-review-card .owner-review-controls > .work-decisions .button { flex: 1 1 6.25rem; }
+}
+@media (min-width: 1230px) {
+  .owner-review-card .owner-review-service { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); align-items: center; gap: .5rem; }
+}
+@media (max-width: 909px) {
+  .owner-review-card .owner-review-service { gap: .35rem; }
+  .owner-review-card .owner-review-jobs li { padding-block: .65rem; }
+}
+.owner-review-incomplete strong { display: block; font-size: .865rem; }
+.owner-review-incomplete { margin-top: .55rem; }

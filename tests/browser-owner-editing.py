@@ -111,8 +111,8 @@ def run(args):
                 assert sequence == [early['id'], fixture['orders'][2]['id'], late['id']], sequence
                 first = page.locator('.od-order').first
                 expect(first.locator('time')).to_have_attribute('datetime', '2026-11-14')
-                expect(first.locator('.od-phase')).to_have_text('Запланирован')
-                expect(first).to_contain_text('Вы')
+                expect(first.locator('.visit-status')).to_have_text('В плане')
+                expect(first).to_contain_text(early['order_number'])
                 expect(page.locator('.owner-order-pane')).to_have_count(0)
                 expect(page.get_by_role('link', name='Утверждённые работы', exact=True)).to_have_count(0)
                 measurement = page.locator('.od-row').first.evaluate('(node) => ({height:node.getBoundingClientRect().height,width:node.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth})')
@@ -186,7 +186,8 @@ def run(args):
             expect(detail.locator('.owner-board-phase')).to_have_text('В работе')
             expect(detail.get_by_text('Исходная заявка менеджера', exact=False)).to_have_count(0)
             expect(detail.get_by_role('button', name='К списку заказов', exact=True)).to_have_count(0)
-            expect(card.get_by_role('button', name='К списку заказов', exact=True)).to_be_visible()
+            drawer = page.get_by_role('dialog', name='Карточка заказа')
+            expect(drawer.get_by_role('button', name='К списку заказов', exact=True)).to_be_visible()
             cancel = detail.locator('footer').get_by_role('button', name='Отменить заказ', exact=True)
             expect(cancel).to_be_visible()
             expect(detail.get_by_role('button', name='Изменить стоимость', exact=True)).to_have_count(0)
@@ -235,6 +236,15 @@ def run(args):
             passed.append('stale Owner edit preserves draft and merges independent field edits against current version')
             finish(context, errors, live)
 
+            check_running_edit_conflict(browser, base)
+            passed.append('a conflict keeps work started during editing and lets the Owner choose a conflicting field')
+            check_new_work_conflict(browser, base)
+            passed.append('a concurrent work outside the selected vehicle group needs an explicit resolution')
+            check_existing_gift_version(browser, base)
+            passed.append('an existing gift sends the quoted price revision and retains its request ID after a lost response')
+            check_gift_conflict(browser, base)
+            passed.append('a conflict never converts a gift into a paid addition without an owner decision')
+
             context, page, errors, live = smoke.new_page(browser, {'rpcDelays': {'garage_quote_order': 500}})
             page.goto(base + '/index.html#orders')
             smoke.ready(page, 'Test Owner')
@@ -245,8 +255,9 @@ def run(args):
             page.locator('#new-work-W09').check()
             expect(page.locator('.order-price-preview [data-price-kind="effective"]').get_by_text('200,00 BYN', exact=True)).to_be_visible()
             page.locator('#new-work-W02').check()
-            page.get_by_role('link', name='Отчёты и история', exact=True).click()
-            page.get_by_role('link', name='Подключения таблиц', exact=True).click()
+            page.get_by_role('link', name='Сегодня', exact=True).click()
+            page.get_by_role('link', name='Настройки', exact=True).click()
+            page.get_by_role('link', name='Подключения таблиц').click()
             page.wait_for_timeout(650)
             expect(page.get_by_role('heading', name='Подключения таблиц', exact=True)).to_be_visible()
             expect(page.locator('.order-price-preview')).to_have_count(0)
@@ -394,11 +405,208 @@ def run(args):
             expect(card.get_by_text('Outdated automatic Manager text', exact=True)).to_have_count(0)
             passed.append('replaced or deleted Manager comments do not resurrect earlier automatic instructions')
             finish(context, errors, live)
+            check_incompatible_gift(browser, base)
+            passed.append('offering a gift cannot silently remove an existing hood service')
         finally:
             browser.close(); server.shutdown(); server.server_close()
     result = {'passed':passed,'count':len(passed),'layouts':layouts,'live_database_requests':0}
     (args.output / 'owner-editing-result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,indent=2))
+
+def check_running_edit_conflict(browser, base):
+    existing = order(181)
+    context, page, errors, live = smoke.new_page(browser, {'orders': [existing]})
+    page.goto(base + '/index.html#orders')
+    smoke.ready(page, 'Test Owner')
+    expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
+    page.locator('#new-work-W09').check()
+    page.locator('#new-work-W03').check()
+    expect(page.locator('#new-work-W01')).not_to_be_checked()
+    page.get_by_label('Цвет (необязательно)', exact=True).fill('Local')
+    page.evaluate("""() => {
+        const order = __garageOrderState.orders[0];
+        order.version++;
+        order.colour = 'Remote';
+        order.tasks[0].status = 'in_progress';
+    }""")
+    save = page.get_by_role('button', name='Сохранить изменения', exact=True)
+    save.click()
+    conflict = page.locator('.new-order-form .ledger-conflict')
+    expect(conflict.locator('select')).to_have_count(1)
+    expect(conflict.locator('select')).to_have_value('remote')
+    conflict.locator('select').select_option('mine')
+    conflict.get_by_role('button', name='Применить к актуальной версии').click()
+    expect(page.locator('#new-work-W01')).to_be_checked()
+    expect(page.locator('#new-work-W01')).to_be_disabled()
+    expect(page.locator('#new-work-W03')).not_to_be_checked()
+    expect(page.locator('#new-work-W03')).to_be_disabled()
+    expect(page.locator('#new-work-W09')).to_be_checked()
+    save.click()
+    expect(page.locator('.new-order-form')).to_have_count(0)
+    first, retry = [call['args'] for call in calls(page, 'garage_save_team_order')]
+    assert first['p_expected_version'] == 1 and retry['p_expected_version'] == 2
+    assert retry['p_order']['colour'] == 'Local' and retry['p_request_id'] != first['p_request_id']
+    assert {t['work_code'] for t in retry['p_tasks']} == {'W01', 'W09'}
+    assert next(t for t in retry['p_tasks'] if t['work_code'] == 'W01')['id'] == existing['tasks'][0]['id']
+    finish(context, errors, live)
+
+
+def check_new_work_conflict(browser, base):
+    existing = order(183)
+    context, page, errors, live = smoke.new_page(browser, {'orders': [existing]})
+    page.goto(base + '/index.html#orders')
+    smoke.ready(page, 'Test Owner')
+    expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
+    page.get_by_role('combobox', name='Группа автомобилей', exact=True).select_option('VG01')
+    page.evaluate("""() => {
+        const order = __garageOrderState.orders[0];
+        order.version++;
+        order.tasks.push({ ...order.tasks[0], id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000099',
+                           work_code: 'W05', work_name: 'крылья целиком (2шт)' });
+    }""")
+    save = page.get_by_role('button', name='Сохранить изменения', exact=True)
+    save.click()
+    page.get_by_role('button', name='Применить к актуальной версии').click()
+    added = page.locator('#new-work-W05')
+    expect(added).to_be_checked()
+    expect(added).to_be_enabled()
+    save.click()
+    expect(page.locator('.new-order-form [role=alert]')).to_contain_text('крылья целиком')
+    assert len(calls(page, 'garage_save_team_order')) == 1
+    added.uncheck()
+    expect(added).to_be_disabled()
+    save.click()
+    expect(page.locator('.new-order-form')).to_have_count(0)
+    retry = calls(page, 'garage_save_team_order')[-1]['args']
+    assert retry['p_order']['vehicle_group_code'] == 'VG01'
+    assert [work['work_code'] for work in retry['p_tasks']] == ['W01']
+    finish(context, errors, live)
+
+
+def check_existing_gift_version(browser, base):
+    works = [task(), task('W19', number=2), task('W09', number=3)]
+    quote = [{'task_id': work['id'], 'work_code': work['work_code'], 'private_version': version,
+              'catalogue_kopeks': 10000} for work, version in zip(works, [2, 4, 7])]
+    context, page, errors, live = smoke.new_page(browser, {
+        'orders': [order(182, tasks=works)],
+        'giftOffer': {'work_code': 'W09', 'qualifying_count': 2},
+        'quote': {'status': 'priced', 'items': quote},
+        'rpcErrors': {'garage_save_order_with_gift': {'message': 'Lost response', 'code': '08006', 'times': 2}},
+    })
+    page.goto(base + '/index.html#orders')
+    smoke.ready(page, 'Test Owner')
+    expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
+    page.get_by_role('button', name='Выбрать подарок', exact=True).click()
+    page.get_by_role('button', name='Добавить подарок', exact=True).click()
+    expect(page.locator('.order-price-preview [data-price-kind="effective"]')).to_contain_text('200,00 BYN')
+    for _ in range(2):
+        page.get_by_role('button', name='Сохранить изменения', exact=True).click()
+        expect(page.locator('.new-order-form [role=alert]')).to_contain_text('Не удалось подтвердить')
+    first, retry = [call['args'] for call in calls(page, 'garage_save_order_with_gift')]
+    assert first == retry and first['p_request_id']
+    assert first['p_gift_expected_version'] == 7 and first['p_expected_version'] == 1
+    assert not calls(page, 'garage_save_team_order')
+    finish(context, errors, live)
+
+
+def check_gift_conflict(browser, base):
+    for case in ('confirm', 'decline', 'already_saved', 'price_only', 'lost_offer'):
+        tasks = [task(), task('W19', number=2)]
+        gift_work = task('W09', number=3)
+        if case == 'price_only':
+            tasks.append(gift_work)
+        context, page, errors, live = smoke.new_page(browser, {
+            'orders': [order(184, tasks=tasks)], 'giftOffer': {'work_code': 'W09', 'qualifying_count': 2},
+            'rpcErrors': {'garage_save_order_with_gift': {'message': 'Stale review', 'code': '40001'}},
+        }, {'width': 320 if case == 'already_saved' else 1440, 'height': 850})
+        page.goto(base + '/index.html#orders')
+        smoke.ready(page, 'Test Owner')
+        expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
+        page.get_by_role('button', name='Выбрать подарок', exact=True).click()
+        page.get_by_role('button', name='Добавить подарок', exact=True).click()
+        form = page.locator('.new-order-form')
+        total = form.locator('.order-price-preview [data-price-kind="effective"]')
+        expect(total).to_contain_text('200,00 BYN')
+        page.evaluate("""([scenario, work]) => {
+            const order = __garageOrderState.orders[0];
+            if (scenario !== 'price_only') {
+                order.version++;
+                order.colour = 'Remote';
+            }
+            if (scenario === 'already_saved') order.tasks.push(work);
+            if (scenario === 'lost_offer') order.tasks.pop();
+            if (scenario === 'price_only') {
+                __garageTest.quote = {status: 'priced', items: order.tasks.map(t => ({
+                    task_id: t.id, work_code: t.work_code, private_version: t.id === work.id ? 8 : 0,
+                    catalogue_kopeks: t.id === work.id ? 3456 : 10000
+                }))};
+            }
+        }""", [case, gift_work])
+        save = form.get_by_role('button', name='Сохранить изменения', exact=True)
+        save.click()
+        form.get_by_role('button', name='Применить к актуальной версии').click()
+        if case == 'lost_offer':
+            expect(page.locator('#new-work-W09')).not_to_be_checked()
+        else:
+            expect(save).to_be_disabled()
+            form.evaluate('(element) => element.requestSubmit()')
+            assert not calls(page, 'garage_save_team_order')
+            assert len(calls(page, 'garage_save_order_with_gift')) == 1
+            expect(total).to_contain_text('234,56 BYN' if case == 'price_only' else '300,00 BYN')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+            if case in ('confirm', 'price_only'):
+                form.get_by_role('button', name='Подтвердить подарок', exact=True).click()
+                expect(total).to_contain_text('200,00 BYN')
+                page.evaluate("""() => {
+                    __garageTest.rpcErrors.garage_save_order_with_gift =
+                        {message: 'Lost response', code: '08006', times: 2};
+                }""")
+                save.click()
+                expect(form.get_by_role('alert')).to_contain_text('Не удалось подтвердить')
+                first, retry = [c['args'] for c in calls(page, 'garage_save_order_with_gift')]
+                assert retry['p_request_id'] != first['p_request_id']
+                assert retry['p_gift_expected_version'] == (8 if case == 'price_only' else 0)
+                assert retry['p_expected_version'] == (1 if case == 'price_only' else 2)
+                assert not calls(page, 'garage_save_team_order')
+                finish(context, errors, live)
+                continue
+            decline = 'Оставить работу по текущей цене' if case == 'already_saved' else 'Убрать работу'
+            form.get_by_role('button', name=decline, exact=True).click()
+        save.click()
+        expect(form).to_have_count(0)
+        [request] = calls(page, 'garage_save_team_order')
+        kept = [work for work in request['args']['p_tasks'] if work['work_code'] == 'W09']
+        assert [work['id'] for work in kept] == ([gift_work['id']] if case == 'already_saved' else [])
+        assert request['args']['p_order']['colour'] == 'Remote'
+        finish(context, errors, live)
+
+
+def check_incompatible_gift(browser, base):
+    existing = order(185, tasks=[task(), task('W19', number=2)])
+    context, page, errors, live = smoke.new_page(browser, {
+        'orders': [existing], 'giftOffer': {'work_code': 'W03', 'qualifying_count': 2},
+    })
+    page.goto(base + '/index.html#orders')
+    smoke.ready(page, 'Test Owner')
+    expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
+    form = page.locator('.new-order-form')
+    # Accept the suggested action if offered, then verify the original pending work cannot disappear.
+    offer = form.get_by_role('button', name='Выбрать подарок', exact=True)
+    expect(form.locator('.order-price-preview [data-price-kind="effective"]')).to_contain_text('200,00 BYN')
+    if offer.is_visible():
+        offer.click()
+        page.get_by_role('button', name='Добавить подарок', exact=True).click()
+    expect(page.locator('#new-work-W01')).to_be_checked()
+    expect(offer).to_have_count(0)
+    page.locator('#new-work-W09').check()
+    expect(offer).to_have_count(0)
+    form.get_by_role('button', name='Сохранить изменения', exact=True).click()
+    expect(form).to_have_count(0)
+    [request] = calls(page, 'garage_save_team_order')
+    assert {work['work_code'] for work in request['args']['p_tasks']} == {'W01', 'W19', 'W09'}
+    assert not calls(page, 'garage_save_order_with_gift')
+    finish(context, errors, live)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

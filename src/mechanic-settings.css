@@ -5,7 +5,13 @@
 .ms-notice, .ms-settings > .notice { margin: 0 0 .8rem; }
 .ms-notice { padding: .65rem .85rem; border-radius: .55rem; background: var(--green-soft); color: var(--green); }
 .ms-columns { display: grid; grid-template-columns: minmax(13rem,.77fr) minmax(0,1.55fr); align-items: start; gap: 1rem; }
-.ms-panel { min-width: 0; padding: 1.2rem; background: var(--surface); border-radius: .8rem; border: 1px solid var(--line); }
+.ms-panel { min-width: 0; padding-block: .7rem; }
+.ms-columns { gap: clamp(1.25rem,3vw,3rem); }
+.ms-directory { padding-inline-end: clamp(1.25rem,3vw,3rem); border-inline-end: 1px solid var(--line); }
+.ms-panel.ms-applications { padding: .8rem 1rem; border-radius: var(--radius); background: var(--paper); }
+.ms-applications .ms-heading { margin-bottom: .35rem; }
+.ms-applications .ms-heading h2 { margin: 0; font-size: 1rem; }
+.ms-applications > p { font-size: .88rem; color: var(--muted); margin: .25rem 0; }
 .ms-panel h2 { margin: 0 0 1rem; font-size: 1.15rem; }
 .ms-panel h3 { margin: 0 0 .7rem; font-size: .98rem; }
 .ms-panel p { margin: .55rem 0; }
@@ -17,7 +23,8 @@
   background: none; border: 1px solid transparent; border-radius: .42rem; color: var(--ink);
 }
 .ms-directory button:hover { background: var(--surface-raised); }
-.ms-directory button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--line); }
+.ms-directory button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.ms-directory button[aria-pressed=true] :is(small,.ms-percent) { color: var(--accent); }
 .ms-directory strong, .ms-directory small { display: block; overflow-wrap: anywhere; }
 .ms-directory strong { font-size: .91rem; font-weight: 620; }
 .ms-directory small { margin-top: .12rem; font-size: .77rem; color: var(--muted); }
@@ -30,7 +37,9 @@
 .ms-panel .payroll-rate-history { margin: .6rem 0 0; padding-left: 1.25rem; color: var(--muted); font-size: .84rem; }
 @media (max-width: 760px) {
   .ms-columns { grid-template-columns: minmax(0,1fr); }
-  .ms-panel { padding: .95rem; }
+  .ms-directory { padding: 0; border: none; }
+  .ms-columns .ms-directory ul { max-height: min(45vh, 18rem); }
+  .ms-columns .ms-panel + .ms-panel { padding-top: 1.35rem; border-top: 1px solid var(--line); }
 }
 
 .ms-applications { margin-bottom: 1rem; }

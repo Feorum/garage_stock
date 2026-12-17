@@ -6,7 +6,16 @@ const LABELS = {
   'Invoice number': 'Номер счёта', 'Invoice#': 'Номер счёта', Cash: 'Наличные', 'Bank BYN': 'Банк BYN',
   'Source headers': 'Заголовки', 'Work entries': 'Основные записи', 'Source totals': 'Исходный итог',
   'Blank template rows': 'Пустые строки шаблона', Expenses: 'Расходы', Advances: 'Авансы', Summary: 'Итоги',
-  'Additional entries': 'Дополнительные записи', 'Film sales / stock': 'Продажи и остатки плёнки'
+  'Additional entries': 'Дополнительные записи', 'Film sales / stock': 'Продажи и остатки плёнки',
+  Settlements: 'Расчёты'
+};
+const SETTLEMENT_COLUMNS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const SETTLEMENT_MONEY_COLUMNS = new Set('BFGHIJKLMNOPQRSTUXYZ');
+const settlementMoneyFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SETTLEMENT_LABELS = {
+  A: 'Дата', B: 'Цена', C: 'Название', D: 'Курс', E: 'Площадь', F: 'Цена плёнки', G: 'Мой заработок',
+  S: 'Аренда', T: 'Расход', U: 'Доход', V: 'Плательщик', W: 'Номер счёта / акта', X: 'Наличные',
+  Y: 'Безналичные BYN', Z: 'Грасс / б/н'
 };
 const WARNINGS = {
   cached_source_snapshot: 'Сохранены исходные значения книги и формулы. Исходный снимок не пересчитывался.',
@@ -24,7 +33,7 @@ const WARNINGS = {
 export const ledgerLabel = value => LABELS[value] || value;
 export function ledgerSectionLabel(section) {
   if (section?.label && section.label !== section.id) return ledgerLabel(section.label);
-  return ({ ledger: 'Основные записи', entries: 'Основные записи', source_headers: 'Заголовки', template: 'Пустые строки шаблона',
+  return ({ ledger: 'Основные записи', entries: 'Основные записи', settlement: 'Расчёты', source_headers: 'Заголовки', template: 'Пустые строки шаблона',
     ledger_totals: 'Исходный итог', expenses: 'Расходы', advances: 'Авансы', summary: 'Итоги', stock: 'Плёнка',
     unclassified: 'Дополнительные записи', staff_extract: 'Выписка сотрудника', quarterly: 'Квартальный отчёт' })[section?.kind || section?.id] || 'Раздел';
 }
@@ -40,11 +49,60 @@ export function ledgerReadOnly(sheet, section, row) {
   return /^(header|template)$/.test(row?.metadata?.role || row?.role || '')
     || /header|template/i.test(selected?.kind || '') || /(^|_)(headers?|templates?)($|_)/i.test(section);
 }
+export function isSettlementSection(sheet, section) {
+  return sheet.metadata?.profile === 'settlement' && section === 'settlement';
+}
+export function settlementActStatus(row, workingAct) {
+  const cell = row.cells?.W;
+  if (workingAct?.status === 'error' || !workingAct && (cell?.type === 'error' || cell?.formula && !cell.override)) return 'unknown';
+  const value = workingAct ? workingAct.value : cell?.value;
+  if (String(value ?? '').trim()) return 'act';
+  if (!cell?.override && row.metadata?.cell_sources?.W?.formula_attributes) return 'unknown';
+  return 'owner';
+}
+export function settlementSourceValue(row, column) {
+  const formatted = row.metadata?.cell_sources?.[column]?.formatted_value;
+  return typeof formatted === 'string' ? formatted : undefined;
+}
+export function isSettlementMoney(column) {
+  return SETTLEMENT_MONEY_COLUMNS.has(column);
+}
+export function settlementMoneyLabel(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? settlementMoneyFormat.format(value) : ledgerValue(value);
+}
+export function settlementResultLabel(row, column, result, original = false) {
+  const current = row.cells?.[column];
+  const source = row.original_cells?.[column];
+  const sourceValue = source?.formula ? source.cached : source?.value;
+  const unchanged = !!source && result.status !== 'error' && result.value === sourceValue && !current?.override;
+  const formatted = original || unchanged ? settlementSourceValue(row, column) : undefined;
+  if (formatted !== undefined) return formatted;
+  if (column === 'W' && result.status !== 'error') return String(result.value ?? '').trim() ? String(result.value) : '—';
+  if (row.source_row == null && isSettlementMoney(column) && result.status !== 'error') return settlementMoneyLabel(result.value);
+  return resultLabel(result, (original ? source : current)?.type);
+}
+export function settlementCellNote(row, column, original = false) {
+  const note = (original ? row.original_cells : row.cells)?.[column]?.note
+    ?? row.metadata?.cell_sources?.[column]?.note;
+  return typeof note === 'string' && note !== '' ? note : undefined;
+}
 export function ledgerHeaders(sheet, section, rows = []) {
   const selected = sheet.metadata?.sections?.find(item => item.id === section);
   const base = selected?.headers || sheet.metadata?.section_headers?.[section] || sheet.metadata?.headers || [];
   const headers = new Map(base.filter(item => /^[A-Z]{1,3}$/.test(item.column))
     .map(item => [item.column, { ...item, sourceLabel: item.label, label: ledgerLabel(item.label) }]));
+  if (isSettlementSection(sheet, section)) {
+    for (const column of SETTLEMENT_COLUMNS) {
+      const existing = headers.get(column);
+      const expectedType = column === 'A' ? 'date' : 'CVW'.includes(column) ? 'string' : 'number';
+      headers.set(column, {
+        ...existing, column, type: expectedType,
+        label: existing?.label?.trim() && existing.label !== column
+          ? existing.label
+          : SETTLEMENT_LABELS[column] || 'Без заголовка',
+      });
+    }
+  }
   for (const row of rows) for (const column of Object.keys(row.cells || {})) {
     if (!headers.has(column)) headers.set(column, { column, label: column });
   }
@@ -77,7 +135,7 @@ export function ledgerIssues(sheet, row, headers, calculator) {
   const source = [row.warnings || [], row.metadata?.warnings || [], sheet.metadata?.row_warnings?.[row.source_row] || []].flat();
   const issues = source.map(ledgerWarning).filter(Boolean);
   const price = headers.find(header => /^(price|цена)(\b|\s|$)/i.test(header.label));
-  if (price && !row.archived) {
+  if (price && !row.archived && !isSettlementSection(sheet, row.section)) {
     const result = resultFor(sheet, row, price.column, calculator);
     if (result.status === 'blank' || result.value === null && result.status !== 'error') issues.push('Цена не указана. Пустая цена остаётся неизвестной.');
   }

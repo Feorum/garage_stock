@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
+  <title>Правила расчёта · Пример Garage</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #202f42; background: #f2f5f8; font: 1rem/1.5 system-ui, sans-serif }
+    main { max-width: 46rem; margin: auto; padding: clamp(1rem, 4vw, 2rem) }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; color: #516174 }
+    header strong { font-size: 1.35rem; letter-spacing: -.05em; color: #b93723 }
+    h1 { margin: 1.25rem 0 .25rem; font-size: clamp(1.6rem, 5vw, 2.2rem); line-height: 1.15; letter-spacing: -.035em }
+    p { margin: .5rem 0 }
+    section { margin: 1.3rem 0; background: white; border: 1px solid #d6dee6; border-radius: .8rem; overflow: hidden }
+    fieldset { margin: 0; padding: .6rem 1rem 1rem; border: 0; min-width: 0 }
+    legend { padding: 1rem 0 0; font-weight: 650 }
+    .choices { display: flex; flex-wrap: wrap; gap: .5rem }
+    label { flex: 1 0 auto; display: flex; align-items: center; gap: .5rem; padding: .7rem; cursor: pointer;
+      border: 1px solid #b9c6d1; border-radius: .45rem }
+    label:has(:checked) { border-color: #b93723; background: #fff3ef }
+    label:has(:focus-visible) { outline: 3px solid #2461a7; outline-offset: 2px }
+    input { accent-color: #b93723; width: 1.1rem; height: 1.1rem; margin: 0 }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+    th, td { padding: .7rem 1rem; border-top: 1px solid #e1e6eb; text-align: right }
+    th:first-child { text-align: left }
+    tbody th { font-weight: 400 }
+    thead { color: #506074; font-size: .9rem }
+    tfoot { background: #eef3f8; font-weight: 700 }
+    .effect { margin: 0; padding: 1rem; color: #6a3316; background: #fff4e8 }
+    .same, section:has(#ruble:checked) .changed { display: none }
+    section:has(#ruble:checked) .same { display: inline }
+    footer { color: #495c71; font-size: .9rem }
+    @media (max-width: 30rem) {
+      th, td { padding: .65rem .45rem; font-size: .87rem }
+      label { flex-basis: 100% }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header><strong>Garage</strong> Владелец · Локальный пример</header>
+  <h1>Правила расчёта</h1>
+  <p>Одна тонировка, два исполнителя. Из прайса 87,50 BYN берём 80% — база 70,00 BYN.
+    У каждого ставка 15%. До округления каждому начислено 10,50 BYN.</p>
+  <section aria-label="Сравнение правил">
+    <fieldset>
+      <legend>Округление в черновике для новых заказов с 1 января 2027</legend>
+      <div class="choices">
+        <label><input id="ruble" type="radio" name="rounding">До рубля, как сейчас</label>
+        <label><input type="radio" name="rounding" checked>До копейки</label>
+      </div>
+    </fieldset>
+    <div aria-live="polite" aria-atomic="true">
+      <table>
+        <thead><tr><th scope="col">Начисления</th><th scope="col">Сейчас</th><th scope="col">Черновик</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Анна</th><td>11,00</td><td><span class="changed">10,50</span><span class="same">11,00</span></td></tr>
+          <tr><th scope="row">Борис</th><td>11,00</td><td><span class="changed">10,50</span><span class="same">11,00</span></td></tr>
+        </tbody>
+        <tfoot><tr><th scope="row">Всего, BYN</th><td>22,00</td><td><span class="changed">21,00</span><span class="same">22,00</span></td></tr></tfoot>
+      </table>
+      <p class="effect"><span class="changed">Меньше на 1,00 BYN за заказ — по 0,50 BYN на человека.</span>
+        <span class="same">Без изменений. Сумма каждого механика округляется отдельно.</span></p>
+    </div>
+  </section>
+  <p><strong>Закрытый заказ за декабрь 2026</strong></p>
+  <p>В сохранённом расчёте остаётся 22,00 BYN. Даты и суммы фактических выплат учитываются отдельно.</p>
+  <footer><p>Все данные и дата действия вымышлены. Переключатель показывает заранее рассчитанные примеры.
+    Изменения не сохраняются.</p></footer>
+</main>
+</body>
+</html>

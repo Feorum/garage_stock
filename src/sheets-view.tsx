@@ -6,10 +6,10 @@ import {
   READER_GUIDE,
   generateSecret,
   feedbackMessage,
-  REVIEW_MESSAGES,
   connectionUrl,
   isAlfortConnection,
 } from './sheet-format.js';
+import { keyOf, reviewRows, type Intake, type Review, type Source } from './sheet-review';
 import { useOwnerData, useResource } from './owner-data';
 import { readRpc } from './workspace-rpc';
 import type { Client, Navigate } from './workspace-types';
@@ -21,51 +21,11 @@ interface DirectAlfortStatus {
 }
 const alfortTestBook = '1TKdMetvVN6fmoey8cmWzEx7XNursvsUtU6lTW1tNB0U';
 
-export interface Source {
-  id: string;
-  source_id?: string;
-  name: string;
-  spreadsheet_id: string;
-  sheet_gid: number;
-  active: boolean;
-  reader_only: boolean;
-  version: number;
-  review_count: number;
-  last_success_at?: string;
-  last_error_code?: string;
-  summary?: {
-    awaiting_stability?: number;
-    feedback_confirmed?: number;
-    feedback_pending?: number;
-    alfort_read_only?: number;
-    alfort_roundtrip?: number;
-    alfort_progress?: number;
-    alfort_reports_confirmed?: number;
-    alfort_reports_waiting?: number;
-  };
-}
-interface Review {
-  row_number: number;
-  vehicle?: string;
-  planned_date?: string;
-  source_key?: string;
-  reason_codes?: string[];
-}
-interface Intake {
-  id: string;
-  order_id?: string;
-  source_id: string;
-  source_key?: string;
-  row_numbers?: number[];
-}
 interface Setup {
   source: Source;
   secret: string;
   api: string;
 }
-const keyOf = (source: Source) => source.id || source.source_id!;
-const reasons: Record<string, string> = REVIEW_MESSAGES;
-
 function ReaderSetup({ setup, close }: { setup: Setup; close: () => void }) {
   const [reveal, setReveal] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -159,7 +119,7 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
   const [gid, setGid] = useState('');
   const gidInput = useRef<HTMLInputElement>(null);
   const [setup, setSetup] = useState<Setup | null>(null);
-  const [review, setReview] = useState<{ source: Source; rows: Review[]; intakes: Intake[] } | null>(null);
+  const [review, setReview] = useState<{ source: Source; rows: ReturnType<typeof reviewRows> } | null>(null);
   const scope = useRef(new AbortController());
   const locked = useRef(false);
   const attempt = useRef<{ source: string; version: number; secret: string } | null>(null);
@@ -273,10 +233,10 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
         { p_source_id: keyOf(source) },
         scope.current.signal,
       );
-      const intakes = (isAlfortConnection(source) ? rows.length > 0 : rows.some((row) => row.source_key))
+      const intakes = rows.some(row => row.source_key)
         ? await readRpc<Intake[]>(client, 'garage_manager_intakes', {}, scope.current.signal).catch(() => [])
         : [];
-      if (!scope.current.signal.aborted) setReview({ source, rows, intakes });
+      if (!scope.current.signal.aborted) setReview({ source, rows: reviewRows(source, rows, intakes) });
     });
   }
   useEffect(() => {
@@ -396,11 +356,6 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
           {review.rows.length === 0 && <p>Сейчас нет строк, ожидающих проверки.</p>}
           {review.rows.map((row, i) => {
             const url = connectionUrl(review.source, row.row_number);
-            const matches = review.intakes.filter(
-              (d) => d.source_id === keyOf(review.source) &&
-                ((row.source_key && d.source_key === row.source_key) ||
-                  (isAlfortConnection(review.source) && d.row_numbers?.includes(row.row_number))),
-            );
             return (
               <article class="sheet-source-card" key={i}>
                 <h3>
@@ -408,21 +363,10 @@ export function SheetsView({ client, navigate }: { client: Client; navigate: Nav
                 </h3>
                 {row.planned_date && <p>{row.planned_date}</p>}
                 <ul>
-                  {[
-                    ...new Set(
-                      (row.reason_codes || []).map(
-                        (c) => reasons[c] || reasons[c.toLowerCase()] || 'Проверьте запрос в рабочей копии.',
-                      ),
-                    ),
-                  ].map((m) => (
-                    <li key={m}>{m}</li>
-                  ))}
+                  {row.messages.map(message => <li key={message}>{message}</li>)}
                 </ul>
-                {matches.length === 1 && (
-                  <button
-                    class="button"
-                    onClick={() => navigate('orders', matches[0].order_id || matches[0].id)}
-                  >
+                {row.target && (
+                  <button class="button" onClick={() => navigate('orders', row.target)}>
                     Проверить в заказах
                   </button>
                 )}

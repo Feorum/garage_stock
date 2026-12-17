@@ -65,7 +65,12 @@ def exercise_owner_review(browser, base, smoke, output):
         {**intake, 'id': '80000000-0000-4000-8003-000000000002', 'order_id': ready},
         {**intake, 'id': '80000000-0000-4000-8003-000000000003', 'status': 'source_completed'},
     ]}
-    labels = ('К закрытию', 'Главная', 'Все заказы', 'Отчёты и история', 'Механики')
+    def section(name):
+        if width == 320 and name not in ('Сегодня', 'Заказы', 'Финансы', 'Ещё'):
+            nav.get_by_role('link', name='Ещё').click()
+            page.get_by_role('dialog', name='Ещё').get_by_role('link', name=name, exact=True).click()
+        else:
+            nav.get_by_role('link', name=name, exact=True).click()
 
     def order_link(page, order_id):
         return page.locator(f'main a[href="#orders/{order_id}"]').first
@@ -83,17 +88,19 @@ def exercise_owner_review(browser, base, smoke, output):
             page.clock.set_fixed_time('2026-11-18T12:00:00Z')
             page.goto(base + '/index.html#shift')
             nav = page.get_by_role('navigation', name='Кабинет владельца')
+            labels = (['Сегодня', 'Заказы', 'Финансы', 'Ещё'] if width == 320 else
+                      ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Финансы', 'Отчёты', 'Механики', 'Настройки'])
             expect(nav.get_by_role('link')).to_have_count(len(labels))
             for label in labels:
                 link = nav.get_by_role('link', name=label, exact=True)
                 expect(link).to_be_in_viewport(ratio=1)
                 bounds = link.bounding_box()
                 assert min(bounds['height'], bounds['width']) >= 44, bounds
-            expect(nav.get_by_role('link', name='К закрытию', exact=True)).to_have_attribute('aria-current', 'page')
+            expect(nav.get_by_role('link', name='Ещё' if width == 320 else 'К закрытию', exact=True)).to_have_attribute('aria-current', 'page')
             expect(page.get_by_role('heading', name='К закрытию', exact=True)).to_be_visible()
             attention = page.get_by_role('region', name='Требует внимания')
             expect(attention.get_by_role('region', name='Передачи механиков')).to_be_visible()
-            ready_region = attention.get_by_role('region', name='Готовы к закрытию', exact=True)
+            ready_region = attention.get_by_role('region', name='Все работы выполнены', exact=True)
             partial_region = attention.get_by_role('region', name='Требуют доработки', exact=True)
             for order_id in (ready, missing, zero, unavailable, partial):
                 expect(order_link(page, order_id)).to_be_visible()
@@ -137,6 +144,8 @@ def exercise_owner_review(browser, base, smoke, output):
             unfinished = order_card(page, partial)
             expect(job(unfinished, 'Бампер')).to_have_count(0)
             expect(unfinished).to_contain_text('Осталось работ · 1')
+            expect(unfinished.locator('.owner-review-incomplete')).to_contain_text('Бампер')
+            expect(order_card(page, missing).locator('.owner-review-incomplete')).to_contain_text('Уточнить цену')
             expect(unfinished.get_by_role('link', name='Сверить', exact=True)).to_have_count(0)
             expect(attention.get_by_role('button', name='Закрыть заказ', exact=True)).to_have_count(0)
             reconcile = card.get_by_role('link', name='Сверить', exact=True)
@@ -161,13 +170,15 @@ def exercise_owner_review(browser, base, smoke, output):
             attention.get_by_role('link', name='За все даты').click()
             expect(order_link(page, unavailable)).to_be_visible()
             expect(intake_link(page)).to_be_visible()
-            nav.get_by_role('link', name='Главная', exact=True).click()
-            expect(page.get_by_role('heading', level=1, name='Главная')).to_be_visible()
+            section('Расписание')
+            expect(page.get_by_role('heading', level=1, name='Расписание', exact=True)).to_be_visible()
             create = page.get_by_role('link', name='Новый заказ', exact=True)
             expect(create).to_have_count(1)
             expect(create).to_have_attribute('href', '#orders/new')
             expect(create).to_be_in_viewport()
-            expect(nav.get_by_role('link', name='К закрытию', exact=True)).to_have_accessible_description('Готовы к закрытию · 4')
+            expect(nav.locator('#nav-review-status')).to_have_text('На проверке · 5. Все работы выполнены · 4')
+            if width == 1440:
+                expect(nav.get_by_role('link', name='К закрытию', exact=True)).to_have_accessible_description('На проверке · 5. Все работы выполнены · 4')
             weekly = page.get_by_role('region', name='Недельная сводка заказов')
             expect(weekly).to_be_hidden()
             schedule = page.get_by_role('region', name='Расписание заказов', exact=True)
@@ -193,7 +204,7 @@ def exercise_owner_review(browser, base, smoke, output):
             for order_id in (zero, missing, ready):
                 expect(schedule.locator(f'a[href="#orders/{order_id}"]')).to_be_visible()
             expect(schedule.locator(f'a[href="#orders/{partial}"]')).to_be_visible()
-            expect(days.get_by_role('link', name='Заказы на 2 ноября', exact=True)).to_have_attribute(
+            expect(days.get_by_role('link', name=re.compile(r'^пн 2(?: нояб?)?$'))).to_have_attribute(
                 'href', '#orders?week=2026-11-02&metric=orders&day=2026-11-02')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             ready_visit = schedule.locator(f'a[href="#orders/{ready}"]')
@@ -204,7 +215,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(page).to_have_url(base + '/index.html#home?week=2026-10-26')
             expect(ready_visit).to_be_focused()
             expect(weekly).to_be_visible()
-            days.get_by_role('link', name='Заказы на 30 октября', exact=True).click()
+            days.get_by_role('link', name=re.compile(r'^пт 30(?: окт)?$')).click()
             expect(page).to_have_url(base + '/index.html#orders?week=2026-10-26&metric=orders&day=2026-10-30')
             expect(order_link(page, ready)).to_be_visible()
             expect(order_link(page, missing)).to_have_count(0)
@@ -217,7 +228,7 @@ def exercise_owner_review(browser, base, smoke, output):
             for order_id in (unavailable, partial):
                 expect(order_link(page, order_id)).to_have_count(0)
             expect(page.get_by_role('region', name='Заявки менеджеров')).to_have_count(0)
-            nav.get_by_role('link', name='Все заказы', exact=True).click()
+            section('Заказы')
             expect(intake_link(page)).to_be_visible()
             intake_link(page).click()
             expect(page).to_have_url(base + f'/index.html#orders/intake-{intake_id}/review')
@@ -235,10 +246,13 @@ def exercise_owner_review(browser, base, smoke, output):
                 expect(order_link(page, order_id)).to_be_visible()
             order_ids = '(cards) => cards.map(card => card.dataset.orderId)'
             assert page.locator('.owner-board > .owner-board-list > article').evaluate_all(order_ids) == [zero, missing, ready, partial, unavailable, active]
-            expect(order_card(page, partial)).to_contain_text('В работе')
-            expect(order_card(page, ready)).to_contain_text('Выполнен')
+            expect(order_card(page, partial)).to_contain_text('С остатком')
+            expect(order_card(page, partial).locator('.job-progress')).to_contain_text('1/2')
+            expect(order_card(page, ready)).to_contain_text('К сверке')
+            expect(order_card(page, ready).locator('.job-progress')).to_contain_text('2/2')
             expect(order_card(page, ready)).to_contain_text('Графитовый')
-            expect(order_card(page, ready)).to_contain_text('Менеджер')
+            expect(order_card(page, ready)).to_contain_text('T-1')
+            expect(order_card(page, missing)).to_contain_text('Уточнить цену')
             expect(order_card(page, ready).locator('time')).to_have_attribute('datetime', '2026-10-30')
             expect(order_card(page, active)).to_contain_text('Дата не назначена')
             archive = page.locator('.owner-archive')
@@ -279,20 +293,28 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(private_note.get_by_role('textbox')).to_have_value('Забрать ключи утром')
             drawer.get_by_role('button', name='Закрыть карточку заказа').click()
             expect(drawer).to_have_count(0)
-            nav.get_by_role('link', name='Отчёты и история', exact=True).click()
-            expect(nav.get_by_role('link', name='Отчёты и история', exact=True)).to_have_attribute('aria-current', 'page')
-            expect(page.get_by_role('heading', name='Отчёты и история', exact=True)).to_be_visible()
+            section('Отчёты')
+            expect(nav.get_by_role('link', name='Ещё' if width == 320 else 'Отчёты', exact=True)).to_have_attribute('aria-current', 'page')
+            expect(page.get_by_role('heading', name='Отчёты', exact=True)).to_be_visible()
             tools = page.get_by_role('navigation', name='Инструменты отчётов')
+            expect(tools.get_by_role('link', name='Отчёт по работам')).to_have_attribute('href', '#reports/activity')
+            tools.get_by_role('link', name='Финансовые инструменты').click()
+            finance = page.get_by_role('dialog', name='Финансы')
             for label, href in (
-                ('Отчёт по работам', '#reports/activity'),
                 ('Результат по заказам', '#order-results'),
                 ('Движение денег', '#cash-flow'),
                 ('Оплата актов', '#act-payments'),
                 ('Распределение оплаты', '#pay'),
                 ('Учёт бизнеса', '#ledger'),
-                ('Подключения таблиц', '#sheets'),
             ):
-                expect(tools.get_by_role('link', name=label, exact=True)).to_have_attribute('href', href)
+                expect(finance.get_by_role('link', name=label)).to_have_attribute('href', href)
+            finance.get_by_role('button', name='Закрыть окно').click()
+            expect(finance).to_have_count(0)
+            section('Настройки')
+            settings = page.get_by_role('dialog', name='Настройки')
+            expect(settings.get_by_role('link', name='Подключения таблиц')).to_have_attribute('href', '#sheets')
+            settings.get_by_role('button', name='Закрыть окно').click()
+            expect(settings).to_have_count(0)
             bounds = page.get_by_role('heading', name='История заказов', exact=True).bounding_box()
             assert tools.bounding_box()['y'] < bounds['y']
             expect(order_card(page, previous).locator('time')).to_have_attribute('datetime', '2026-10-31')
@@ -309,9 +331,9 @@ def exercise_owner_review(browser, base, smoke, output):
 
             page.keyboard.press('Escape')
             expect(drawer).to_have_count(0)
-            nav.get_by_role('link', name='К закрытию', exact=True).click()
+            section('К закрытию')
             note = 'Перепроверить кромку перед выдачей'
-            return_button = unfinished.get_by_role('button', name='На доработку', exact=True)
+            return_button = unfinished.get_by_role('button', name='Вернуть', exact=True)
             return_button.click()
             unfinished.get_by_role('button', name='Отмена', exact=True).click()
             assert not decision_calls(page, partial)
@@ -352,6 +374,20 @@ def exercise_owner_review(browser, base, smoke, output):
             refresh = drawer.get_by_role('button', name='Обновить сверку', exact=True)
             expect(refresh).to_be_visible()
             expect(close).to_be_disabled()
+            # A missing work row is not a recorded null price, even when the response asks for acknowledgement.
+            page.evaluate("""id => {
+                __garageTest.settlementOrders = { [id]: {
+                    garage_order_financials: { status: 'unpriced', effective_total_kopeks: null, tasks: [] }
+                } };
+            }""", missing)
+            before_retry = page.evaluate("() => __garageCalls.filter(c => c.name === 'garage_review_snapshot').length")
+            refresh.click()
+            page.wait_for_function("n => __garageCalls.filter(c => c.name === 'garage_review_snapshot').length > n",
+                                   arg=before_retry)
+            expect(drawer.get_by_text('Не удалось сверить заказ.', exact=True)).to_be_visible()
+            expect(close).to_be_disabled()
+            expect(drawer.get_by_role('checkbox')).to_have_count(0)
+            page.evaluate("() => { delete __garageTest.settlementOrders; }")
             refresh.click()
             acknowledge = drawer.get_by_role('checkbox')
             expect(acknowledge).to_be_visible()

@@ -12,6 +12,8 @@ def navigate_section(page, name):
 def open_visit(page, order_id):
     card = page.locator(f'[data-vehicle-id="{order_id}"]')
     toggle = card.locator(f'[data-shift-target="{order_id}"]')
+    if not toggle.is_visible() and page.locator('.mechanic-back:visible').count():
+        page.locator('.mechanic-back').click()
     expect(toggle).to_be_visible()
     if toggle.get_attribute('aria-expanded') != 'true':
         toggle.click()
@@ -28,7 +30,10 @@ def check_decision_buttons(page, secondary, primary):
     expect(primary).to_be_focused()
     page.keyboard.press('Shift+Tab')
     expect(secondary).to_be_focused()
-    left, right = secondary.bounding_box(), primary.bounding_box()
+    # Both buttons can be in a dialog's entry animation. Compare the same
+    # layout frame so movement between protocol calls doesn't skew the gap.
+    left, right = secondary.evaluate(
+        '(a, b) => [a,b].map(el => el.getBoundingClientRect().toJSON())', primary.element_handle())
     assert min(left['width'], left['height'], right['width'], right['height']) >= 48, (left, right)
     same_row = abs(left['y'] - right['y']) < 1
     if same_row:

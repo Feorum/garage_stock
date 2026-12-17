@@ -9,7 +9,7 @@ export const valueMetrics = {
   review: 'На проверке',
   closed: 'Закрытые заказы',
   completedWorks: 'Выполнено работ',
-} satisfies Record<DashboardMetric | 'review' | 'unarchived', string>;
+} satisfies Record<Exclude<DashboardMetric, 'visits'> | 'review' | 'unarchived', string>;
 
 export const chartMetrics = { orders: valueMetrics.orders, works: valueMetrics.works };
 export const progressMetrics = { completedWorks: 'Выполнение работ', closed: 'Доля закрытых заказов' };

@@ -1,39 +1,62 @@
 .owner-act-payments .act-payment-filters,
 .owner-act-payments .act-payment-row fieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .75rem;
-  align-items: end;
+  display: flex; flex-wrap: wrap; gap: .75rem; align-items: end;
 }
-.owner-act-payments label {
-  display: grid;
-  gap: .3rem;
-}
+.owner-act-payments label { display: grid; min-width: 0; gap: .35rem; }
 .owner-act-payments select { min-height: 2.75rem; }
-.owner-act-payments .act-payment-summary,
-.owner-act-payments .act-payment-list {
-  display: grid;
-  gap: .5rem;
-  margin: 1rem 0;
+.owner-act-payments .act-payment-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .45rem 1rem;
+  padding: 1rem 1.15rem; background: var(--paper); border: none; font-size: .9rem;
 }
+.act-payment-summary span:first-of-type { font-weight: 720; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.act-payment-summary span + span { grid-column: 1/-1; color: var(--muted); font-size: .84rem; }
+.act-payment-list { margin-top: .75rem; }
 .owner-act-payments .act-payment-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .75rem 1rem;
-  align-items: center;
-  justify-content: space-between;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(11rem,.65fr) minmax(11rem, auto);
+  align-items: center; gap: .75rem 1rem; padding: 1rem 0;
+  border: none; border-bottom: 1px solid var(--line); border-radius: 0;
+  font-size: .875rem; overflow: visible;
 }
-.owner-act-payments .act-payment-row h2 { margin: 0 0 .25rem; }
-.owner-act-payments .act-payment-row form,
-.owner-act-payments .act-payment-row > p { flex: 0 0 100%; }
-.owner-act-payments .act-payment-row fieldset { border: 0; padding: 0; margin: 0; }
-.owner-act-payments .alfort-receipts { display: grid; gap: .75rem; margin-block: 1rem; }
-.owner-act-payments .alfort-receipts h2,
-.owner-act-payments .alfort-receipts h3 { margin: 0; }
-.owner-act-payments .alfort-receipts > button { justify-self: start; }
+.act-payment-row h2 { font-size: 1rem; margin-bottom: .25rem; }
+.act-payment-row time, .act-status { color: var(--muted); }
+.act-payment-row strong { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.act-payment-row > :is(button,span) { justify-self: end; }
+.act-payment-row > span { color: var(--green); }
+.act-status { margin-top: .15rem; }
+.act-status.is-paid { color: var(--green); }
+.act-status.is-unpaid { color: var(--warning); }
+.act-payment-row > form, .act-payment-row > p { grid-column: 1/-1; }
+.act-payment-row fieldset { border: 0; padding: 0; margin: 0; }
+.owner-act-payments .alfort-receipts {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .4rem 1rem; margin: 1.2rem 0;
+  border: 0; border-top: 1px solid var(--line); border-radius: 0; padding-top: 1rem; overflow: visible;
+}
+.alfort-receipts h2 { font-size: 1.15rem; }
+.alfort-receipts :is(form,details,[role]) { grid-column: 1/-1; }
+.alfort-receipts summary { padding-block: .65rem; font-size: .88rem; font-weight: 600; cursor: pointer; }
+.alfort-receipts > button { justify-self: end; }
 .owner-act-payments .alfort-receipts form > fieldset { display: grid; gap: .85rem; border: 0; padding: 0; margin: 0; }
 .owner-act-payments .alfort-receipt-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
 .owner-act-payments .alfort-receipt-choices { max-height: 18rem; overflow: auto; }
 .owner-act-payments .alfort-receipt-choices label { display: flex; gap: .55rem; align-items: start; padding: .35rem 0; }
 .owner-act-payments .alfort-receipt-choices small { display: block; }
 .owner-act-payments .alfort-receipt-history > article { padding-top: .75rem; }
+
+@media (max-width: 780px) {
+  .owner-act-payments .act-payment-filters > label { flex: 1 1 8rem; }
+  .owner-act-payments .act-payment-row { grid-template-columns: 1fr auto; }
+  .act-payment-row > :is(span,button) { justify-self: start; grid-column: 1/-1; }
+  .act-payment-row > div:nth-child(2) { text-align: end; max-width: 11rem; }
+  .owner-act-payments .act-payment-summary { grid-template-columns: 1fr; }
+}
+@media (max-width: 535px) {
+  .owner-act-payments .alfort-receipts { grid-template-columns: 1fr; gap: .7rem; }
+  .alfort-receipts > button { justify-self: stretch; }
+  .owner-act-payments .act-payment-row { gap: .55rem; }
+  .act-payment-row > div:nth-child(2) { max-width: 8rem; }
+  .act-payment-row > button { justify-self: stretch; }
+}
+@media (max-width: 365px) {
+  .owner-act-payments .act-payment-row { grid-template-columns: 1fr; }
+  .act-payment-row > div:nth-child(2) { max-width: none; text-align: start; }
+}

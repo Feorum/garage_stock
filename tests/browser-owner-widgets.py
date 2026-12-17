@@ -96,6 +96,8 @@ def widget_tests(browser, base):
 
     page.evaluate("location.hash = '#orders'")
     all_orders = page.get_by_role('region', name='Сводка по всем заказам', exact=True)
+    expect(all_orders).to_have_count(0)
+    page.get_by_role('button', name='Сводка заказов', exact=True).click()
     expect_cards(all_orders, ['Всего заказов', 'Активные заказы', 'На проверке', 'Закрытые заказы'])
     expect(all_orders.locator('.dash-metric-result strong')).to_have_text(['2', '1', '0', '1'])
     expect(all_orders.get_by_role('button', name='Текущая неделя')).to_have_count(0)
@@ -119,6 +121,7 @@ def widget_tests(browser, base):
     save_editor(dialog)
     expect_cards(summary, ['Только здесь'])
     page.reload()
+    page.get_by_role('button', name='Сводка заказов', exact=True).click()
     expect_cards(summary, ['Только здесь'])
     page.get_by_role('link', name='Основная', exact=True).click()
     expect_cards(all_orders, ['Всего заказов', 'Активные заказы', 'На проверке', 'Закрытые заказы', 'Прогресс журнала'])
