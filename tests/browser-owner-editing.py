@@ -55,6 +55,11 @@ def expand(page, selector):
     expect(panel).to_be_visible()
     return panel
 
+def add_work(page, code):
+    page.get_by_role('button', name='Добавить', exact=True).click()
+    page.locator(f'#owner-work-catalogue button[data-work-code="{code}"]').click()
+
+
 def finish(context, errors, live):
     assert not errors, errors
     assert not live, live
@@ -183,11 +188,12 @@ def run(args):
             expect(card.get_by_text('Текст таблицы изменился после проверки владельцем. Выбранные работы сохранены.', exact=True)).to_be_visible()
             detail = card.locator('.owner-order-detail')
             expect(detail).not_to_contain_text(existing['order_number'])
-            expect(detail.locator('.owner-board-phase')).to_have_text('В работе')
+            expect(detail.locator('.owner-visit-heading .visit-status')).to_have_text('В работе')
             expect(detail.get_by_text('Исходная заявка менеджера', exact=False)).to_have_count(0)
             expect(detail.get_by_role('button', name='К списку заказов', exact=True)).to_have_count(0)
             drawer = page.get_by_role('dialog', name='Карточка заказа')
             expect(drawer.get_by_role('button', name='К списку заказов', exact=True)).to_be_visible()
+            detail.get_by_text('Другие действия', exact=True).click()
             cancel = detail.locator('footer').get_by_role('button', name='Отменить заказ', exact=True)
             expect(cancel).to_be_visible()
             expect(detail.get_by_role('button', name='Изменить стоимость', exact=True)).to_have_count(0)
@@ -198,12 +204,24 @@ def run(args):
             detail.get_by_role('button', name='Изменить заказ', exact=True).click()
             expect(page.locator('.new-order-form')).to_be_visible()
             expect(page.get_by_role('combobox', name='Группа автомобилей', exact=True)).to_be_disabled()
-            expect(page.locator('#new-work-W19')).to_be_checked()
-            expect(page.locator('#new-work-W19')).to_be_disabled()
+            protected_row = page.locator('.owner-edit-selected li').filter(has=page.locator('#new-work-W19'))
+            expect(protected_row).to_be_visible()
+            expect(protected_row.get_by_role('button', name='Убрать работу')).to_have_count(0)
             expect(page.get_by_role('combobox', name='Светопропускание', exact=True)).to_have_value('15')
             expect(page.get_by_role('combobox', name='Светопропускание', exact=True)).to_be_disabled()
-            page.locator('#new-work-W09').check()
+            expect(page.locator('#owner-work-catalogue')).to_be_hidden()
             page.get_by_label('Цвет (необязательно)', exact=True).fill('Blue')
+            add_work(page, 'W09')
+            expect(page.get_by_label('Цвет (необязательно)', exact=True)).to_have_value('Blue')
+            prompts = []
+            def preserve_draft(dialog):
+                prompts.append(dialog.message)
+                dialog.dismiss()
+            page.once('dialog', preserve_draft)
+            page.get_by_role('button', name='Обзор', exact=True).click()
+            assert len(prompts) == 1 and 'несохранённые изменения' in prompts[0], prompts
+            expect(page.locator('#new-work-W09')).to_be_visible()
+            expect(page.get_by_label('Цвет (необязательно)', exact=True)).to_have_value('Blue')
             page.get_by_role('button', name='Сохранить изменения', exact=True).click()
             expect(page.get_by_text('Заказ обновлён. Выбранные работы сохранятся при последующих изменениях таблицы.', exact=True)).to_be_visible()
             expect(page.locator('.new-order-form')).to_have_count(0)
@@ -236,6 +254,10 @@ def run(args):
             passed.append('stale Owner edit preserves draft and merges independent field edits against current version')
             finish(context, errors, live)
 
+            check_custom_price_and_close(browser, base)
+            passed.append('custom work and agreed prices persist, with accruals and separate payouts through close')
+            check_alfort_source_reconciliation(browser, base)
+            passed.append('ALFORT changes require explicit review and a missing or ambiguous import preserves the saved visit')
             check_running_edit_conflict(browser, base)
             passed.append('a conflict keeps work started during editing and lets the Owner choose a conflicting field')
             check_new_work_conflict(browser, base)
@@ -370,7 +392,8 @@ def run(args):
                 smoke.ready(page, 'Test Owner' if role == 'admin' else 'Test Mechanic')
                 card = (expand(page, f'[data-order-id="{current["id"]}"]') if role == 'admin'
                         else open_visit(page, current['id']))
-                expect(card.get_by_role('region', name='Комментарий к Заказу')).to_contain_text(current['manager_comment'])
+                manager_comment_label = 'Комментарий менеджера' if role == 'admin' else 'Комментарий к Заказу'
+                expect(card.get_by_role('region', name=manager_comment_label)).to_contain_text(current['manager_comment'])
                 assert card.locator('b').filter(has_text='Plain text').count() == 0
                 page.evaluate("__garageOrderState.orders[0].manager_comment = 'New Manager detail after Owner review'; __garageOrderState.orders[0].manager_comment_updated_at = '2026-11-15T12:15:00Z'")
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -410,15 +433,142 @@ def run(args):
     (args.output / 'owner-editing-result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,indent=2))
 
+def check_alfort_source_reconciliation(browser, base):
+    current = order(205)
+    current['vin'] = 'SYNTHVINDEMO00064'
+    linked = intake(205)
+    original = {**linked['original'], 'profile': 'alfort_v1', 'vin': current['vin'], 'location': 'Пост 2'}
+    linked.update(order_id=current['id'], status='owner_managed', owner_managed=True, original=original,
+                  latest=original, observations=[{'row_number': 205, 'raw': original}])
+    current['alfort_source'] = original
+    context, page, errors, live = smoke.new_page(browser, {'orders': [current], 'managerIntakes': [linked]})
+    try:
+        page.goto(base + '/index.html#orders/' + current['id'])
+        card = page.get_by_role('dialog', name='Карточка заказа')
+        header = card.locator('.owner-visit-heading')
+        expect(header).to_contain_text('VIN …0064')
+        expect(header).to_contain_text('Пост 2')
+        expect(header).not_to_contain_text(current['vin'])
+        card.get_by_role('button', name='Изменить заказ', exact=True).click()
+        car = card.get_by_label('Автомобиль', exact=True)
+        car.fill('Draft vehicle saved after checking source')
+        alerts = []
+        def keep_editing(dialog):
+            alerts.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog', keep_editing)
+        page.keyboard.press('Escape')
+        assert len(alerts) == 1 and 'несохранённые изменения' in alerts[0], alerts
+        expect(car).to_have_value('Draft vehicle saved after checking source')
+        page.evaluate("""() => {
+            const row = __garageOrderState.managerIntakes[0];
+            row.latest = {...row.latest, notes: 'Новый комментарий из GPT ALFORT'};
+            row.observations = [{row_number:205,raw:row.latest}];
+            row.source_changed = true;
+            row.version++;
+        }""")
+        save = card.get_by_role('button', name='Сохранить изменения', exact=True)
+        save.click()
+        conflict = card.locator('.ledger-conflict')
+        expect(conflict).to_contain_text('Заявка GPT ALFORT изменилась')
+        expect(car).to_have_value('Draft vehicle saved after checking source')
+        expect(save).to_be_disabled()
+        assert not calls(page, 'garage_save_team_order')
+        conflict.get_by_text('Данные GPT ALFORT', exact=True).click()
+        expect(conflict.get_by_text('Новый комментарий из GPT ALFORT', exact=True)).to_be_visible()
+        conflict.get_by_role('button', name='Применить к актуальной версии').click()
+        save.click()
+        expect(car).to_have_count(0)
+        expect(card.get_by_role('heading', name='Draft vehicle saved after checking source')).to_be_visible()
+        assert len(calls(page, 'garage_save_team_order')) == 1
+        page.evaluate("""() => {
+            const order = __garageOrderState.orders[0];
+            const row = __garageOrderState.managerIntakes[0];
+            order.source_missing = row.source_missing = true;
+            order.alfort_source_ambiguous = true;
+            order.source_changed = row.source_changed = true;
+            row.row_numbers = [205, 206];
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        expect(card.get_by_text('Строки больше нет в подключённой таблице.', exact=False)).to_be_visible()
+        expect(card.get_by_text('Для заказа найдено несколько строк GPT ALFORT.', exact=False)).to_be_visible()
+        expect(header).to_contain_text('Место не указано')
+        expect(card.get_by_role('region', name='Состав заказа')).to_contain_text(current['tasks'][0]['work_name'])
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
+def check_custom_price_and_close(browser, base):
+    order_id = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000230'
+    record = {'id': order_id, 'version': 1, 'vehicle': 'Synthetic custom visit', 'status': 'open',
+              'visit_date': '2026-12-22', 'services': '', 'customer_price_mode': 'works', 'customer_kopeks': 35000,
+              'payments': [{'name': 'Synthetic contractor', 'kopeks': 1500}], 'allocations': [],
+              'works': [{'id': 'bbbbbbbb-bbbb-4bbb-8bbb-000000000231', 'name': 'Бампер', 'kind': 'work',
+                         'wrapping': False, 'price_kopeks': 35000,
+                         'payments': [{'mechanic_id': ME, 'name': 'Test Mechanic', 'kopeks': 4000}]}]}
+    transactions = []
+
+    def rpc(method, args):
+        if method == 'garage_custom_orders':
+            data = record if args.get('p_order_id') else [record]
+        elif method == 'garage_save_custom_order':
+            assert args['p_order_id'] == order_id and args['p_expected_version'] == record['version']
+            assert args['p_request_id']
+            transactions.append(args)
+            record.update(args['p_order'], version=record['version'] + 1)
+            data = record
+        elif method == 'garage_owner_order_note':
+            data = {'note': '', 'version': 0}
+        elif method == 'garage_staff':
+            data = [{'id': ME, 'name': 'Test Mechanic'}]
+        else:
+            data = [] if method != 'garage_owner_gift_offer' else None
+        return {'data': data, 'error': None}
+
+    context, page, errors, live = smoke.new_page(browser, {})
+    try:
+        page.expose_function('__garageRpcFixture', rpc)
+        page.goto(base + '/index.html#orders/custom-' + order_id)
+        card = page.get_by_role('dialog', name='Карточка заказа')
+        card.get_by_role('button', name='Цены', exact=True).click()
+        prices = card.get_by_role('complementary', name='Сводка стоимости')
+        expect(prices.get_by_label('Способ расчёта')).to_have_value('works')
+        card.get_by_label('Цена · Бампер').fill('365,12')
+        expect(prices.locator('.visit-price-total')).to_contain_text('365,12')
+        prices.get_by_label('Способ расчёта').select_option('manual')
+        prices.get_by_label('Сумма для клиента, BYN').fill('430,25')
+        card.get_by_role('button', name='Сохранить заказ', exact=True).click()
+        expect(card.get_by_text('Кастомный заказ сохранён.', exact=True)).to_be_visible()
+        assert record['customer_kopeks'] == 43025 and record['works'][0]['price_kopeks'] == 36512
+        page.reload()
+        card.get_by_role('button', name='Цены', exact=True).click()
+        expect(prices.get_by_label('Способ расчёта')).to_have_value('manual')
+        expect(prices.get_by_label('Сумма для клиента, BYN')).to_have_value('430,25')
+        card.get_by_role('button', name='Оплата механиков', exact=True).click()
+        expect(card.get_by_label('Сумма начисления, BYN')).to_have_value('40,00')
+        expect(card.get_by_label('Имя исполнителя 1')).to_have_value('Synthetic contractor')
+        card.get_by_role('button', name='Обзор', exact=True).click()
+        card.get_by_role('button', name='Принять и закрыть заказ', exact=True).click()
+        expect(card.locator('.owner-visit-heading .visit-status')).to_have_text('Закрыт')
+        assert record['status'] == 'closed' and len(transactions) == 2
+        assert record['payments'] == [{'name': 'Synthetic contractor', 'kopeks': 1500}]
+        card.get_by_role('button', name='Оплата механиков', exact=True).click()
+        expect(card.get_by_role('link', name='Открыть отчёт')).to_have_attribute('href', '#reports?visit=custom-' + order_id)
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
 def check_running_edit_conflict(browser, base):
     existing = order(181)
     context, page, errors, live = smoke.new_page(browser, {'orders': [existing]})
     page.goto(base + '/index.html#orders')
     smoke.ready(page, 'Test Owner')
     expand(page, '[data-order-id]').get_by_role('button', name='Изменить заказ', exact=True).click()
-    page.locator('#new-work-W09').check()
-    page.locator('#new-work-W03').check()
-    expect(page.locator('#new-work-W01')).not_to_be_checked()
+    add_work(page, 'W09')
+    add_work(page, 'W03')
+    expect(page.locator('#new-work-W01')).to_have_count(0)
     page.get_by_label('Цвет (необязательно)', exact=True).fill('Local')
     page.evaluate("""() => {
         const order = __garageOrderState.orders[0];
@@ -433,11 +583,11 @@ def check_running_edit_conflict(browser, base):
     expect(conflict.locator('select')).to_have_value('remote')
     conflict.locator('select').select_option('mine')
     conflict.get_by_role('button', name='Применить к актуальной версии').click()
-    expect(page.locator('#new-work-W01')).to_be_checked()
-    expect(page.locator('#new-work-W01')).to_be_disabled()
-    expect(page.locator('#new-work-W03')).not_to_be_checked()
-    expect(page.locator('#new-work-W03')).to_be_disabled()
-    expect(page.locator('#new-work-W09')).to_be_checked()
+    existing_hood = page.locator('.owner-edit-selected li').filter(has=page.locator('#new-work-W01'))
+    expect(existing_hood).to_be_visible()
+    expect(existing_hood.get_by_role('button', name='Убрать работу')).to_have_count(0)
+    expect(page.locator('#new-work-W03')).to_have_count(0)
+    expect(page.locator('#new-work-W09')).to_be_visible()
     save.click()
     expect(page.locator('.new-order-form')).to_have_count(0)
     first, retry = [call['args'] for call in calls(page, 'garage_save_team_order')]
@@ -464,14 +614,14 @@ def check_new_work_conflict(browser, base):
     save = page.get_by_role('button', name='Сохранить изменения', exact=True)
     save.click()
     page.get_by_role('button', name='Применить к актуальной версии').click()
-    added = page.locator('#new-work-W05')
-    expect(added).to_be_checked()
-    expect(added).to_be_enabled()
+    added = page.locator('.owner-edit-selected li').filter(has=page.locator('#new-work-W05'))
+    expect(added).to_be_visible()
+    expect(added.get_by_role('button', name='Убрать работу')).to_be_enabled()
     save.click()
     expect(page.locator('.new-order-form [role=alert]')).to_contain_text('крылья целиком')
     assert len(calls(page, 'garage_save_team_order')) == 1
-    added.uncheck()
-    expect(added).to_be_disabled()
+    added.get_by_role('button', name='Убрать работу').click()
+    expect(added).to_have_count(0)
     save.click()
     expect(page.locator('.new-order-form')).to_have_count(0)
     retry = calls(page, 'garage_save_team_order')[-1]['args']
@@ -543,7 +693,7 @@ def check_gift_conflict(browser, base):
         save.click()
         form.get_by_role('button', name='Применить к актуальной версии').click()
         if case == 'lost_offer':
-            expect(page.locator('#new-work-W09')).not_to_be_checked()
+            expect(page.locator('#new-work-W09')).to_have_count(0)
         else:
             expect(save).to_be_disabled()
             form.evaluate('(element) => element.requestSubmit()')
@@ -593,9 +743,9 @@ def check_incompatible_gift(browser, base):
     if offer.is_visible():
         offer.click()
         page.get_by_role('button', name='Добавить подарок', exact=True).click()
-    expect(page.locator('#new-work-W01')).to_be_checked()
+    expect(page.locator('#new-work-W01')).to_be_visible()
     expect(offer).to_have_count(0)
-    page.locator('#new-work-W09').check()
+    add_work(page, 'W09')
     expect(offer).to_have_count(0)
     form.get_by_role('button', name='Сохранить изменения', exact=True).click()
     expect(form).to_have_count(0)

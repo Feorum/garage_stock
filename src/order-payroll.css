@@ -17,3 +17,36 @@
 .payroll-role input[type=checkbox] { width: auto; flex-shrink: 0; margin: 0; }
 .payroll-rates { align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); padding: .5rem 0; border: 0; }
 .payroll-rate-history { margin-block: .5rem; }
+.owner-visit-card .order-payroll { border: 0; padding: 0; display: grid; gap: .75rem; }
+.payroll-people { border: 1px solid var(--line); border-radius: .85rem; overflow: hidden; background: var(--surface); }
+.payroll-person-columns, .payroll-people .payroll-amounts > div {
+  padding: .65rem .85rem; border-bottom: 1px solid var(--line);
+}
+.payroll-person-columns {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: .5rem;
+  font-size: .79rem; font-weight: 680; color: var(--muted); background: var(--surface-raised);
+}
+.payroll-person-columns.with-stages { grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, .66fr)) minmax(5rem, auto); }
+.payroll-person-columns span:not(:first-child) { text-align: center; }
+.payroll-people .payroll-amounts > div { background: var(--surface); overflow-wrap: anywhere; min-height: 3.5rem; }
+.payroll-people .payroll-amounts > div:last-child { border-bottom: 0; }
+.payroll-people .payroll-amounts > div.payroll-people-total { font-weight: 750; background: var(--surface-raised); }
+.payroll-people .payroll-amounts .payroll-amount-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: center; gap: .5rem; }
+.payroll-people .payroll-amount-row:not(.is-editing) dd:has(.payroll-split-amounts) {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(5rem, auto); align-items: center; gap: .35rem;
+}
+.payroll-split-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; text-align: center; font-size: .84rem; }
+.payroll-people .payroll-amount-row small { grid-column: 1/-1; }
+.payroll-amount-row .money-row-value { display: inline-flex; gap: .35rem; align-items: center; font-variant-numeric: tabular-nums; justify-self: end; }
+.payroll-fund .payroll-amount-row.is-editing { grid-template-columns: 1fr; }
+.payroll-fund .payroll-amount-row small { display: block; color: var(--muted); font-weight: 500; }
+.payroll-stage-shares { display: grid; gap: .65rem; }
+.payroll-stage-shares td span { display: block; }
+@container owner-visit (max-width: 34rem) {
+  .payroll-person-columns.with-stages { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+  .payroll-person-columns.with-stages span:nth-child(n + 2):nth-child(-n + 4) { display: none; }
+  .payroll-people .payroll-amount-row:not(.is-editing) dd:has(.payroll-split-amounts) { grid-template-columns: minmax(0, 1fr); }
+  .payroll-split-amounts { text-align: end; }
+  .payroll-split-amounts .sr-only { position: static; clip-path: none; clip: auto; width: auto; height: auto; margin: 0; overflow: visible; white-space: normal; }
+}
+.payroll-calculation .owner-visit-aside .visit-value-list > div:not(.payroll-amount-row) dd { flex-shrink: 0; max-width: 55%; overflow-wrap: break-word; }

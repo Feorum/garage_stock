@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { ArrowUpRight, CircleCheck, FileText, LockKeyhole, Pencil } from 'lucide-preact';
+import { paymentChannels, paymentStatuses, type ActPayment } from './act-payment-model.js';
+import { formatOrderDay } from './order-calendar';
+import { maskedVin } from './dashboard-order-table';
+import { scopedReport } from './owner-order-frame';
+import { Status } from './interface';
+import { useOwnerData } from './owner-data';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { read, type Money, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
 import { actVehicleName } from './vehicle-models';
@@ -21,6 +28,36 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [retryReason, setRetryReason] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [payment, setPayment] = useState<ActPayment | null>(null);
+  const [paymentFailed, setPaymentFailed] = useState(false);
+  const { financeChanges } = useOwnerData();
+  const issued = !!record?.number;
+  useEffect(() => {
+    if (!issued) return;
+    let active = true;
+    let generation = 0;
+    async function update() {
+      const current = ++generation;
+      try {
+        const rows = await read<ActPayment[]>(client, 'garage_act_payments');
+        if (active && current === generation) {
+          setPayment(rows.find(row => row.order_id === order.id && row.number === record?.number) || null);
+          setPaymentFailed(false);
+        }
+      } catch {
+        if (active && current === generation) { setPayment(null); setPaymentFailed(true); }
+      }
+    }
+    financeChanges.addEventListener('payment', update);
+    financeChanges.addEventListener('receipts', update);
+    void update();
+    return () => {
+      active = false;
+      financeChanges.removeEventListener('payment', update);
+      financeChanges.removeEventListener('receipts', update);
+    };
+  }, [client, issued, record?.number, order.id, financeChanges]);
   const alive = useRef(false);
   const sending = useRef(false);
   const firstField = useRef<HTMLInputElement>(null);
@@ -66,14 +103,17 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     return () => { alive.current = false; };
   }, [client, order.id]);
   useLayoutEffect(() => {
-    firstField.current?.focus({ preventScroll: true });
-  }, [record]);
+    if (!issued || detailsOpen) firstField.current?.focus({ preventScroll: true });
+  }, [record, issued, detailsOpen]);
 
   const { quote, layout, agreed, jobs, groups, unpriced, totalKopeks, inconsistent } = actPreview(order, record, price);
   const month = fields?.actDate.slice(5, 7) || '';
   const serial = fields?.number.split('/')[0] ?? '';
   const mismatch = Boolean(record?.number && record.number.split('/')[1] !== month);
-  const canDownload = Boolean(price && quote && totalKopeks !== null && !inconsistent && !mismatch);
+  const verifiedIssuedTotal = !issued || (payment?.amount_kopeks == null
+    ? !!record?.pricing_snapshot
+    : payment.amount_kopeks === totalKopeks);
+  const canDownload = Boolean(price && quote && totalKopeks !== null && !inconsistent && !mismatch && verifiedIssuedTotal);
 
   function field(key: keyof ActFields, value: string) {
     setFields(current => current && { ...current, [key]: value });
@@ -138,15 +178,22 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     }
   }
 
-  return <form onSubmit={submit} class="act-form" aria-labelledby="owner-act-heading">
-    <h3 id="owner-act-heading">Акт выполненных работ</h3>
+  return <div class="owner-visit-split">
+    <form onSubmit={submit} class="act-form owner-visit-box" aria-label="Акт выполненных работ">
+    <header class="order-scope-heading">
+      <h3>{record?.number ? 'Акт № ' + record.number : 'Акт выполненных работ'}</h3>
+      {issued && <Status tone="ready" icon={CircleCheck}>Выдан</Status>}
+    </header>
+    {issued && record?.act_date && <time class="muted" dateTime={record.act_date}>от {formatOrderDay(record.act_date)}</time>}
     {record && fields && <>
       <dl class="act-parties">
+        <div><dt>Автомобиль</dt><dd>{order.vehicle}</dd></div>
+        {record.vin && <div><dt>VIN</dt><dd>{maskedVin(record.vin).replace(/^VIN /, '')}</dd></div>}
         <div><dt>Заказчик</dt><dd>{record.customer_name}</dd></div>
         <div><dt>Исполнитель</dt><dd>{record.contractor_name}</dd></div>
       </dl>
       <fieldset disabled={busy || Boolean(retryReason)}>
-        <div class="act-fields">
+        {(!issued || detailsOpen) && <div class="act-fields">
           <label>Номер акта
             {record.number ? <input ref={firstField} value={record.number} readOnly /> :
               <span class="act-serial"><input ref={firstField} type="text" aria-label="Номер акта" inputMode="numeric" maxLength={15} pattern="[1-9][0-9]{0,14}" required
@@ -160,26 +207,49 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
             onInput={e => field('contractDate', e.currentTarget.value)} /></label>
           <label>VIN для акта<input type="text" maxLength={40} required value={fields.vin}
             onInput={e => field('vin', e.currentTarget.value)} /></label>
-        </div>
-        {jobs.length > 0 && <ul aria-label="Работы в акте">
-          {groups.map(group => <li key={group.label}>{group.label}
-            {layout === 'grouped' && group.kopeks != null && <>: <strong>{money(group.kopeks)}</strong></>}
+        </div>}
+        {jobs.length > 0 && <ul class="act-work-list" aria-label="Работы в акте" role="list">
+          {groups.map(group => <li key={group.label}><span>{group.label}</span>
+            {(layout === 'grouped' || layout === 'weighted') && group.kopeks != null && (!issued || record.pricing_snapshot)
+              && <strong>{money(group.kopeks)}</strong>}
           </li>)}
         </ul>}
         {mismatch && <p role="alert">Месяц даты должен совпадать с месяцем сохранённого номера акта.</p>}
         {unpriced.length > 0 && <p role="alert">В разделе «Цены» укажите цену для клиента: {unpriced.map(job => job.name).join(', ')}.</p>}
         {inconsistent && <p role="alert">Суммы выполненных работ не совпадают с итогом заказа. Проверьте цены в разделе «Цены».</p>}
         {!jobs.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
-        {totalKopeks !== null && <p>Итого по акту <strong>{money(totalKopeks)}</strong></p>}
+        {issued ? <p class="act-preview-total">Сумма при выдаче <strong>{payment?.amount_kopeks != null
+          ? money(payment.amount_kopeks) : record.pricing_snapshot && totalKopeks !== null ? money(totalKopeks) : 'Неизвестна'}</strong></p>
+          : totalKopeks !== null && <p class="act-preview-total">Итого по акту <strong>{money(totalKopeks)}</strong></p>}
       </fieldset>
     </>}
     {message && <p role="alert">{message}</p>}
     {busy && <p role="status">{sending.current ? 'Готовим документ…' : 'Загружаем реквизиты…'}</p>}
     <div class="button-row">
       <button class="button" type="button" disabled={sending.current} onClick={() => close()}>Закрыть</button>
+      {issued && !detailsOpen && <button class="button" type="button" disabled={busy} onClick={() => setDetailsOpen(true)}>
+        <Pencil size={15} aria-hidden="true" />Реквизиты
+      </button>}
       {retryReason ? <button class="button" type="button" disabled={busy} onClick={() => void load(retryReason)}>Повторить загрузку</button>
         : record && <button type="submit" class="button button-primary"
-            disabled={busy || !canDownload}>Скачать Word</button>}
+            disabled={busy || !canDownload}><FileText size={15} aria-hidden="true" />Скачать Word</button>}
     </div>
-  </form>;
+  </form>
+  <aside class="owner-visit-aside" aria-label="Оплата документа">
+    {issued && <section class="owner-visit-box">
+      <h3>Оплата акта</h3>
+      {payment ? <dl class="visit-value-list">
+        <div><dt>Отметка</dt><dd><Status tone={payment.status === 'paid' ? 'ready' : 'neutral'}
+          icon={payment.status === 'paid' ? CircleCheck : undefined}>{paymentStatuses[payment.status]}</Status></dd></div>
+        <div><dt>Способ</dt><dd>{paymentChannels[payment.channel]}</dd></div>
+      </dl> : <p>{paymentFailed ? 'Не удалось загрузить отметку об оплате.' : 'Отметка об оплате недоступна.'}</p>}
+      <a class="visit-text-action" href={scopedReport(order.id)}>Показать в отчёте <ArrowUpRight size={15} aria-hidden="true" /></a>
+    </section>}
+    {issued && <p class="act-frozen-note">
+      <LockKeyhole size={17} aria-hidden="true" />{verifiedIssuedTotal
+        ? 'Номер и сумма акта сохранены при выдаче. Исправление реквизитов их не меняет.'
+        : 'Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.'}
+    </p>}
+  </aside>
+  </div>;
 }

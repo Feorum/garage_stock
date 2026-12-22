@@ -69,11 +69,14 @@ def exercise(browser, base):
     try:
         page.expose_function('__garageRpcFixture', fixture.rpc)
         page.goto(base + '/index.html#orders/film-order')
-        page.get_by_role('button', name='Цены', exact=True).click()
-        film = page.locator('details').filter(has=page.locator('summary', has_text='Расход на плёнку'))
-        summary = film.locator('summary', has_text='Расход на плёнку')
-        expect(summary).to_be_visible()
+        expect(page.get_by_role('button', name='Обзор', exact=True)).to_be_visible()
         assert fixture.reads == 0
+        page.get_by_role('button', name='Цены', exact=True).click()
+        group = page.get_by_role('region', name='Расход на плёнку', exact=True)
+        film = group.locator('#owner-film-fields')
+        summary = group.get_by_role('button', name='Изменить', exact=True)
+        expect(summary).to_be_visible()
+        expect(page.locator('.owner-film-snapshot')).to_be_visible()
         summary.click()
         mode = film.get_by_label('Учитывать расход')
         order_amount = film.get_by_label('Плёнка на заказ, BYN')
@@ -90,6 +93,7 @@ def exercise(browser, base):
         expect(order_amount).to_have_value('90,00')
         assert fixture.saves[-1]['p_amount_kopeks'] == 9000 and fixture.saves[-1]['p_works'] == {}
         mode.select_option('works')
+        expect(film.get_by_text('При сохранении новая разбивка заменит расход за весь заказ.', exact=True)).to_be_visible()
         hood, mirrors = (film.get_by_label(f'Плёнка · {work}, BYN') for work in ('Капот', 'Зеркала'))
         hood.fill('30.75')
         expect(film.locator('output').first).to_have_text(re.compile(r'5,13\s*%'))

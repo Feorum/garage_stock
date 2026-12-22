@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
 import { menuEntry, type MenuEntry } from './owner-menu-route';
+import { mayLeaveOwnerOrderDraft } from './owner-order-draft-guard';
 import type { Navigate, Profile } from './workspace-types';
 
 interface DrawerEntry {
@@ -31,6 +32,7 @@ export function useWorkspaceRoute(role: Profile['role']) {
   const entry = useRef<DrawerEntry>({ session, origin: '#orders', depth: 0 });
   const closing = useRef<'drawer' | 'menu' | 'parent' | null>(null);
   const positions = useRef(new Map<string, number>());
+  const allowedNext = useRef<string>();
 
   const navigate: Navigate = (section, recordId, replace = false) => {
     const prior = resolveRoute(role, current.current);
@@ -42,6 +44,10 @@ export function useWorkspaceRoute(role: Profile['role']) {
     }
     const query = role === 'mechanic' && prior.query ? '?' + prior.query : '';
     const next = '#' + section + (recordId ? '/' + encodeURIComponent(recordId) : '') + query;
+    if (role === 'admin' && current.current !== next && isOwnerOrderDetail(prior.id, prior.record)) {
+      if (!mayLeaveOwnerOrderDraft()) return;
+      allowedNext.current = next;
+    }
     if (role === 'admin' && prior.id === 'orders' && ['new', 'custom-new'].includes(prior.record || '')
         && isOwnerOrderDetail(section, recordId)) savedFromEditor.current = next;
     if (replace) location.replace(next);
@@ -69,6 +75,15 @@ export function useWorkspaceRoute(role: Profile['role']) {
     function readHash(event: Event) {
       const from = current.current;
       const next = currentHash();
+      const leaving = resolveRoute(role, from);
+      if (role === 'admin' && from !== next && isOwnerOrderDetail(leaving.id, leaving.record)
+        && closing.current !== 'drawer' && allowedNext.current !== next && !mayLeaveOwnerOrderDraft()) {
+        // A browser Back has already moved the history pointer. Recreate this
+        // editor entry so Cancel leaves the draft and its original exit intact.
+        history.pushState({ garageWorkspace: session, garageDrawer: entry.current }, '', from);
+        return;
+      }
+      allowedNext.current = undefined;
       const workspacePop = role === 'admin' && event.type === 'popstate' && history.state?.garageWorkspace === session;
       const active = menu.current;
       // Only a direct menu starts at depth zero. Close replaces its root with
@@ -133,6 +148,7 @@ export function useWorkspaceRoute(role: Profile['role']) {
 
   function dismiss() {
     if (closing.current) return;
+    if (role === 'admin' && !mayLeaveOwnerOrderDraft()) return;
     if (entry.current.depth) {
       closing.current = 'drawer';
       history.go(-entry.current.depth);

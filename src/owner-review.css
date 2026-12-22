@@ -80,10 +80,10 @@
 /* The queue compares the same three columns across handoffs. */
 .owner-attention-group > h2 { font-size: 1.18rem; padding-block: .45rem; }
 .owner-attention-group > h2 > span { color: var(--muted); font-size: .9rem; font-weight: 600; }
-.owner-attention-group .owner-board-list { gap: 0; border-top: 1px solid var(--line); }
+.owner-attention-group .owner-board-list { gap: .65rem; }
 .owner-attention .owner-review-card {
-  display: grid; align-items: start; gap: .75rem; min-width: 0; padding-block: 1rem;
-  border: none; border-bottom: 1px solid var(--line); border-radius: 0; overflow: visible;
+  display: grid; align-items: start; gap: .75rem; min-width: 0; padding: 1rem var(--gap-card);
+  border: 1px solid var(--line); border-radius: .8rem; background: var(--surface);
 }
 .owner-review-card.order-weekday::before { content: none; }
 .owner-review-card .owner-review-title, .owner-review-card .owner-review-jobs { padding: 0; }

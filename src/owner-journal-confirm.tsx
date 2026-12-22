@@ -1,0 +1,208 @@
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { useSyncExternalStore } from 'preact/compat';
+import { ArrowRight, Check, History } from 'lucide-preact';
+import { paymentChannels, paymentStatuses } from './act-payment-model.js';
+import { useOwnerData } from './owner-data';
+import { date, money } from './pay-model';
+import { formatOrderDay } from './order-calendar';
+import { fetchDetail, inspectChange, journalError } from './owner-journal-data';
+import { actionLabels, asCents, display, journalKinds, monthLabel, type Audit, type Change, type Draft,
+  type HistoricData, type Preview } from './owner-journal-model';
+import { Empty, Pair, methods, type Controls } from './owner-journal-ui';
+
+const labels: Record<string,string> = {
+  ...paymentStatuses, ...paymentChannels, ...methods, ...journalKinds,
+  order:'За автомобиль',works:'По работам',payments:'Отдельные суммы',allocations:'Распределение',
+};
+const values:Record<string,string> = {
+  amount_kopeks:'Сумма',revenue_kopeks:'Выручка',consumables_kopeks:'Расходники',labor_kopeks:'Труд',
+  rent_kopeks:'Аренда',other_kopeks:'Прочее',tint_kopeks:'Тонировка',result_kopeks:'Итог визита',paid_kopeks:'Выдано или оплачено',
+  total_kopeks:'Начислено за автомобиль',
+};
+function badge(value: unknown) {
+  return typeof value==='string'?labels[value]||value:'';
+}
+function recordText(row: HistoricData) {
+  if(!row)return 'Нет записи';
+  const lines=[
+    row.title,row.source,row.vehicle,row.work_name,row.payee,row.number?'Акт '+row.number:null,
+    row.kind&&badge(row.kind),row.mode&&badge(row.mode),
+    row.moved_on||row.received_on||row.work_date||row.period_start
+      ?formatOrderDay(String(row.moved_on||row.received_on||row.work_date||row.period_start)):null,
+    row.method&&badge(row.method),row.channel&&paymentChannels[row.channel as keyof typeof paymentChannels],
+    row.status&&paymentStatuses[row.status as keyof typeof paymentStatuses],
+    row.note,row.tint_payee,row.field&&badge(row.field),
+  ].filter(x=>typeof x==='string'&&x).map(String);
+  for(const [key,title] of Object.entries(values)){
+    if(key in row&&!(key==='amount_kopeks'&&row.kind==='mechanic_unpaid')){
+      lines.push((key==='amount_kopeks'?'':title+' · ')+display(row[key],'Не указано'));
+    }
+  }
+  if('payments_complete' in row)lines.push(row.payments_complete?'Платежи сверены':'Нужна сверка платежей');
+  if(Array.isArray(row.lines))for(const item of row.lines) {
+    if(item.number)lines.push('№ '+item.number+' · '+display(item.amount_kopeks));
+    else if(row.mode==='works')lines.push(item.name+' · '+display(item.amount_kopeks,'Не указано'));
+  }
+  if(Array.isArray(row.shares))for(const share of row.shares)lines.push(share.name+' · '+display(share.kopeks));
+  if(row.voided_at||row.cancelled)lines.push('Отменено');
+  return lines.join(' · ') || 'Нет данных';
+}
+function ChangeCard({label,entry}: {label:string;entry:HistoricData}) {
+  return <div class="jr-change"><span>{label}</span><p>{recordText(entry)}</p></div>;
+}
+function balance(value:string|null) {
+  const num=asCents(value);
+  return num!=null&&num<0n?'переплата '+money(-num):display(num,'нет отметки');
+}
+export function Changes({preview,action}: {preview: Preview;action:Draft['action']}) {
+  const effect=preview.impact;
+  return <section class="jr-changes">
+    <h3>{actionLabels[action]}</h3>
+    <ChangeCard label="Было" entry={preview.before}/>
+    {preview.after?<ChangeCard label="Станет" entry={preview.after}/>:<p class="jr-warning">Запись будет отменена. История сохранится.</p>}
+    {!!effect.money_by_period.length&&<div class="jr-paper">
+      {effect.money_by_period.map(m=><div key={m.period_start}>
+        <h4>Движение денег · {monthLabel(m.period_start)}</h4>
+        <Pair label="Изменение денег">{display(m.net_before_kopeks)} → {display(m.net_after_kopeks)}</Pair>
+      </div>)}
+      {effect.balances?.map((b,i)=><div class="jr-effect" key={i}>
+        <b>{b.name} · {b.vehicle}</b>
+        <Pair label="Начислено">{display(b.accrued)}</Pair>
+        <Pair label="Остаток">{balance(b.prior)} → {balance(b.next)}</Pair>
+      </div>)}
+    </div>}
+    {effect.act_changes.map((a,i)=><Pair key={i} label={'Акт № '+String(a.before?.number || a.after?.number || '—')}>
+      {badge(a.before?.status)} → {badge(a.after?.status)}
+    </Pair>)}
+    {effect.expenses.map((e,i)=><Pair key={i} label={String(e.after?.title || e.before?.title)}>
+      {display(e.before?.paid_kopeks)} → {display(e.after?.paid_kopeks)}
+    </Pair>)}
+    {action==='act_mark'&&<p class="jr-note">Отметка не создаёт поступления. Сумма выданного акта не меняется.</p>}
+    {action.startsWith('expense_')&&<p class="jr-note">Изменится начисление за период. Платежи сохраняются.</p>}
+    {['payroll_save','legacy_pay','custom_pay','film_save'].includes(action)&&
+      <p class="jr-note">Касса и выданный акт не меняются. Сохранённый результат заказа можно сверить отдельно.</p>}
+    {action==='result_save'&&<p class="jr-note">Изменится только результат работ. Выплаты и акт сохранятся.</p>}
+    {action.startsWith('bank_')&&<p class="jr-note">Проверены все акты банковского платежа. Он учитывается в кассе один раз.</p>}
+  </section>;
+}
+export function SubmissionNotice({reset}: {reset?():void}) {
+  const cmd=useOwnerData().journalSubmission;
+  const state=useSyncExternalStore(cmd.subscribe,cmd.get);
+  if (!state || state.status==='saved')return null;
+  if(state.status==='sending')return <p role="status">Ожидаем подтверждения…</p>;
+  return <section class="jr-error" role="alert">
+    {state.status==='unknown'?<>
+      <p>Операция пока не подтверждена. Повтор будет отправлен с тем же номером запроса.</p>
+      <p>{actionLabels[state.input.p_action]} · {recordText(state.preview.after||state.preview.before)}</p>
+      <button type="button" class="button" onClick={()=>cmd.retry()}>Повторить отправку</button>
+    </>:<>
+      <p>{state.error}</p>
+      <button type="button" class="button" onClick={()=>{cmd.clear();reset?.()}}>{reset?'К черновику':'Закрыть'}</button>
+    </>}
+  </section>;
+}
+
+export function ReviewChange({ctrl,children}: {
+  ctrl:Controls; children:(review:(draft:Draft)=>void)=>ComponentChildren;
+}) {
+  const cmd=useOwnerData().journalSubmission;
+  const state=useSyncExternalStore(cmd.subscribe,cmd.get);
+  const [reason,setReason]=useState('');
+  const [checking,setChecking]=useState(false);
+  const [checked,setChecked]=useState<{draft:Draft;view:Preview}>();
+  const [error,setError]=useState('');
+  const [conflict,setConflict]=useState('');
+  const abort=useRef<AbortController>();
+  const focus=useRef<HTMLElement>(null);
+  const guard=useRef(false);
+  useEffect(()=>()=>abort.current?.abort(),[]);
+  useEffect(()=>{
+    if(checked||error||state?.status==='rejected')focus.current?.focus();
+  },[checked,error,state?.status]);
+  async function review(draft:Draft) {
+    if (!ctrl.online||guard.current||cmd.get())return;
+    setError('');setConflict('');guard.current=true;setChecking(true);
+    const ctl=new AbortController();abort.current=ctl;
+    try {
+      const view=await inspectChange(ctrl.client,draft,ctl.signal);
+      if(!ctl.signal.aborted)setChecked({draft,view});
+    } catch (reason) {
+      if(ctl.signal.aborted)return;
+      setError(journalError(reason));
+      const failure=reason as {code?:string;details?:string};
+      if(failure.code==='40001'){
+        try {
+          const latest=JSON.parse(failure.details||'{}').current;
+          if(latest)setConflict(recordText(latest));
+        } catch { /* The server can return a plain-text domain conflict. */ }
+        ctrl.refresh();
+      }
+    } finally { if(!ctl.signal.aborted){guard.current=false;setChecking(false)} }
+  }
+  function reset() {setChecked(undefined);setError('');setConflict('');}
+  const disabled=!!state||!ctrl.online||checking;
+  return <>
+    <fieldset hidden={!!checked} disabled={disabled||!!checked} class="jr-edit-fields">
+      {children(draft=>void review(draft))}
+    </fieldset>
+    {checking&&<p role="status">Проверяем данные…</p>}
+    <section ref={focus} tabIndex={-1} class="jr-checkpoint">
+      {error&&<p role="alert" class="jr-error">{error}</p>}
+      {conflict&&<p class="jr-paper">Сейчас · {conflict}</p>}
+      <SubmissionNotice reset={reset}/>
+      {checked&&<>
+        <Changes preview={checked.view} action={checked.draft.action}/>
+        <form class="jr-form" onSubmit={event=>{
+          event.preventDefault();
+          if(!disabled&&(!checked.view.reason_required||reason.trim()))cmd.submit(checked.draft,checked.view,reason);
+        }}>
+          <label>{checked.view.reason_required?'Причина исправления':'Основание (необязательно)'}
+            <textarea maxLength={240} value={reason} required={checked.view.reason_required} disabled={disabled}
+              onInput={e=>setReason(e.currentTarget.value)}/></label>
+          <div class="jr-buttons">
+            <button type="button" class="button" onClick={reset} disabled={!!state}>К черновику</button>
+            <button type="submit" class="button button-primary" disabled={disabled||checked.view.reason_required&&!reason.trim()}>
+              <Check size={17} aria-hidden="true"/>Подтвердить</button>
+          </div>
+        </form></>}
+    </section>
+    {!ctrl.online&&<p class="jr-error">Нет сети. Для отправки требуется подключение.</p>}
+  </>;
+}
+
+export function JournalHistory({ctrl,id}: {ctrl:Controls;id?:string}) {
+  const [rows,setRows]=useState<Change[]>([]);
+  const [more,setMore]=useState(false);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [page,setPage]=useState(0);
+  useEffect(()=>{
+    const request=new AbortController();
+    setBusy(true);setError('');
+    void fetchDetail<Audit>(ctrl.client,ctrl.month,'history',request.signal,id,false,page?rows.at(-1):undefined)
+      .then(data=>{
+        if(!Array.isArray(data?.changes))throw new Error();
+        if(request.signal.aborted)return;
+        setRows(old=>page?[...old,...data.changes]:data.changes);
+        setMore(data.more);
+      }).catch(e=>{if(!request.signal.aborted)setError(journalError(e))})
+      .finally(()=>{if(!request.signal.aborted)setBusy(false)});
+    return ()=>request.abort();
+  },[ctrl.client,ctrl.month,id,page]);
+  return <>
+    <p class="jr-note">{id?'Для выбранной записи':'Все даты'} · Изменения в финансовом журнале</p>
+    {!rows.length&&!busy&&!error&&<Empty>Правок пока нет.</Empty>}
+    {rows.map(item=><article class="jr-history" key={item.id}>
+      <h3><History size={16} aria-hidden="true"/>{actionLabels[item.action as keyof typeof actionLabels] || 'Изменение'}</h3>
+      <p class="jr-note">{item.actor||'Владелец'} · {date(item.occurred_at)}</p>
+      {item.before_data&&<ChangeCard label="Было" entry={item.before_data}/>}
+      <ChangeCard label="Стало" entry={item.after_data}/>
+      {item.reason&&<p><b>Основание</b> · {item.reason}</p>}
+    </article>)}
+    {busy&&<p role="status">Загружаем историю…</p>}
+    {error&&<p role="alert">{error}</p>}
+    {(more||error)&&<button class="button" type="button" disabled={busy} onClick={()=>setPage(n=>n+1)}>
+      {error?'Повторить':'Показать ещё'}<ArrowRight size={17} aria-hidden="true"/></button>}
+  </>;
+}

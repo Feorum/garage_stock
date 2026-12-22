@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { isAlfortSource, matchingAlfortFields, sourceText } from './alfort-source';
+import { maskedVin } from './dashboard-order-table';
 import { compareOrderDays, formatOrderDay, orderDay } from './order-calendar';
 import { intakeAlfortSource, type OwnerIntake } from './owner-model';
 import './owner-intakes.css';
@@ -63,7 +64,8 @@ export function ManagerIntakes({ intakes, failed, retry, attention = false }: {
       <button type="button" class="button" onClick={retry}>Повторить загрузку заявок</button>
     </p> : pending.length ? <ul class="owner-intake-list">{pending.map(({ intake, vehicle, day }) => {
       const manager = intake.suggested_order?.manager_label || intake.latest?.manager_label || intake.original?.manager_label;
-      const origin = [String(manager || ''), intake.source_name, intake.row_numbers?.length && 'Строки ' + intake.row_numbers.join(', ')].filter(Boolean);
+      const vin = intake.suggested_order?.vin || intake.latest?.vin || intake.original?.vin;
+      const origin = [typeof vin === 'string' && maskedVin(vin), String(manager || ''), intake.source_name, intake.row_numbers?.length && 'Строки ' + intake.row_numbers.join(', ')].filter(Boolean);
       return <li class="owner-board-card" key={intake.id} data-manager-intake-id={intake.id}>
         <a class="owner-intake-link" href={'#orders/intake-' + encodeURIComponent(intake.id) + '/review'}>
           <span class="owner-intake-label">
@@ -123,7 +125,7 @@ export function AlfortIntakeArchive({ intakes, failed, retry, history }: {
               <strong>{sourceText(source.vehicle) || 'Автомобиль не указан'}</strong>
               <small>{[
                 day ? formatOrderDay(day) : sourceText(source.date),
-                sourceText(source.vin),
+                maskedVin(sourceText(source.vin)),
                 sourceText(source.location),
                 intake.status === 'identity_review' ? 'Сверьте визиты' : '',
                 intake.source_missing ? 'Строка отсутствует в таблице' : '',

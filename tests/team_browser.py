@@ -248,6 +248,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 link = review.get_by_role('link', name='Сверить', exact=True)
                 expect(link).to_have_attribute('href', f'#orders/{record["id"]}')
                 link.click()
+                drawer.get_by_role('button', name='Сверить и закрыть', exact=True).click()
                 close = drawer.get_by_role('button', name='Закрыть заказ', exact=True)
                 expect(close).to_be_enabled()
                 old_snapshot = db.rpc(owner, 'garage_review_snapshot', p_order_id=record['id'])

@@ -3,7 +3,6 @@ const OWNER = [
   { id: 'orders', label: 'Заказы', icon: 'orders' },
   { id: 'home', label: 'Расписание', icon: 'calendar' },
   { id: 'shift', label: 'К закрытию', icon: 'review' },
-  { id: 'finance', label: 'Финансы', icon: 'finance' },
   { id: 'reports', label: 'Отчёты', icon: 'reports' },
   { id: 'mechanics', label: 'Механики', icon: 'team' },
   { id: 'settings', label: 'Настройки', icon: 'settings' },
@@ -28,9 +27,10 @@ export const settingsTools = [
   { id: 'mechanics', label: 'Механики', icon: 'team', hint: 'Доступ и ставки' },
   { id: 'settings/views', label: 'Виды заказов', icon: 'today', hint: 'Сохранённые столбцы и сортировка' },
 ];
-export const moreTools = OWNER.filter(item => ['home', 'shift', 'reports', 'mechanics', 'settings'].includes(item.id));
+export const moreTools = OWNER.filter(item => ['home', 'shift', 'mechanics', 'settings'].includes(item.id));
 export const ownerReportTools = [
   { href: '#reports/activity', label: 'Отчёт по работам' },
+  { href: '#finance', label: 'Финансовые инструменты' },
   ...[...financialTools, ...settingsTools.filter(t => t.id !== 'mechanics')].map(t => ({ href: '#' + t.id, label: t.label })),
 ];
 
@@ -53,11 +53,14 @@ export function resolveRoute(role, hash = '') {
   }
   if (role === 'mechanic' && ['shift', 'assigned', 'manager-orders'].includes(id)) id = 'my-work';
   const sections = getSections(role);
-  const finance = role === 'admin' && financialTools.find(t => t.id === id);
+  // Keep old bookmarks valid, but give financial tools a single navigation parent.
+  const finance = role === 'admin' && (id === 'finance'
+    ? { id, label: 'Финансы' }
+    : financialTools.find(t => t.id === id));
   const settings = role === 'admin' && settingsTools.find(t =>
     t.id === 'sheets' ? id === 'sheets' : t.id === 'settings/' + rawRecord && id === 'settings');
   const tool = finance || settings;
-  const match = sections.find(item => item.id === (finance ? 'finance' : settings ? 'settings' : id));
+  const match = sections.find(item => item.id === (finance ? 'reports' : settings ? 'settings' : id));
   const section = match || sections[0];
   // Calendar work links carry a week and an exact standard visit. An arbitrary
   // calendar suffix must never fall back to a legacy task or custom order id.

@@ -1,3 +1,4 @@
+import { LockKeyhole, Pencil } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isConflict, read } from './owner-model';
 import type { GarageClient } from './shift-model';
@@ -11,6 +12,7 @@ export function OwnerOrderNote(props: Props) {
 }
 
 function NoteEditor({ client, orderId, custom = false }: Props) {
+  const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<Note | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,6 +21,8 @@ function NoteEditor({ client, orderId, custom = false }: Props) {
   const [conflict, setConflict] = useState(false);
   const [message, setMessage] = useState('');
   const sending = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
   const request = useRef<{ id: string; version: number; note: string }>();
 
@@ -61,7 +65,9 @@ function NoteEditor({ client, orderId, custom = false }: Props) {
         request.current = undefined;
         setSaved(value);
         setConflict(false);
+        setEditing(false);
         setMessage('Комментарий сохранён.');
+        requestAnimationFrame(() => editButton.current?.focus());
       }
     } catch (error) {
       if (!mounted.current) return;
@@ -79,9 +85,21 @@ function NoteEditor({ client, orderId, custom = false }: Props) {
   }
 
   return <section class="owner-order-note" aria-label="Комментарий владельца">
-    <form onSubmit={save}>
+    <h3><LockKeyhole size={15} aria-hidden="true" />Личная заметка</h3>
+    {!editing && <>
+      {saved?.note && <p class="owner-saved-note">{saved.note}</p>}
+      {saved && <button class="visit-text-action" ref={editButton} type="button" onClick={() => {
+        setEditing(true);
+        requestAnimationFrame(() => field.current?.focus());
+      }}>
+        <Pencil size={15} aria-hidden="true" />{saved.note ? 'Изменить заметку' : 'Добавить заметку'}
+      </button>}
+      {loadError ? <p role="alert">Не удалось загрузить комментарий. <button class="button" type="button" onClick={() => setReload(n => n + 1)}>Повторить</button></p>
+        : <p class="note-feedback" role="status">{!saved ? 'Загружаем комментарий…' : message}</p>}
+    </>}
+    {editing && <form onSubmit={save}>
       <label>Комментарий владельца
-        <textarea rows={2} maxLength={4000} value={draft} disabled={!saved || busy}
+        <textarea ref={field} rows={2} maxLength={4000} value={draft} disabled={!saved || busy}
           placeholder="Добавить комментарий…" onInput={e => { setDraft(e.currentTarget.value); setMessage(''); }} />
       </label>
       {conflict && saved && <div class="owner-order-note-conflict">
@@ -95,7 +113,11 @@ function NoteEditor({ client, orderId, custom = false }: Props) {
           <button class="button" type="submit" disabled={!saved || busy || draft === saved.note}>
             {conflict ? 'Сохранить мой вариант' : 'Сохранить комментарий'}
           </button>}
+        <button class="button" type="button" disabled={busy || !saved} onClick={() => {
+          setDraft(saved?.note || ''); setConflict(false); setEditing(false); setMessage('');
+          requestAnimationFrame(() => editButton.current?.focus());
+        }}>Отмена</button>
       </div>
-    </form>
+    </form>}
   </section>;
 }

@@ -1,3 +1,4 @@
+import { Layers, Pencil } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, isConflict, type Mutate } from './owner-model';
 import { decimal, hundredths, money } from './pay-model';
@@ -84,6 +85,7 @@ function FilmForm({ client, orderId, orderVersion, mutate, notify }: {
   client: Client; orderId: string; orderVersion: number; mutate: Mutate; notify: (message: string) => void;
 }) {
   const [data, setData] = useState<Film | null>(null);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<FilmDraft | null>(null);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState(false);
@@ -100,6 +102,9 @@ function FilmForm({ client, orderId, orderVersion, mutate, notify }: {
     setLoadError(false);
     try {
       const state = await readRpc<Film>(client, 'garage_order_film', { p_order_id: orderId }, request.signal);
+      if (!state || (state.mode !== 'order' && state.mode !== 'works') || !Array.isArray(state.lines)) {
+        throw new Error('Invalid film summary');
+      }
       if (!request.signal.aborted) setData(state);
     } catch {
       if (!request.signal.aborted) setLoadError(true);
@@ -179,11 +184,26 @@ function FilmForm({ client, orderId, orderVersion, mutate, notify }: {
     }
   }
 
-  return <>
+  const sum = data && (data.mode === 'order' ? data.amount_kopeks : data.lines.reduce<number | null>(
+    (total, line) => total == null || line.amount_kopeks == null ? null : total + line.amount_kopeks,
+    data.lines.length ? 0 : null));
+  return <section class="owner-film-section" aria-label="Расход на плёнку">
+    <div class="order-scope-heading"><h3>Расход на плёнку</h3>
+      <button class="button button-small" type="button" aria-expanded={editing} aria-controls="owner-film-fields"
+        onClick={() => setEditing(open => !open)}><Pencil size={15} aria-hidden="true" />
+        {editing ? 'Свернуть' : data?.editable === false ? 'Подробности' : 'Изменить'}
+      </button>
+    </div>
     {loadError && <p role="alert">Не удалось загрузить расход на плёнку.{' '}
       <button type="button" class="button" onClick={() => void load()}>Повторить</button>
     </p>}
     {!loadError && !data && <p role="status">Загружаем расход на плёнку…</p>}
+    {data && <div class="owner-film-snapshot owner-visit-box">
+      <div><small>{data.mode === 'order' ? 'Весь заказ' : 'По работам'}</small><strong>{sum == null ? 'Расход не указан полностью' : money(sum)}</strong></div>
+      <div><small>От внутренней цены</small><strong>{sum != null && data.order_price_kopeks ? percent.format(sum / data.order_price_kopeks) : '—'}</strong></div>
+      <Layers size={24} aria-hidden="true" />
+    </div>}
+    <div class="owner-film" id="owner-film-fields" hidden={!editing}>
     {data && values && <form onSubmit={e => { e.preventDefault(); void save(values, data.lines); }}>
       <fieldset disabled={saving || data.editable === false}>
         <label>
@@ -193,6 +213,9 @@ function FilmForm({ client, orderId, orderVersion, mutate, notify }: {
             <option value="works">По работам</option>
           </select>
         </label>
+        {values.mode !== data.mode && <p role="status" class="notice">
+          При сохранении новая разбивка заменит расход {data.mode === 'order' ? 'за весь заказ' : 'по работам'}.
+        </p>}
         {values.mode === 'order'
           ? <FilmAmount label="Плёнка на заказ, BYN" price={data.order_price_kopeks} value={values.amount}
               onInput={amount => setDraft({ ...values, amount })} />
@@ -217,15 +240,10 @@ function FilmForm({ client, orderId, orderVersion, mutate, notify }: {
       {downloading ? 'Скачиваем историю…' : 'Скачать историю расходов'}
     </button>
     {error && <p role="alert">{error}</p>}
-  </>;
+    </div>
+  </section>;
 }
 
 export function OrderFilm(props: Parameters<typeof FilmForm>[0]) {
-  const [opened, setOpened] = useState(false);
-  return <details class="owner-film" onToggle={e => {
-    if (e.currentTarget.open) setOpened(true);
-  }}>
-    <summary>Расход на плёнку</summary>
-    {opened && <FilmForm {...props} />}
-  </details>;
+  return <FilmForm {...props} />;
 }

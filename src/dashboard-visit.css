@@ -1,0 +1,30 @@
+.visit-place, .visit-colour, .visit-crew, .visit-person {
+  display: inline-flex; gap: .38rem; align-items: center; min-width: 0; overflow-wrap: anywhere;
+}
+.visit-place svg, .visit-crew svg { flex: none; }
+.visit-place, .visit-crew, .visit-person { color: var(--body-ink); }
+.visit-colour, .visit-crew-empty { color: var(--muted); }
+.visit-colour i {
+  width: .74rem; height: .74rem; flex: none; border: 1px solid #7b88966b; border-radius: 50%; background: #a2aab5;
+}
+.visit-colour i[data-colour="белый"] { background: #edf0f3; }
+.visit-colour i[data-colour="черный"] { background: #344052; }
+.visit-colour i[data-colour="серый"] { background: #929eaf; }
+.visit-colour i[data-colour="серебристый"] { background: #c1cbd2; }
+.visit-colour i[data-colour="синий"] { background: #367bbc; }
+.visit-colour i[data-colour="голубой"] { background: #62a1cc; }
+.visit-colour i[data-colour="красный"] { background: #cb473b; }
+.visit-colour i[data-colour="зеленый"] { background: #5b887e; }
+.visit-colour i[data-colour="коричневый"] { background: #856454; }
+.visit-colour i[data-colour="бежевый"] { background: #c4ae88; }
+.visit-colour i[data-colour="золотой"] { background: #aa823c; }
+.visit-colour i[data-colour="оранжевый"] { background: #d9703c; }
+.visit-people { display: flex; flex-wrap: wrap; gap: .24rem .7rem; }
+.visit-initial {
+  display: inline-grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: 50%; flex: none;
+  background: color-mix(in srgb, var(--visit-person-colour, #526f91) 23%, var(--surface));
+  color: color-mix(in srgb, var(--visit-person-colour, #526f91) 56%, var(--ink));
+  font-size: .73rem; font-weight: 720;
+}
+
+.visit-initial::before { content: attr(data-initial); }

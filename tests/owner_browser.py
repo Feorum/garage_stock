@@ -62,6 +62,7 @@ def exercise_owner_order(db, directory, chromium, owner, first, second):
                 assert completed == datetime(2026, 11, 12, 11, tzinfo=timezone.utc)
                 assert all(p['confirmation_origin'] == 'owner_recorded' for p in omitted['participants'])
                 page.goto(base + '/index.html#orders/' + result['id'])
+                page.get_by_text('Другие действия', exact=True).click()
                 page.once('dialog', lambda dialog: dialog.accept())
                 page.get_by_role('button', name='Удалить заказ', exact=True).click()
                 expect(page).to_have_url(base + '/index.html#orders')

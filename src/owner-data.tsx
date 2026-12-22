@@ -2,6 +2,7 @@ import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import { useSyncExternalStore } from 'preact/compat';
 import { createCashSubmission, createReceiptSubmission } from './finance-submission';
+import { createJournalSubmission } from './owner-journal-data';
 import { subscribeBoardUpdates } from './board-updates';
 import { accountRequest } from './mechanic-accounts';
 import { dashboardOrders, type CustomOrderSummary } from './dashboard-model';
@@ -200,7 +201,13 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   const financeChanges = new EventTarget();
   const cashSubmission = createCashSubmission(client, signal);
   const receiptSubmission = createReceiptSubmission(client, signal, () => financeChanges.dispatchEvent(new Event('receipts')));
-  return { cashSubmission, receiptSubmission, financeChanges, orders, intakes, mirror, watchMirror,
+  const journalSubmission = createJournalSubmission(client, signal, () => {
+    financeChanges.dispatchEvent(new Event('journal'));
+    financeChanges.dispatchEvent(new Event('receipts'));
+    financeChanges.dispatchEvent(new Event('payment'));
+    orderChanged();
+  });
+  return { cashSubmission, receiptSubmission, journalSubmission, financeChanges, orders, intakes, mirror, watchMirror,
     custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, latestLedgerRevision, invalidateLedgerBook, preload,
     refreshTools, refreshBoard, orderChanged };
 }

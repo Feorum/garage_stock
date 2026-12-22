@@ -1,6 +1,7 @@
+import { alfortCompletion, sourceText } from './alfort-source';
 import { compareOrderDays, orderDay, workshopOrderDay } from './order-calendar';
 import { isArchived, orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
-import { historyOrderDate, isWrappingOperation, participants, taskName, wasReturned, type Order } from './shift-model';
+import { historyOrderDate, isWrappingOperation, participants, taskName, wasReturned, wrappingStages, type Order, type Participant } from './shift-model';
 
 export interface CustomOrderSummary {
   id: string;
@@ -13,7 +14,7 @@ export interface CustomOrderSummary {
 export type DashboardMetric = 'orders' | 'visits' | 'active' | 'closed' | 'works' | 'completedWorks' | 'amount';
 export interface DashboardScope { week: string; day: string; metric: DashboardMetric }
 
-interface DashboardPerson { id: string; name: string; color?: string | null }
+export interface DashboardPerson { id: string; name: string; color?: string | null }
 interface DashboardWork { id: string; name: string; status: string; operation?: boolean; people: DashboardPerson[] }
 interface DashboardOrderDetails {
   plannedDate: string;
@@ -34,6 +35,9 @@ export interface DashboardOrder {
   vehicle: string;
   vin: string;
   colour: string;
+  location: string;
+  sheetCompletion: string;
+  performers: DashboardPerson[];
   group: string;
   sourceLabel: string;
   manager: string;
@@ -59,18 +63,38 @@ interface CatalogueRow {
   tasks: { task_id: string; net_kopeks: number | null; effective_kopeks?: number | null }[];
 }
 
-function standardRow(order: OwnerOrder): DashboardOrder {
+function dashboardPerson(person: Participant): DashboardPerson {
+  return { id: person.mechanic_id, name: person.name, color: person.color };
+}
+
+function standardRow(order: OwnerOrder, owner = false): DashboardOrder {
   const day = orderDay(order);
-  const phase = orderPhase(order);
-  const works = order.tasks.filter(task => task.status !== 'cancelled').map(task => ({
+  const tasks = order.tasks.filter(task => task.status !== 'cancelled');
+  const performed = tasks.flatMap(task => {
+    // Older readers carried a separate working field. An assignment alone
+    // does not establish who worked on the visit.
+    const roster = participants(task).filter(person => person.status !== 'assigned' &&
+      (Array.isArray(task.participants) || task.working_mechanic_id));
+    return [...roster, ...wrappingStages.flatMap(stage =>
+      task.stages?.[stage]?.participants.filter(person => person.status === 'confirmed') ?? [])];
+  });
+  const performers = [...new Map(performed.map(person => [person.mechanic_id, dashboardPerson(person)])).values()];
+  const originalPhase = orderPhase(order);
+  const stagesStarted = originalPhase.tone === 'pending' && performers.length > 0;
+  const unfinishedOperations = originalPhase.tone === 'completed' && tasks.some(task => task.status !== 'completed');
+  const phase = owner && order.status === 'published' && (stagesStarted || unfinishedOperations)
+    ? { label: 'В работе', tone: 'active' } : originalPhase;
+  const source = order.alfort_source_ambiguous ? undefined : order.alfort_source;
+  const works = tasks.map(task => ({
     id: task.id, name: taskName(task), status: task.status, operation: isWrappingOperation(task.work_code),
-    people: participants(task).map(person => ({ id: person.mechanic_id, name: person.name, color: person.color })),
+    people: participants(task).map(dashboardPerson),
   }));
   const people = new Map(works.flatMap(work => work.people.map(person => [person.id, person] as const)));
   return {
     id: order.id, key: order.id, href: '#orders/' + encodeURIComponent(order.id),
     isCustom: false, vehicle: order.vehicle, vin: order.vin || '',
-    colour: order.colour || '', group: order.vehicle_group_name || '', sourceLabel: orderAuthor(order),
+    colour: order.colour || '', location: sourceText(source?.location).trim(),
+    sheetCompletion: alfortCompletion(source?.completion), performers, group: order.vehicle_group_name || '', sourceLabel: orderAuthor(order),
     manager: order.manager_label || '', holder: order.vehicle_workflow?.holder_name || '',
     date: day, dateKind: !day ? 'none' : day === order.planned_date ? 'planned' : 'due',
     status: order.status, phaseLabel: phase.label, tone: phase.tone, archived: isArchived(order),
@@ -104,10 +128,11 @@ function customRow(order: CustomOrderSummary): DashboardOrder {
   const date = orderDay({ planned_date: order.visit_date });
   return {
     id: order.id, key: 'custom-' + order.id, href: '#orders/custom-' + encodeURIComponent(order.id),
-    isCustom: true, vehicle: order.vehicle, vin: '', colour: '', group: '',
+    isCustom: true, vehicle: order.vehicle, vin: '', colour: '', location: '', sheetCompletion: '', group: '',
+    performers: order.confirmed_performers || [],
     sourceLabel: 'Вы', manager: '', holder: '', date, dateKind: date ? 'visit' : 'none',
     status: order.status, phaseLabel: closed ? 'Закрыт' : 'Открыт', tone: closed ? 'closed' : 'open',
-    inReview: false, archived: closed, people: [], works: [], catalogueKopeks: null,
+    inReview: false, archived: closed, people: order.confirmed_performers || [], works: [], catalogueKopeks: null,
     catalogueRateMissing: false,
   };
 }
@@ -118,7 +143,7 @@ export function dashboardOrders(
   prices?: ReadonlyMap<string, CatalogueRow> | null,
 ) {
   const rows = standard.map(order => {
-    const row = standardRow(order);
+    const row = standardRow(order, true);
     row.details = {
       plannedDate: orderDay({ planned_date: order.planned_date }),
       dueDate: orderDay({ due_date: order.due_date }),
@@ -228,9 +253,9 @@ export function dashboardCatalogueTotal(orders: DashboardOrder[]) {
 export function matchesOrder(order: DashboardOrder, query: string) {
   const needle = query.trim().toLocaleLowerCase('ru-RU');
   return !needle || [
-    order.vehicle, order.vin, order.colour, order.group, order.sourceLabel,
+    order.vehicle, order.vin, order.colour, order.location, order.group, order.sourceLabel,
     order.manager, order.holder, order.phaseLabel, order.date, order.date.split('-').reverse().join('.'),
-    order.isCustom ? 'Кастомный' : 'Стандарт', ...order.people.map(person => person.name),
+    order.isCustom ? 'Кастомный' : 'Стандарт', ...[...order.people, ...order.performers].map(person => person.name),
     ...order.works.map(work => work.name),
   ].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));
 }

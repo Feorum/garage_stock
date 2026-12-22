@@ -155,6 +155,9 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         assert '(5%,15%)' not in first and first.count('15%') == 1 and tasks[2]['work_name'] not in first
         expect(form).to_have_count(0)
         documents.click()
+        expect(page.get_by_role('heading', name='Акт № 47/11')).to_be_visible()
+        expect(page.get_by_role('link', name='Показать в отчёте')).to_have_attribute('href', '#reports?visit=' + order['id'])
+        page.get_by_role('button', name='Реквизиты', exact=True).click()
         expect(number).to_have_value('47/11')
         expect(number).to_have_attribute('readonly', '')
         expect(page.get_by_label('VIN для акта')).to_have_value('SYNTH000000000001')
@@ -190,7 +193,7 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         page.get_by_label('Договорная сумма за заказ, BYN').fill('750')
         page.get_by_label('От какой суммы считать 80%').select_option('agreed')
         page.get_by_role('button', name='Сохранить условия').click()
-        expect(page.get_by_role('button', name='Изменить договорную сумму заказа')).to_contain_text('750,00')
+        expect(page.get_by_role('complementary', name='Сводка стоимости').locator('[data-price-kind=effective]')).to_contain_text('750,00')
         # A known total cannot cover a one-kopek discrepancy in a new grouped act.
         prices[0] += 1
         page.reload()
@@ -222,6 +225,10 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         documents.click()
         legacy = exported_text()
         assert '750 (семьсот пятьдесят)' in legacy and 'BYN' not in legacy
+        del records[second['id']]['pricing_snapshot']
+        documents.click()
+        expect(page.get_by_text('Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.')).to_be_visible()
+        expect(submit).to_be_disabled()
         assert not errors and not requests, (errors, requests)
     finally:
         ctx.close()

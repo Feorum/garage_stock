@@ -1,9 +1,54 @@
-.owner-order-edit { display: grid; gap: var(--gap-control); min-width: 0; }
-.owner-edit-back { justify-self: start; }
-.owner-order-edit header p { color: var(--muted); }
-.owner-edit-scope { min-width: 0; }
-.owner-edit-scope > summary {
-  align-content: center; min-height: 44px; padding: var(--gap-control) var(--gap-card); cursor: pointer;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+.owner-order-edit { display: grid; min-width: 0; }
+.owner-order-edit .new-order-form.owner-source-edit { border: 0; margin: 0; padding: 0; background: transparent; }
+.owner-source-edit > .order-form-fields {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
+  gap: 1.2rem;
+  align-items: start;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
 }
-.owner-edit-scope[open] > summary { margin-bottom: var(--gap-control); }
+.owner-source-edit > .order-form-fields > fieldset {
+  position: relative; margin: 0; padding: .8rem 1rem 1rem; border: 1px solid var(--line); border-radius: .85rem;
+  background: var(--surface); min-width: 0;
+}
+.owner-source-edit .order-form-fields > fieldset > legend { font-weight: 760; font-size: 1.07rem; padding-inline: .35rem; max-width: 100%; }
+.owner-edit-source { position: absolute; inset: .15rem 1rem auto auto; display: inline-flex; gap: .28rem; align-items: center; }
+.owner-edit-catalogue-button { display: flex; justify-content: flex-end; }
+.owner-edit-catalogue-button .button, .owner-edit-catalogue .button { display: inline-flex; gap: .35rem; align-items: center; }
+.owner-edit-catalogue { padding: .75rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: .65rem; }
+.owner-edit-catalogue > p { font-weight: 720; margin-block: 0 .45rem; }
+.owner-edit-catalogue ul, .owner-edit-selected { list-style: none; padding: 0; margin: 0; }
+.owner-edit-catalogue ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .3rem; max-height: 23rem; overflow: auto; }
+.owner-edit-catalogue li button { text-align: start; width: 100%; }
+.owner-edit-selected li { border-top: 1px solid var(--line); padding-block: .25rem; overflow-wrap: anywhere; }
+.owner-edit-work-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(4rem, auto) auto; gap: .55rem;
+  min-height: 2.85rem; align-items: center; font-size: .86rem; }
+.owner-edit-work-row > svg, .owner-edit-work-row > span { color: var(--muted); }
+.owner-edit-work-row > span { display: flex; gap: .25rem; align-items: center; font-size: .78rem; }
+.owner-edit-work-row .owner-remove-work { min-width: 2rem; min-height: 2.5rem; border-color: transparent; background: transparent; padding: .25rem; }
+.owner-source-edit .vehicle-options { margin-block: .8rem; }
+.owner-source-edit .vehicle-options summary { cursor: pointer; color: var(--muted); font-weight: 700; min-height: 2.35rem; align-content: center; }
+.owner-source-edit .ordered-works > .field-hint svg { vertical-align: middle; }
+.owner-source-edit .owner-edit-quote, .owner-source-edit .ledger-conflict,
+.owner-source-edit .owner-edit-actions, .owner-source-edit .form-feedback { grid-column: 1 / -1; }
+.owner-edit-actions {
+  display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .55rem;
+  border: 1px solid var(--line); padding: .7rem 1rem; border-radius: .75rem; background: var(--surface);
+}
+.owner-edit-actions > p { margin: 0 auto 0 0; font-size: .85rem; }
+.owner-edit-financials { display: grid; gap: 1rem; }
+@container owner-visit (max-width: 48rem) {
+  .owner-source-edit > .order-form-fields { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+  .owner-edit-work-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .owner-edit-work-row > span { grid-column: 2; grid-row: 2; }
+}
+.owner-source-edit .owner-edit-vehicle > .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.owner-edit-quote > summary { cursor: pointer; min-height: 2rem; align-content: center; color: var(--muted); font-weight: 650; }
+.owner-source-edit .owner-edit-vehicle :is(input, select) { text-overflow: ellipsis; }
+@container owner-visit (max-width: 29rem) {
+  .owner-source-edit .owner-edit-vehicle > .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .owner-edit-source { position: static; margin-bottom: .5rem; }
+}

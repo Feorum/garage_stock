@@ -156,7 +156,7 @@ def run(args):
         try:
             # Both roles load only their own workspace navigation.
             for role, name, expected_links, forbidden in [
-                ('admin', 'Test Owner', ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Финансы', 'Отчёты', 'Механики', 'Настройки'], 'История'),
+                ('admin', 'Test Owner', ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Отчёты', 'Механики', 'Настройки'], 'История'),
                 ('mechanic', 'Test Mechanic', ['Мои работы', 'Календарь', 'История', 'Мои выплаты'], 'Отчёты'),
             ]:
                 viewport = {'width': 320, 'height': 844} if role == 'mechanic' else None

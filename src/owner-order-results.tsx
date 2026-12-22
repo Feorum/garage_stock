@@ -7,6 +7,7 @@ import {
   type ResultTerms, type SavedResult, type TermAmount, type TermsDraft,
 } from './owner-order-results-model';
 import { readRpc, uncertainWrite } from './workspace-rpc';
+import { maskedVin } from './dashboard-order-table';
 import { workshopDay, type Client } from './workspace-types';
 import './owner-order-results.css';
 
@@ -28,7 +29,7 @@ function orderKey(order: ResultChoice) {
 }
 
 function orderTitle(order: ResultChoice) {
-  return [order.vehicle, order.vin, order.custom && 'Нестандартный заказ', order.archived ? 'В архиве' : ''].filter(Boolean).join(' · ');
+  return [order.vehicle, maskedVin(order.vin || ''), order.custom && 'Нестандартный заказ', order.archived ? 'В архиве' : ''].filter(Boolean).join(' · ');
 }
 
 function LoadingError({ message, retry }: { message: string; retry(): void }) {

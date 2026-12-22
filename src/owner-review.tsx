@@ -1,3 +1,4 @@
+import { maskedVin } from './dashboard-order-table';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ExecutorMarker } from './executor-marker';
 import { formatOrderDay, orderDay, weekdayClass } from './order-calendar';
@@ -32,13 +33,14 @@ function displayPrice(value: number | null | undefined, loading: boolean) {
 }
 
 interface ActionProps extends Pick<Props, 'order' | 'current' | 'client' | 'refresh'> {
+  showReviewLink?: boolean;
   verification?: {
     closure: Decision['closure'];
     invalidate(conflict: boolean): void;
   };
 }
 
-export function ReviewActions({ order, current, client, refresh, verification }: ActionProps) {
+export function ReviewActions({ order, current, client, refresh, verification, showReviewLink = true }: ActionProps) {
   const canReturn = order.vehicle_workflow?.can_return;
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
   const [note, setNote] = useState('');
@@ -133,7 +135,7 @@ export function ReviewActions({ order, current, client, refresh, verification }:
         </form> : <div class="work-decisions">
           {canReturn && <button ref={returnButton} type="button" class="button" disabled={stale}
             onClick={() => { setError(''); setDraftVersion(order.version); }}>Вернуть</button>}
-          {complete && (verification
+          {complete && (verification || showReviewLink) && (verification
             ? <button type="button" class="button button-primary" disabled={stale || !verification.closure}
                 onClick={() => decide('close')}>Закрыть заказ</button>
             : <a class="button button-primary" href={'#orders/' + encodeURIComponent(order.id)}>Сверить</a>)}
@@ -151,12 +153,18 @@ export function ReviewActions({ order, current, client, refresh, verification }:
     </fieldset>;
 }
 
-export function StageTeam({ task }: { task: Task }) {
+export function StageTeam({ task, showStatus = false }: { task: Task; showStatus?: boolean }) {
   return <>{wrappingStages.map(stage => {
-    const people = task.stages?.[stage].participants;
-    return people?.length ? <small key={stage} class="owner-stage-team">
-      {stageLabel[stage]} · {people.map(person => person.name).join(', ')}
-    </small> : null;
+    const people = task.stages?.[stage]?.participants;
+    if (!people || (!showStatus && !people.length)) return null;
+    const status = people.some(person => person.status === 'confirmed') ? 'Отмечено'
+      : people.some(person => person.status === 'working') ? 'В работе'
+      : people.some(person => person.status === 'blocked') ? 'Приостановлено'
+      : people.length ? 'Назначено' : 'Нет отметки';
+    return <small key={stage} class="owner-stage-team">
+      {stageLabel[stage]}{showStatus && ' · ' + status}
+      {people.length > 0 && ' · ' + people.map(person => person.name).join(', ')}
+    </small>;
   })}</>;
 }
 
@@ -214,6 +222,7 @@ export function ReviewCard(props: Props) {
     <a class="owner-review-title" href={'#orders/' + encodeURIComponent(order.id)}>
       <h2>{order.vehicle}</h2>
       <p class="owner-review-meta">
+        {order.vin && <span>{maskedVin(order.vin)}</span>}
         {order.colour && <span>{order.colour}</span>}
         {day ? <span>{day === order.planned_date ? 'Запись' : 'Срок'} · <time dateTime={day}>{formatOrderDay(day)}</time></span>
           : <span>Дата записи не указана</span>}

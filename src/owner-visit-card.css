@@ -1,0 +1,178 @@
+.owner-order-detail.owner-visit-card { background: transparent; gap: 1.4rem; container: owner-visit / inline-size; }
+.owner-visit-card .order-section-body { gap: 1.35rem; }
+.owner-visit-heading, .owner-visit-totals, .owner-visit-meta, .owner-visit-meta > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.owner-visit-heading { justify-content: space-between; gap: 1rem 2rem; }
+.owner-visit-heading > :first-child { min-width: 0; }
+.owner-visit-card .order-detail-head { margin: 0; gap: .55rem; }
+.owner-visit-card .order-detail-head h2 { font-size: clamp(1.65rem, 3.2vw, 2.45rem); }
+.owner-visit-meta { margin-block-start: .25rem; gap: .35rem 1rem; color: var(--muted); font-size: .9rem; }
+.owner-visit-meta > span { gap: .3rem; overflow-wrap: anywhere; }
+.owner-visit-colour { width: .8rem; height: .8rem; border-radius: 50%; border: 1px solid var(--line); background: var(--line); }
+.owner-visit-vin { font-variant-numeric: tabular-nums; letter-spacing: .03em; font-weight: 720; }
+.owner-visit-totals { gap: .8rem 2.1rem; }
+.owner-visit-totals > div { display: grid; align-content: start; gap: .22rem; }
+.owner-visit-totals small { color: var(--muted); font-size: .8rem; }
+.owner-visit-total { text-align: end; }
+.owner-visit-total strong { font-weight: 780; font-size: 1.2rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.owner-visit-progress.is-complete .progress-track .filled { background: var(--success, #247c59); }
+.owner-visit-card .order-section-bar { margin: 0; gap: .1rem 1.4rem; }
+.owner-visit-card .order-section-bar button { min-height: 46px; }
+.visit-count { display: inline-block; padding: .12rem .45rem; border-radius: .32rem; background: var(--surface-raised);
+  color: var(--muted); font-size: .78rem; font-weight: 700; vertical-align: middle; }
+.owner-visit-split { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); align-items: start; gap: 1.3rem; }
+.owner-visit-main, .owner-visit-aside, .order-commercial { display: grid; align-content: start; gap: .9rem; min-width: 0; }
+.owner-visit-box, .owner-visit-aside > .owner-review-note, .owner-visit-aside > .owner-order-note {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 1rem 1.15rem;
+  border-radius: .85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.owner-visit-card h3 { font-weight: 760; }
+.owner-visit-aside .order-manager-comment h3 { margin: 0 0 .45rem; color: inherit; font-size: 1rem; }
+.owner-visit-aside .owner-review-note { margin: 0; padding: 1rem 1.15rem; }
+.owner-visit-aside .owner-review-note ul { display: grid; gap: .5rem; }
+.owner-visit-aside > .owner-order-note { border-style: dashed; background: transparent; }
+.owner-order-note h3, .order-return-note h3 { display: flex; align-items: center; gap: .5rem; }
+.owner-saved-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: .55rem 0 0; }
+.owner-order-note .note-feedback:empty { display: none; }
+.owner-visit-aside p { margin-block: .4rem 0; color: var(--muted); }
+.owner-visit-aside p[role="alert"] { color: var(--danger); }
+.visit-value-list { display: grid; gap: .56rem; margin: .75rem 0 0; font-size: .875rem; }
+.visit-value-list > div { display: flex; justify-content: space-between; gap: .5rem 1rem; align-items: baseline; }
+.visit-value-list dt { min-width: 0; color: var(--muted); }
+.visit-value-list dd { min-width: 0; margin: 0; text-align: end; font-weight: 700; font-variant-numeric: tabular-nums; }
+.visit-value-list .visit-value-total { border-block-start: 1px solid var(--line); margin-block-start: .2rem; padding-block-start: .55rem; font-weight: 740; }
+.visit-value-total dd { font-size: 1rem; }
+.owner-visit-box .alfort-source { margin-top: .55rem; }
+.owner-visit-box .alfort-source > summary, .visit-text-action {
+  min-height: 42px; display: inline-flex; gap: .4rem; align-items: center;
+  color: var(--accent); background: transparent; border: 0; padding: .35rem 0; font: inherit; font-size: .875rem; font-weight: 700;
+}
+.owner-visit-box .alfort-source > summary { cursor: pointer; }
+.owner-visit-box .alfort-source > summary::after { content: '↗'; }
+.visit-text-action:hover { text-decoration: underline; }
+.owner-source-edit .order-manager-comment { background: var(--surface-raised); }
+.owner-visit-source-warning, .owner-visit-card .order-return-note {
+  border-radius: .6rem; padding: .8rem 1rem; background: var(--warning-soft); color: var(--warning);
+  display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap;
+}
+.owner-visit-source-warning > svg { align-self: center; flex-shrink: 0; }
+.owner-visit-source-warning p, .owner-visit-card .order-return-note p { margin: 0; overflow-wrap: anywhere; }
+.owner-visit-source-warning > div { flex: 1 1 14rem; }
+.owner-visit-source-warning button { min-height: 2rem; }
+.owner-visit-card .order-return-note { background: var(--danger-soft, var(--warning-soft)); color: var(--danger); }
+.owner-visit-card .order-return-note h3 { font-size: .9rem; }
+.owner-visit-handoff { border: 1px solid var(--line); border-radius: .85rem; padding: 1rem; background: var(--surface); display: grid; gap: .7rem; }
+.visit-job-list { display: grid; gap: .64rem; list-style: none; margin: .85rem 0 0; padding: 0; }
+.visit-job {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(5.4rem, .39fr) minmax(5rem, auto);
+  gap: .56rem .8rem;
+  align-items: center;
+  padding: .8rem .9rem;
+  min-height: 4.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.visit-job-info { min-width: 0; }
+.visit-job-info > small { color: var(--muted); display: inline-block; margin-inline-end: .7rem; font-size: .78rem; }
+.visit-job .order-work-people { min-width: 0; font-size: .8rem; }
+.visit-job-icon, .visit-job-state { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; }
+.visit-job-state { justify-self: end; font-size: .78rem; font-weight: 750; color: var(--muted); }
+.visit-job-icon { border-radius: .55rem; width: 2rem; height: 2rem; background: var(--surface-raised); color: var(--muted); }
+.visit-job-state.is-completed { color: var(--success, #247c59); }
+.visit-job-icon.is-completed { color: var(--success, #247c59); background: var(--success-soft, #e1f3eb); }
+.visit-job-state.is-in_progress { color: var(--info, #295781); }
+.visit-job-icon.is-in_progress { color: var(--info, #295781); background: var(--info-soft, #e5f0fb); }
+.visit-job-state.is-blocked, .visit-job-icon.is-blocked { color: var(--warning); }
+.visit-job-icon.is-blocked { background: var(--warning-soft); }
+.visit-jobs > .visit-text-action { margin-block-start: .45rem; }
+.owner-visit-card .order-sheet-footer { gap: .45rem; padding-block-start: .6rem; }
+.visit-other-actions summary { color: var(--muted); cursor: pointer; padding: .55rem 0; font-size: .86rem; font-weight: 650; }
+.visit-other-actions button { display: block; }
+.owner-price-section > h3 { margin-block-end: .15rem; }
+.order-table-frame { min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: .85rem; }
+.visit-work-prices { width: 100%; color: var(--ink); background: var(--surface); border-collapse: collapse; font-size: .875rem; }
+.visit-work-prices thead, .visit-work-prices tfoot { background: var(--surface-raised); }
+.visit-work-prices th, .visit-work-prices td { text-align: start; border-bottom: 1px solid var(--line); padding: .62rem .95rem; overflow-wrap: anywhere; }
+.visit-work-prices thead th { font-size: .8rem; color: var(--muted); }
+.visit-work-prices th:not(:first-child), .visit-work-prices td { text-align: end; font-variant-numeric: tabular-nums; }
+.visit-work-prices tbody tr { min-height: 3.7rem; }
+.visit-work-prices tfoot :is(th,td) { border-bottom: 0; font-weight: 760; }
+.visit-work-prices .is-cancelled th { color: var(--muted); text-decoration: line-through; }
+.visit-work-prices .visit-job-state { margin-inline-start: .45rem; }
+.visit-work-prices .money-row-value { display: inline-flex; align-items: center; gap: .35rem; }
+.visit-price-total { font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.owner-visit-aside .visit-price-total { color: var(--ink); }
+.order-commercial form { margin: 0; }
+
+@container owner-visit (max-width: 54rem) {
+  .owner-visit-split { gap: 1rem; }
+  .visit-job { grid-template-columns: auto minmax(0, 1fr) auto; gap: .28rem .6rem; }
+  .visit-job .order-work-people { grid-column: 2 / -1; grid-row: 2; }
+}
+@container owner-visit (max-width: 43rem) {
+  .owner-visit-split { grid-template-columns: minmax(0, 1fr); }
+  .owner-visit-card .order-section-bar { gap: .1rem .85rem; }
+  .owner-visit-card .order-section-bar button { font-size: .82rem; }
+  .owner-visit-heading { gap: .75rem 1rem; }
+  .owner-visit-total strong { font-size: 1rem; }
+  .owner-visit-total { text-align: start; }
+  .visit-work-prices :is(th,td) { padding: .48rem .6rem; }
+}
+.owner-film-snapshot { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.owner-film-snapshot div { display: grid; gap: .2rem; }
+.owner-film-snapshot :is(small, svg) { color: var(--muted); }
+.owner-film-section .owner-film { margin-top: .4rem; }
+.owner-film-section .owner-film > summary svg { vertical-align: middle; margin-inline-start: .3rem; }
+.custom-visit-job { grid-template-columns: auto minmax(0, 1fr) auto; }
+.custom-visit-job > :last-child { text-align: end; }
+.custom-order-editor > fieldset.custom-visit-fields { border: 0; padding: 0; }
+.custom-visit-details label { display: grid; align-content: start; gap: .3rem; }
+.custom-visit-details h3 { margin-bottom: .6rem; }
+.custom-visit-price-input { min-width: 4.5rem; width: min(100%, 8rem); padding: .35rem .5rem; text-align: end; font-variant-numeric: tabular-nums; }
+.owner-visit-closure { border: 1px solid var(--warning-border, var(--line)); background: var(--warning-soft); border-radius: .85rem;
+  padding: .8rem 1rem; color: var(--ink); min-width: 0; }
+.owner-closure-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: end; gap: .6rem 1rem;
+}
+.owner-closure-summary > .order-scope-heading { grid-column: 1/-1; }
+.visit-closure-totals { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem 1rem; margin: 0; font-size: .85rem; }
+.visit-closure-totals dt { color: var(--muted); font-size: .78rem; }
+.visit-closure-totals dd { font-weight: 750; margin: .2rem 0 0; }
+.owner-closure-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.owner-closure-actions .owner-review-controls { padding: 0; border: 0; margin: 0; }
+.owner-closure-actions .work-decisions { margin: 0; }
+.owner-visit-closure > .owner-closure { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.owner-visit-closure .closure-work { padding: .8rem; border-radius: .6rem; background: var(--surface); }
+.owner-visit-closure .closure-decision { min-width: 0; }
+.owner-closure-summary > .notice { margin: 0; grid-column: 1/-1; }
+@container owner-visit (max-width: 43rem) {
+  .owner-closure-summary { grid-template-columns: minmax(0, 1fr); }
+  .owner-visit-closure .owner-closure { grid-template-columns: minmax(0, 1fr); }
+}
+.owner-visit-card.custom-existing-order { max-width: none; }
+.owner-visit-card .visit-job-list { padding-inline-start: 0; }
+.owner-visit-card .visit-jobs > .visit-job-list { margin-inline: 0; }
+.visit-job-info > strong { display: block; }
+.owner-visit-card .progress-track { width: clamp(3rem, 8vw, 6.7rem); }
+.owner-visit-card .progress-track i { background: #dce1e5; }
+.owner-visit-card .progress-track .filled, .owner-visit-card .progress-track i > span { background: var(--info, #295781); }
+.owner-visit-card .is-complete .progress-track .filled { background: var(--success, #247c59); }
+.owner-visit-box .alfort-source:not([open]) { border-color: transparent; padding-inline: 0; margin-bottom: 0; }
+.owner-visit-card .money-row-value.job-amount:not(:hover), .payroll-people .money-row-value:not(:hover) {
+  color: var(--ink); text-decoration: none;
+}
+.owner-visit-card .money-row-value svg { color: var(--muted); }
+.owner-film-section { display: grid; gap: .7rem; }
+.owner-film-section .order-scope-heading > button { display: inline-flex; gap: .35rem; align-items: center; }

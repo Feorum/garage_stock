@@ -26,10 +26,14 @@ def exercise_gift_offer(page, db, base, owner, mechanic):
     def lookup(name):
         return next(o for o in db.rpc(owner, 'garage_list_orders') if o['vehicle'] == name)
 
-    def accept():
+    def accept(editing=False):
         dialog.get_by_role('button', name='Добавить подарок', exact=True).click()
         expect(dialog).to_have_count(0)
-        expect(page.locator('#new-work-W09')).to_be_checked()
+        selected = expect(page.locator('#new-work-W09'))
+        if editing:
+            selected.to_be_visible()
+        else:
+            selected.to_be_checked()
         gift = page.locator('.quote-items li').filter(has_text='Зона над лобовым')
         expect(gift.locator('span')).to_have_text(re.compile(r'^0,00\s*BYN$'))
         expect(page.locator('.financial-summary')).not_to_contain_text(re.compile(r'НДС|\bVAT\b', re.I))
@@ -44,8 +48,9 @@ def exercise_gift_offer(page, db, base, owner, mechanic):
     assert {t['work_code'] for t in lookup(vehicle)['tasks']} == {'W01', 'W08'}
     panel.get_by_role('button', name='Цены', exact=True).click()
     panel.get_by_role('button', name='Выбрать подарок для клиента', exact=True).click()
-    accept()
+    accept(editing=True)
     page.get_by_role('button', name='Сохранить изменения', exact=True).click()
+    expect(panel.get_by_role('form', name='Изменение заказа')).to_have_count(0)
     expect(panel.get_by_role('heading', name=vehicle, exact=True)).to_be_visible()
     order = lookup(vehicle)
     assert len(order['tasks']) == 3
@@ -102,15 +107,15 @@ def exercise_owner_pricing(db, directory, chromium, owner, first, second):
                 context, page, errors, requests = new_page(browser, owner, 'admin')
                 page.goto(f'{base}/index.html#orders/{order_id}')
                 page.get_by_role('button', name='Цены', exact=True).click()
-                expect(page.get_by_role('list', name='Работы и цены')).to_contain_text(re.compile(r'20,01\s*BYN'))
-                price_list = page.get_by_role('list', name='Работы и цены')
-                price_row = price_list.locator(f'li[data-task-id="{task_id}"]')
+                expect(page.get_by_role('table', name='Работы и цены')).to_contain_text(re.compile(r'20,01\s*BYN'))
+                price_list = page.get_by_role('table', name='Работы и цены')
+                price_row = price_list.locator(f'tbody tr[data-task-id="{task_id}"]')
                 button = price_row.get_by_role('button', name='Изменить стоимость', exact=False)
-                count = price_list.get_by_role('listitem').count()
+                count = price_list.locator('tbody tr').count()
                 button.click()
                 field = price_row.get_by_label('Стоимость работы, BYN', exact=True)
                 expect(field).to_be_focused()
-                expect(price_list.get_by_role('listitem')).to_have_count(count)
+                expect(price_list.locator('tbody tr')).to_have_count(count)
                 field.fill('21,37')
                 field.press('Escape')
                 expect(button).to_be_focused()
@@ -121,7 +126,7 @@ def exercise_owner_pricing(db, directory, chromium, owner, first, second):
                 expect(button).to_have_text(re.compile(r'21,37\s*BYN'))
                 expect(button).to_be_focused()
                 expect(page).to_have_url(f'{base}/index.html#orders/{order_id}')
-                expect(page.locator('.financial-summary dd')).to_have_text(re.compile(r'21,37\s*BYN'))
+                expect(page.locator('.owner-visit-total strong')).to_have_text(re.compile(r'21,37\s*BYN'))
                 button.click()
                 field.fill('')
                 price_row.get_by_role('button', name='Сохранить стоимость').click()
@@ -133,7 +138,7 @@ def exercise_owner_pricing(db, directory, chromium, owner, first, second):
                 row = page.locator(f'tbody[data-task-id="{task_id}"]')
                 expect(row).to_contain_text(re.compile(r'20[,.]01'))
                 expect(row.locator('td[data-column="customer"] .job-amount')).to_have_text(re.compile(r'20,01\s*BYN'))
-                expect(page.locator('.financial-summary dd')).to_have_text(re.compile(r'20,01\s*BYN'))
+                expect(page.locator('.owner-visit-total strong')).to_have_text(re.compile(r'20,01\s*BYN'))
                 expect(page.locator('main')).not_to_contain_text(re.compile(r'НДС|\bVAT\b', re.I))
                 edit = row.get_by_role('button', name='Изменить стоимость', exact=False)
                 edit.click()
@@ -147,11 +152,12 @@ def exercise_owner_pricing(db, directory, chromium, owner, first, second):
                 save.click()
                 expect(edit).to_be_visible()
                 expect(row.locator('td[data-column="customer"] .job-amount')).to_have_text(re.compile(r'^0,00\s*BYN$'))
-                expect(page.locator('.financial-summary dd')).to_have_text(re.compile(r'^0,00\s*BYN$'))
+                expect(page.locator('.owner-visit-total strong')).to_have_text(re.compile(r'^0,00\s*BYN$'))
                 expect(scope_colour).to_have_value('Черновик')
                 saved = db.rpc(owner, 'garage_order_financials', p_order_id=order_id)
                 assert saved['effective_total_kopeks'] == saved['effective_tax_kopeks'] == saved['effective_gross_kopeks'] == 0, saved
                 assert saved['net_amount'] == 20.01 and saved['gross_amount'] == 24.01, saved
+                page.once('dialog', lambda dialog: dialog.accept())
                 page.reload()
                 edit.click()
                 row.get_by_text('Личный комментарий', exact=True).click()
@@ -162,10 +168,10 @@ def exercise_owner_pricing(db, directory, chromium, owner, first, second):
                 restored = db.rpc(owner, 'garage_order_financials', p_order_id=order_id)
                 assert restored['effective_total_kopeks'] == 2001 and restored['effective_gross_kopeks'] == 2401, restored
                 expect(row.locator('td[data-column="customer"] .job-amount')).to_have_text(re.compile(r'20,01\s*BYN'))
-                page.get_by_role('button', name='К заказу', exact=True).click()
+                page.get_by_role('button', name='Обзор', exact=True).click()
                 expect(page).to_have_url(f'{base}/index.html#orders/{order_id}')
                 page.get_by_role('button', name='Цены', exact=True).click()
-                expect(page.get_by_role('list', name='Работы и цены')).to_contain_text(re.compile(r'20,01\s*BYN'))
+                expect(page.get_by_role('table', name='Работы и цены')).to_contain_text(re.compile(r'20,01\s*BYN'))
                 exercise_gift_offer(page, db, base, owner, first)
                 assert not errors and not requests, (errors, requests)
                 context.close()

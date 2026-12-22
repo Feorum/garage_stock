@@ -4,6 +4,7 @@ import { Modal, PanelActions, Status } from './interface';
 import { alfortColumns, alfortCompletion, sourceText, type AlfortSource } from './alfort-source';
 import { OrderManagerComment } from './order-manager-comment';
 import { AlfortFields } from './alfort-source-view';
+import { maskedVin } from './dashboard-order-table';
 import { duplicateObservations, sheetRowStatus } from './alfort-order-journal';
 import './owner-alfort-mirror.css';
 
@@ -144,7 +145,7 @@ export function OwnerAlfortMirror({ data, openRow, refresh, failed }: {
                 : key === 'completion' && ['TRUE', 'FALSE'].includes(sourceText(raw[key]).trim().toUpperCase())
                   ? <input type="checkbox" checked={sourceText(raw[key]).trim().toUpperCase() === 'TRUE'} disabled
                       aria-label={sheetRowStatus[row.state]} />
-                  : sourceText(raw[key])}
+                  : key === 'vin' ? maskedVin(sourceText(raw[key])) : sourceText(raw[key])}
               {letter === 'A' && <small class="row-index">№ {row.row_number}</small>}
               {key === 'vehicle' && <small>{sheetRowStatus[row.state]}</small>}
               {key === 'wrapping' && raw.wrapping_note && <small title={raw.wrapping_note}>Заметка</small>}

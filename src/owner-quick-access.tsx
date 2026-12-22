@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ChevronRight, X } from 'lucide-preact';
 import { getSections, ownerReportTools } from './navigation.js';
 import { matchesOrder } from './dashboard-model';
-import { orderViewHref, type OrderView } from './dashboard-order-table';
+import { maskedVin, orderViewHref, type OrderView } from './dashboard-order-table';
 import { formatOrderDay } from './order-calendar';
 import { useDashboardRows, useOwnerData, useResource } from './owner-data';
 import './owner-quick-access.css';
@@ -63,7 +63,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
         <button type="button" class="quick-close" aria-label="Закрыть поиск" onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>
       </div>
       <label class="quick-input"><SearchIcon />
-        <input type="search" aria-label="Поиск по заказам и действиям" placeholder="Авто, номер, VIN или действие"
+        <input type="search" aria-label="Поиск по заказам и действиям" placeholder="Автомобиль, VIN или действие"
           value={query} onInput={event => { setQuery(event.currentTarget.value); setShowAll(false); }}
           onKeyDown={event => {
             if (event.isComposing || !needle) return;
@@ -86,7 +86,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
           </p>}
           {visible.map(order => <a key={order.key} class="quick-order" href={order.href}>
             <span><strong>{order.vehicle}</strong><small>{[
-              order.isCustom && 'Кастомный',
+              maskedVin(order.vin), order.isCustom && 'Кастомный',
               order.date && formatOrderDay(order.date),
               order.inReview ? 'На проверке' : order.phaseLabel,
             ].filter(Boolean).join(' · ')}</small></span><ChevronRight size={16} aria-hidden="true" />

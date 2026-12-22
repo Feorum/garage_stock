@@ -11,9 +11,9 @@ const priorities = new Map([
 
 export const orderColumns = {
   vin: { label: 'VIN', minWidth: 6, weight: .8, value: (o: DashboardOrder) => maskedVin(o.vin) },
-  vehicle: { label: 'Автомобиль', minWidth: 7.5, weight: 1.35, value: (o: DashboardOrder) => o.vehicle },
-  date: { label: 'Дата', minWidth: 5.5, weight: .8, value: (o: DashboardOrder) => o.date },
-  people: { label: 'Исполнители', minWidth: 8, weight: 1.4, value: (o: DashboardOrder) => peopleNames(o.people) },
+  vehicle: { label: 'Автомобиль', minWidth: 10.5, weight: 1.55, value: (o: DashboardOrder) => o.vehicle },
+  date: { label: 'Дата визита', minWidth: 5.9, weight: .8, value: (o: DashboardOrder) => o.date },
+  people: { label: 'Исполнители', minWidth: 8, weight: 1.4, value: (o: DashboardOrder) => peopleNames(o.performers.length ? o.performers : o.people) },
   progress: { label: 'Готовность', minWidth: 6.2, weight: .9, value: (o: DashboardOrder) => {
     const { done, total } = workSummary(o);
     return total ? done + '/' + total : '';
@@ -21,8 +21,10 @@ export const orderColumns = {
     const { done, total } = workSummary(o);
     return total ? done / total : null;
   } },
-  phase: { label: 'Состояние', minWidth: 7, weight: 1, value: (o: DashboardOrder) =>
+  phase: { label: 'Статус', minWidth: 7.4, weight: 1, value: (o: DashboardOrder) =>
     [o.phaseLabel, o.inReview ? 'На проверке' : ''].filter(Boolean).join(', ') },
+  location: { label: 'Место', minWidth: 6, weight: .95, value: (o: DashboardOrder) => o.location },
+  completion: { label: 'Готовность в таблице', minWidth: 8, weight: 1.2, value: (o: DashboardOrder) => o.sheetCompletion },
   amount: { label: 'По прайсу', minWidth: 5.5, weight: .85, value: (o: DashboardOrder) => o.catalogueKopeks },
   colour: { label: 'Цвет', minWidth: 5, weight: .85, value: (o: DashboardOrder) => o.colour },
   group: { label: 'Группа', minWidth: 6, weight: .9, value: (o: DashboardOrder) => o.group },
@@ -70,16 +72,16 @@ export interface OrderTableSettings {
 }
 
 export const orderTableDefaults: OrderTableSettings = {
-  main: { columns: ['vehicle', 'date', 'phase', 'progress', 'people', 'amount'],
+  main: { columns: ['vehicle', 'date', 'phase', 'location', 'people', 'completion'],
     sort: { column: 'date', direction: 'asc' } },
-  alfortMain: { columns: ['vin', 'vehicle', 'date', 'people', 'completion', 'colour'], sort: null },
+  alfortMain: { columns: ['vehicle', 'date', 'phase', 'location', 'people', 'completion'], sort: null },
   views: [],
   workSort: { column: 'date', direction: 'asc' },
 };
 
 export function maskedVin(vin: string) {
-  const value = vin.trim();
-  return value ? 'VIN....' + value.slice(-4) : '';
+  const value = vin.trim().replace(/[\s‐‑‒–—−-]/gu, '');
+  return value ? 'VIN …' + value.slice(-4) : '';
 }
 
 function peopleNames(people: readonly { name: string }[]) {

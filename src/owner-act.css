@@ -23,3 +23,18 @@
 .order-commercial label, .act-form label:has(select) { display: grid; gap: .25rem; }
 .order-commercial :is(input, select), .act-form select { width: 100%; min-width: 0; min-height: 44px; }
 .order-commercial .button-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.owner-visit-card .act-form { gap: .85rem; padding: 1.2rem 1.4rem; }
+.owner-visit-card .act-form h3 { font-size: 1.14rem; }
+.owner-visit-card .act-form .act-parties { padding-block: .9rem; border-block: 1px solid var(--line); }
+.owner-visit-card .act-parties dd { color: var(--ink); font-weight: 720; overflow-wrap: anywhere; }
+.owner-visit-card .act-form .act-fields { margin-block: .75rem; }
+.owner-visit-card .act-form .button-row { justify-content: flex-end; }
+.owner-visit-card .act-form .button { display: inline-flex; gap: .35rem; align-items: center; }
+.act-work-list { list-style: none; padding: 0; margin: .25rem 0 .65rem; }
+.act-work-list li { display: flex; justify-content: space-between; gap: .4rem .8rem; align-items: baseline; padding-block: .4rem; font-size: .88rem; }
+.act-work-list li span { overflow-wrap: anywhere; }
+.act-work-list li strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.act-form .act-preview-total { padding-block-start: .7rem; border-block-start: 1px solid var(--line); display: flex;
+  justify-content: space-between; gap: .5rem; align-items: baseline; font-weight: 750; }
+.act-frozen-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; background: var(--info-soft, #e5f0fb);
+  color: var(--info, #295781); margin: 0; font-size: .87rem; padding: .8rem 1rem; border-radius: .65rem; }

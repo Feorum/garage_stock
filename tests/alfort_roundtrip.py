@@ -83,7 +83,7 @@ def exercise_roundtrip(db, directory=None, chromium=None):
         browser_step(db,directory,chromium,'activate',baseline[0]['order_id'])
         journal_settings=db.rpc(owner,'garage_owner_preferences')['orderTable']
         assert journal_settings['main']==legacy_layout and journal_settings['views']==legacy_views
-        assert journal_settings['alfortMain']['sort'] is None and len(journal_settings['alfortMain']['columns'])==13
+        assert journal_settings['alfortMain']['sort'] is None and len(journal_settings['alfortMain']['columns'])==14
         browser_step(db,directory,chromium,'mechanic',baseline[0]['order_id'])
     assert db.transport(people[0],'garage_alfort_mirror',{})['error']
     for actor in (owner, people[0]):
@@ -318,22 +318,23 @@ def browser_step(db, directory, chromium, step, oid=None):
                 expect(page.locator('.owner-alfort-preview')).to_have_count(0)
                 completed=journal.locator('[data-alfort-state="completed"]')
                 expect(completed).to_have_count(1)
-                expect(completed.get_by_role('img',name='Отмечено в таблице',exact=True)).to_be_visible()
+                expect(completed.get_by_text('Отмечено',exact=True)).to_be_visible()
                 live_row=journal.locator(f'[data-alfort-row="3"][data-order-id="{oid}"]')
-                expect(live_row.get_by_role('img',name='Не отмечено в таблице',exact=True)).to_be_visible()
+                expect(live_row.get_by_text('Не отмечено',exact=True)).to_be_visible()
                 expect(live_row.locator('time')).to_have_text('06.12')
                 expect(live_row.locator('time')).to_have_attribute('datetime','2026-12-06')
-                expect(live_row.locator('.od-cell-people .od-cell-value')).to_have_text('—')
-                expect(live_row.locator('.od-cell-vin .od-cell-value')).to_have_text('TEST0000000000001')
+                expect(live_row.locator('.od-cell-people .od-cell-value')).to_have_text('Не назначены')
+                expect(live_row.locator('.od-cell-vehicle .od-cell-value')).to_contain_text('VIN …0001')
+                expect(live_row).not_to_contain_text('TEST0000000000001')
                 assert journal.locator('[data-alfort-row]').first.get_attribute('data-alfort-row') == '3'
 
                 journal.get_by_role('button',name='Столбцы',exact=True).click()
                 panel=journal.get_by_role('list',name='Столбцы таблицы')
-                expect(panel.get_by_role('checkbox')).to_have_count(13)
-                for label in ('Дата','День','Менеджер','Автомобиль','VIN','Цвет','Оклейка','Тонировка','Готовность',
-                              'Место','Дата выдачи авто','Примечание','Исполнители'):
+                expect(panel.get_by_role('checkbox')).to_have_count(14)
+                for label in ('Дата визита','День','Менеджер','Автомобиль','VIN','Цвет','Оклейка','Тонировка','Готовность в таблице',
+                              'Место','Дата выдачи авто','Примечание','Исполнители','Статус'):
                     panel.get_by_role('checkbox',name=f'Показывать столбец «{label}»',exact=True).check()
-                expect(live_row.locator('.od-cell')).to_have_count(13)
+                expect(live_row.locator('.od-cell')).to_have_count(14)
                 expect(live_row.locator('.od-cell-wrapping .od-cell-value span')).to_have_attribute('title','W11\nЗаметка G')
                 expect(live_row.locator('.od-cell-handover .od-cell-value')).to_have_text('07.12.2026')
                 journal.get_by_role('button',name='Столбцы',exact=True).click()
@@ -350,13 +351,13 @@ def browser_step(db, directory, chromium, step, oid=None):
                     journal.get_by_role('button',name='Экспорт',exact=True).click()
                 with downloaded.value.path().open(encoding='utf-8-sig',newline='') as contents:
                     exported=list(csv.reader(contents,delimiter=';'))
-                assert len(exported)==2 and len(exported[0])==13
-                assert exported[1][exported[0].index('Дата')]=='06.12'
-                assert exported[1][exported[0].index('Готовность')]=='Не отмечено'
+                assert len(exported)==2 and len(exported[0])==14
+                assert exported[1][exported[0].index('Дата визита')]=='06.12'
+                assert exported[1][exported[0].index('Готовность в таблице')]=='Не отмечено'
 
                 live_row.get_by_role('link').click()
                 card=page.get_by_role('dialog',name='Карточка заказа')
-                expect(card.get_by_role('region',name='Комментарий к Заказу',exact=True)).to_contain_text('Оставить ключи')
+                expect(card.get_by_role('region',name='Комментарий менеджера',exact=True)).to_contain_text('Оставить ключи')
                 page.keyboard.press('Escape')
                 journal.get_by_role('button',name='Сбросить фильтры').click()
                 completed.get_by_role('button').click()
@@ -367,18 +368,18 @@ def browser_step(db, directory, chromium, step, oid=None):
                 page.set_viewport_size({'width':1440,'height':1000})
                 head=journal.get_by_role('group',name='Сортировка по столбцам')
                 expect(head.get_by_role('button',name='Дата выдачи авто',exact=True)).to_be_visible()
-                expect(journal.get_by_role('button',name='Порядок таблицы')).to_have_attribute('aria-pressed','true')
+                expect(journal.get_by_role('combobox',name='Столбец сортировки')).to_have_value('')
             elif step=='performers':
                 journal=page.get_by_role('region',name='Список заказов',exact=True)
                 closed=journal.locator('[data-alfort-row="3"]')
                 names=closed.locator('.od-cell-people .od-cell-value')
                 expect(names).to_contain_text('Фёдор')
-                assert set(names.inner_text().split(', ')) == {'Фёдор','Миша','Андрей'}
+                assert set(names.locator('.visit-person > :last-child').all_text_contents()) == {'Фёдор','Миша','Андрей'}
                 expect(closed.get_by_role('link')).to_be_visible()
                 custom=journal.locator(f'[data-order-id="{oid}"]')
                 expect(custom.locator('.od-cell-people .od-cell-value')).to_have_text('Андрей')
                 expect(custom.locator('.od-cell-date .od-cell-value')).to_have_text('08.12.2026')
-                expect(custom.get_by_role('img',name='Не готово в приложении')).to_be_visible()
+                expect(custom.locator('.od-cell-completion .od-cell-value')).to_have_text('—')
                 expect(custom).not_to_contain_text('44444')
                 expect(custom).not_to_contain_text('334455')
             elif step=='mechanic':

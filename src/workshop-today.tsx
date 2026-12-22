@@ -1,21 +1,23 @@
 import { useMemo, useState } from 'preact/hooks';
-import { ArrowUpRight, ArrowRight, CalendarDays, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Undo2 } from 'lucide-preact';
-import { dashboardScopeHref, shiftDate, type DashboardOrder } from './dashboard-model';
-import { Connection, NewOrderLink, Progress, Status } from './interface';
+import { ArrowUpRight, ArrowRight, CalendarDays, ChevronRight, ClipboardCheck, MessageSquare, Undo2 } from 'lucide-preact';
+import { dashboardScopeHref, type DashboardOrder } from './dashboard-model';
+import { maskedVin } from './dashboard-order-table';
+import { VisitColour, VisitPeople, VisitPlace, VisitStatus } from './dashboard-visit';
+import { Connection, NewOrderLink, Progress } from './interface';
 import { ManagerIntakes } from './owner-intakes';
-import { MechanicComments, ReviewActions } from './owner-review';
+import { ReviewActions } from './owner-review';
 import { hasOpenMechanicComments, missingReviewPrices, readyForClosure } from './owner-review-model';
 import { useDashboardRows, useOwnerData, useResource, type Prices } from './owner-data';
 import type { OwnerOrder } from './owner-model';
-import { taskName, participants, isTerminal } from './shift-model';
-import { money } from './pay-model';
+import { newestFirst } from './order-calendar';
 import { workSummary, workshopOverview } from './workshop-model';
 import { workshopDay, type Client } from './workspace-types';
 import './workshop-today.css';
 
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long' });
 const headingDate = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
-const weekday = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'short' });
+const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const plurals = new Intl.PluralRules('ru-RU');
 const clock = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', hour: '2-digit', minute: '2-digit' });
 const onDate = (day: string) => new Date(day + 'T12:00:00Z');
 
@@ -26,118 +28,130 @@ function GroupTitle({ title, count, href, action }: { title: string; count: numb
   </div>;
 }
 
-function Vehicle({ row }: { row: DashboardOrder }) {
-  const meta = [row.isCustom && 'Кастомный', row.colour,
-    row.date && row.date !== workshopDay() ? date.format(onDate(row.date)) : ''].filter(Boolean);
-  return <span class="today-vehicle"><strong>{row.vehicle}</strong>
-    {meta.length > 0 && <small>{meta.join(' · ')}</small>}
-  </span>;
-}
-
-function Names({ people }: { people: DashboardOrder['people'] }) {
-  if (!people.length) return <span class="today-names">Нет отметок</span>;
-  return <span class="today-names">
-    <span class="today-faces" aria-hidden="true">
-      {people.slice(0, 3).map(person =>
-        <span key={person.id} style={{ '--person': person.color || '#526f91' }}>{person.name?.slice(0, 1)}</span>)}
-    </span>
-    <span>{people.map(p => p.name || 'Механик').join(', ')}</span>
-  </span>;
-}
-
-function ActiveVisit({ row, order }: { row: DashboardOrder; order?: OwnerOrder }) {
-  const { done, total, remaining } = workSummary(row);
-  const note = row.returned && order?.vehicle_workflow?.return_note?.trim();
-  return <a class="today-row work-visit" href={row.href}>
-    <Vehicle row={row} />
-    <span class="today-scope" title={note || undefined}>
-      {row.returned && <Status tone="returned" icon={Undo2}>{note ? 'Возврат · ' + note : 'На доработке'}</Status>}
-      {remaining.length ? remaining.map(job => job.name).join(', ') : total ? 'Работы готовы' : 'Нет работ'}
-    </span>
-    <Names people={row.people} />
-    <Progress done={done} total={total} />
-    <ChevronRight size={16} aria-hidden="true" />
-  </a>;
-}
-
-function PlannedVisit({ row, late = false }: { row: DashboardOrder; late?: boolean }) {
-  return <a class="today-row planned-visit" href={row.href}>
-    <Vehicle row={row} />
-    <span class="today-scope">{row.works.map(job => job.name).join(' · ') || (row.isCustom ? 'Кастомный заказ' : 'Нет работ')}</span>
-    <Status tone={late ? 'attention' : 'neutral'} icon={CalendarDays}>
-      {!row.date ? 'Без даты' : row.dateKind === 'due' ? 'Срок' : late ? 'Проверить' : 'В плане'}
-    </Status>
-    <ChevronRight size={16} aria-hidden="true" />
-  </a>;
-}
-
-function ReviewVisit({ client, row, order, prices, current, refresh }: {
-  client: Client; row: DashboardOrder; order: OwnerOrder; prices: Prices | null; current: boolean; refresh(message?: string): void;
+function VisitRow({ row, today, kind, reviewLabel }: {
+  row: DashboardOrder; today: string; kind: 'work' | 'planned' | 'review'; reviewLabel?: string;
 }) {
-  const checks = order.tasks.filter(t => t.status === 'completed');
-  const people = Array.from(new Map(checks.flatMap(task => participants(task)
-    .filter(p => p.status === 'confirmed').map(p => [p.mechanic_id, { ...p, id: p.mechanic_id }]))).values());
-  const missing = missingReviewPrices(order, prices?.get(order.id)?.tasks);
-  const remaining = order.tasks.filter(task => !isTerminal(task));
-  const ready = readyForClosure(order);
-  const handed = order.vehicle_workflow?.handed_at;
-  return <article class="today-row review-visit" data-order-id={order.id}>
-    <a class="today-visit-link" href={row.href}><Vehicle row={row} /></a>
-    <span class="today-scope">
-      {remaining.length > 0 ? <Status tone="attention" icon={CircleDashed}>С остатком</Status>
-        : !ready ? <Status tone="attention" icon={CircleDashed}>На проверке</Status>
-        : missing.length ? <Status tone="attention" icon={CircleAlert}>Уточнить цену</Status>
-        : <Status tone="ready" icon={CircleCheck}>К сверке</Status>}
-      <small>{remaining.length ? remaining.map(taskName).join(', ') : missing.length ? missing.map(taskName).join(', ')
-        : row.catalogueKopeks !== null ? 'По прайсу · ' + money(row.catalogueKopeks)
-        : prices ? 'Сумма недоступна' : 'Цена не загружена'}</small>
+  const { done, total } = workSummary(row);
+  const due = row.details?.dueDate;
+  const { date: visitDate } = row;
+  const oldPlan = kind === 'planned' && visitDate && visitDate < today && row.dateKind !== 'due';
+  const dateLabel = due ? 'Срок · ' + date.format(onDate(due))
+    : visitDate && visitDate !== today ? date.format(onDate(visitDate)) : '';
+  return <a class={`today-row ${kind}-visit`} href={row.href} data-order-id={row.id}>
+    <span class="today-vehicle">
+      <strong>{row.vehicle}</strong>
+      <small>{[maskedVin(row.vin), row.isCustom && 'Кастомный'].filter(Boolean).join(' · ') || 'VIN не указан'}</small>
     </span>
-    <div class="today-sender"><Names people={people} />
-      {handed && Number.isFinite(Date.parse(handed)) && <time dateTime={handed}>{clock.format(new Date(handed))}</time>}
-    </div>
-    {!ready && order.vehicle_workflow?.can_return
-      ? <ReviewActions order={order} current={current} client={client} refresh={refresh} />
-      : <a class="button button-small" href={row.href}>{ready ? 'Сверить' : 'Открыть'}<ChevronRight size={14} aria-hidden="true" /></a>}
-  </article>;
+    <span class="today-place"><VisitPlace location={row.location} /><VisitColour colour={row.colour} /></span>
+    <VisitPeople people={row.performers} />
+    <span class="today-completion">
+      {total ? <Progress done={done} total={total} /> :
+        <span class="today-no-progress">{row.isCustom ? 'Нет данных о работах' : 'Нет работ'}</span>}
+      <span class="today-current">
+        <VisitStatus order={row} label={reviewLabel || (!visitDate && kind === 'planned' ? 'Без даты'
+          : oldPlan ? 'Проверить дату' : undefined)} tone={oldPlan ? 'attention' : undefined} />
+        {dateLabel && <small>{dateLabel}</small>}
+      </span>
+    </span>
+    <ChevronRight class="today-visit-arrow" size={16} aria-hidden="true" />
+  </a>;
+}
+
+function ReviewVisit({ client, row, order, prices, current, refresh, today }: {
+  client: Client; row: DashboardOrder; order: OwnerOrder; prices: Prices | null; current: boolean;
+  refresh(message?: string): void; today: string;
+}) {
+  const missing = missingReviewPrices(order, prices?.get(order.id)?.tasks);
+  const ready = readyForClosure(order);
+  const remaining = workSummary(row).remaining.length;
+  const label = remaining ? 'С остатком · ' + remaining : missing.length ? 'Уточнить цену' : ready ? 'Ждёт решения' : undefined;
+  if (!ready && order.vehicle_workflow?.can_return) {
+    return <article class="today-review-item">
+      <VisitRow row={row} today={today} kind="review" reviewLabel={label} />
+      <ReviewActions order={order} current={current} client={client} refresh={refresh} />
+    </article>;
+  }
+  return <VisitRow row={row} today={today} kind="review" reviewLabel={label} />;
 }
 
 function Week({ days, today, week }: Pick<ReturnType<typeof workshopOverview>, 'days' | 'week'> & { today: string }) {
-  const tomorrow = shiftDate(today, 1);
   const [picked, setPicked] = useState('');
-  const chosen = days.find(d => d.day === picked) || days.find(d => d.day === tomorrow && d.orders.length)
-    || days.find(d => d.day === today)!;
+  const chosen = days.find(d => d.day === picked);
   const max = Math.max(1, ...days.map(d => d.orders.length));
   const count = days.reduce((sum, d) => sum + d.orders.length, 0);
   const start = onDate(week);
   const end = onDate(days[6].day);
-  return <aside class="today-week" aria-label="Запись на неделю">
-    <div class="today-group-title"><h2>Запись на неделю</h2>
-      <a href="#home" aria-label="Календарь заказов" title="Календарь заказов"><CalendarDays size={18} /></a>
+  return <section class="today-week" aria-label="Загрузка недели">
+    <div class="today-side-heading">
+      <h2>Загрузка недели</h2>
+      <a href="#home" aria-label="Календарь заказов" title="Календарь заказов"><CalendarDays size={18} aria-hidden="true" /></a>
     </div>
     <div class="today-week-range">
       <span>{start.getUTCMonth() === end.getUTCMonth() ? start.getUTCDate() : date.format(start)}–{date.format(end)}</span>
       <span>Визитов · {count}</span>
     </div>
     <div class="today-week-days" role="group" aria-label="Визиты по дням">
-      {days.map(({ day, orders }) => <button key={day} type="button" aria-pressed={day === chosen.day} aria-current={day === today ? 'date' : undefined}
-        title={date.format(onDate(day)) + ' · Визитов ' + orders.length} aria-description={date.format(onDate(day)) + ' · Визитов ' + orders.length}
-        onClick={() => setPicked(day)}>
-        <span>{orders.length}</span><span class="today-day-bar" style={{ height: 'max(3px, calc(var(--week-scale, 83px) * ' + orders.length / max + '))' }} />
-        <span class="today-day-label">{weekday.format(onDate(day))}</span>
+      {days.map(({ day, orders }, index) => <button key={day} type="button" aria-pressed={day === picked}
+        aria-current={day === today ? 'date' : undefined} aria-controls={day === picked ? 'today-selected-day' : undefined}
+        aria-label={date.format(onDate(day)) + ' · Визитов ' + orders.length}
+        onClick={() => setPicked(picked === day ? '' : day)}>
+        <span>{orders.length}</span>
+        <span class="today-bar-scale" aria-hidden="true">
+          <span class="today-day-bar" style={{ height: 'max(3px, ' + (orders.length / max * 100) + '%)' }} />
+        </span>
+        <span>{weekdays[index]}</span>
       </button>)}
     </div>
-    <div class="today-selected-day" aria-live="polite">
-      <GroupTitle title={chosen.day === today ? 'Сегодня' : chosen.day === tomorrow ? 'Завтра' : weekday.format(onDate(chosen.day))}
-        count={chosen.orders.length} href={dashboardScopeHref(week, 'visits', chosen.day)} action={date.format(onDate(chosen.day))} />
+    {chosen && <div class="today-selected-day" id="today-selected-day">
+      <a class="today-day-journal" href={dashboardScopeHref(week, 'visits', chosen.day)}>
+        {date.format(onDate(chosen.day))} · В журнал <ArrowUpRight size={14} aria-hidden="true" />
+      </a>
       {chosen.orders.map(row => <a key={row.key} class="today-booking" href={row.href}>
-        <span><strong>{row.vehicle}</strong><small>{row.dateKind === 'due' ? 'Срок · ' : ''}{row.works[0]?.name || row.phaseLabel}
-          {row.works.length > 1 && ' +' + (row.works.length - 1)}</small></span>
-        {row.isCustom && <span>Кастомный</span>}
+        <strong>{row.vehicle}</strong>
+        <small>{[maskedVin(row.vin), row.phaseLabel].filter(Boolean).join(' · ')}</small>
       </a>)}
       {!chosen.orders.length && <p class="today-empty">На этот день записей нет.</p>}
-    </div>
-    <a class="button button-small today-schedule-link" href="#home">Открыть расписание <ArrowRight size={16} aria-hidden="true" /></a>
-  </aside>;
+    </div>}
+  </section>;
+}
+
+function Attention({ comments, returned, reviewCount }: {
+  comments: OwnerOrder[]; returned: OwnerOrder[]; reviewCount: number;
+}) {
+  const messages = comments.flatMap(order => (order.mechanic_comments || []).map(comment => ({ order, comment })))
+    .sort((a, b) => newestFirst(a.comment.created_at, b.comment.created_at));
+  const returns = [...returned].sort((a, b) => newestFirst(a.vehicle_workflow?.returned_at, b.vehicle_workflow?.returned_at));
+  const latest = messages[0];
+  const lastReturn = returns[0];
+  const commentForms: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'комментарий', few: 'комментария' };
+  const commentCount = messages.length + ' ' + (commentForms[plurals.select(messages.length)] || 'комментариев');
+  return <section class="today-attention" aria-label="Требует внимания">
+    <div class="today-side-heading"><h2>Требует внимания</h2></div>
+    {latest && <a class="today-attention-link" href={'#orders/' + encodeURIComponent(latest.order.id)}>
+      <span class="today-attention-icon is-comment"><MessageSquare size={18} aria-hidden="true" /></span>
+      <span><strong>Комментарий к {latest.order.vehicle}</strong>
+        <span class="today-comment-preview">{latest.comment.note}</span>
+        <small>{latest.comment.author}
+          {Number.isFinite(Date.parse(latest.comment.created_at)) &&
+            <> · <time dateTime={latest.comment.created_at}>{clock.format(new Date(latest.comment.created_at))}</time></>}
+        </small>
+      </span><ChevronRight size={16} aria-hidden="true" />
+    </a>}
+    {lastReturn && <a class="today-attention-link" href={'#orders/' + encodeURIComponent(lastReturn.id)}>
+      <span class="today-attention-icon is-return"><Undo2 size={18} aria-hidden="true" /></span>
+      <span><strong>Возврат · {lastReturn.vehicle}</strong>
+        {lastReturn.vehicle_workflow?.return_note && <small>{lastReturn.vehicle_workflow.return_note}</small>}
+      </span><ChevronRight size={16} aria-hidden="true" />
+    </a>}
+    {(reviewCount > 0 || messages.length > 0) && <a class="today-attention-link" href="#shift">
+      <span class="today-attention-icon is-review"><ClipboardCheck size={18} aria-hidden="true" /></span>
+      <span><strong>{reviewCount ? 'На проверке' : 'Комментарии механиков'}</strong>
+        <small>{[reviewCount > 0 && reviewCount + (reviewCount === 1 ? ' передан' : ' передано'),
+          messages.length > 0 && commentCount].filter(Boolean).join(' · ')}</small>
+      </span><ChevronRight size={16} aria-hidden="true" />
+    </a>}
+    {!latest && !lastReturn && !reviewCount && <p class="today-empty">Новых сообщений, возвратов и передач нет.</p>}
+  </section>;
 }
 
 export function WorkshopToday({ client, online }: { client: Client; online: boolean }) {
@@ -152,7 +166,8 @@ export function WorkshopToday({ client, online }: { client: Client; online: bool
   const { working, review, todayPlan, backlog, week, days } = useMemo(() =>
     workshopOverview(rows, standard.data || [], today), [rows, standard.data, today]);
   const comments = standard.data?.filter(hasOpenMechanicComments) || [];
-  const byId = new Map(standard.data?.map(o => [o.id, o]));
+  const returnedIds = new Set(working.filter(order => order.returned).map(order => order.id));
+  const returned = standard.data?.filter(order => returnedIds.has(order.id)) || [];
   const dashboards = new Map(rows.filter(r => !r.isCustom).map(row => [row.id, row]));
   const retry = (feedback?: string) => {
     if (feedback) setMessage(feedback);
@@ -163,7 +178,7 @@ export function WorkshopToday({ client, online }: { client: Client; online: bool
     <header class="today-header">
       <div>
         <time dateTime={today}><CalendarDays size={15} aria-hidden="true" /><span>{headingDate.format(onDate(today))}</span></time>
-        <div><h1 data-route-heading tabIndex={-1}>Мастерская</h1>{online && <Connection online />}</div>
+        <div><h1 data-route-heading tabIndex={-1}>Мастерская</h1><Connection online={online} /></div>
       </div>
       <NewOrderLink />
     </header>
@@ -173,41 +188,36 @@ export function WorkshopToday({ client, online }: { client: Client; online: bool
     </p>}
     {message && <p class="notice" role="status">{message}</p>}
     {!standard.loaded || !custom.loaded ? <p role="status">Загружаем заказы…</p>
-      : !standard.data ? null :
+      : !standard.data && !custom.data?.length ? null :
       <div class="today-grid">
         <div class="today-groups">
           <section aria-label="В работе">
-            <GroupTitle title="В работе" count={working.length} action="В журнале" href="#orders?status=workshop" />
-            {working.length ? <>
-              <div class="today-table-head work-visit" aria-hidden="true">
-                <span>Автомобиль</span><span>Осталось выполнить</span><span>Исполнители</span><span>Готово</span>
-              </div>
-              {working.map(row => <ActiveVisit key={row.key} row={row} order={byId.get(row.id)} />)}
-            </> : <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Сейчас нет машин в работе.'}</p>}
+            <GroupTitle title="В работе" count={working.length} action="В журнал" href="#orders?status=workshop" />
+            {working.map(row => <VisitRow key={row.key} row={row} today={today} kind="work" />)}
+            {!working.length && <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Сейчас нет машин в работе.'}</p>}
           </section>
           <section aria-label="План на сегодня">
-            <GroupTitle title="Ещё сегодня" count={todayPlan.length} action="Все визиты дня" href={dashboardScopeHref(week, 'visits', today)} />
-            {todayPlan.map(row => <PlannedVisit key={row.key} row={row} />)}
+            <GroupTitle title="Ещё сегодня" count={todayPlan.length} action="В журнал" href={dashboardScopeHref(week, 'visits', today)} />
+            {todayPlan.map(row => <VisitRow key={row.key} row={row} today={today} kind="planned" />)}
             {!todayPlan.length && <p class="today-empty">{failed ? 'Нет актуальных данных.' : 'Новых записей на сегодня нет.'}</p>}
           </section>
           <section aria-label="На проверке">
-            <GroupTitle title="На проверке" count={review.length + comments.length} href="#shift"
-              action={comments.length ? "Все на проверке" : "Все передачи"} />
+            <GroupTitle title="На проверке" count={review.length} href="#shift" action="Все передачи" />
             {review.map(order => <ReviewVisit key={order.id} order={order} row={dashboards.get(order.id)!} prices={prices.data}
-              current={online && !standard.failed} client={client} refresh={retry} />)}
-            {comments.map(order => <article key={order.id} class="today-comment-visit">
-              <a href={'#orders/' + encodeURIComponent(order.id)}>{order.vehicle}</a>
-              <MechanicComments order={order} />
-            </article>)}
-            {!review.length && !comments.length && <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Нет заказов на проверке.'}</p>}
+              current={online && !standard.failed} client={client} refresh={retry} today={today} />)}
+            {!review.length && <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Нет заказов на проверке.'}</p>}
           </section>
           <ManagerIntakes intakes={intakes.data} failed={intakes.failed} retry={retry} />
           {backlog.length > 0 && <details class="today-backlog">
-            <summary>Открытые заказы за прошлые дни и без даты · {backlog.length}</summary>
-            {backlog.map(row => <PlannedVisit key={row.key} row={row} late />)}
+            <summary>Ранее и без даты · {backlog.length}</summary>
+            {backlog.map(row => <VisitRow key={row.key} row={row} today={today} kind="planned" />)}
           </details>}
         </div>
-        <Week key={today} days={days} today={today} week={week} />
+        <aside class="today-sidebar">
+          <Week key={today} days={days} today={today} week={week} />
+          <Attention comments={comments} returned={returned} reviewCount={review.length} />
+          <a class="button today-schedule-link" href="#home">Открыть расписание <ArrowRight size={16} aria-hidden="true" /></a>
+        </aside>
       </div>}
   </div>;
 }

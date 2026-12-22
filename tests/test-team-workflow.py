@@ -698,8 +698,11 @@ if __name__ == '__main__':
                           'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql',
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
                           'workbook-export.sql','mechanic-payroll-formula.sql',
-                          'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql','mechanic-week.sql'):
+                          'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql','mechanic-week.sql',
+                          'owner-journal-writes.sql','owner-reporting.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
+            from owner_journal_races import exercise_journal_races
+            exercise_journal_races(database, OWNER, A, B)
             if not args.sql_only:
                 exercise_custom_order(database, args.directory, args.chromium, OWNER)
             from alfort_roundtrip import exercise_roundtrip

@@ -281,6 +281,12 @@ export function createClient() {
       return { data: fixture.invalidHandoffReplies.shift(), error: null };
     }
     const owner = currentRole() === 'admin';
+    if (name === 'garage_report_month') {
+      if (!owner) return errorResult('Owner access required.', '42501');
+      const empty = { received: '0', spent: '0', count: 0 };
+      return { data: { snapshot: 'empty', month: args.p_month, as_of: args.p_month, next: null,
+        rows: [], totals: empty, selection: empty, staff: [], acts: [], results: [], expenses: [], pending: [] }, error: null };
+    }
     if (name === 'garage_owner_preferences' || name === 'garage_save_owner_preference') {
       if (!owner) return errorResult('Owner access required.', '42501');
       const key = 'fixture-preferences-' + user.id;

@@ -9,6 +9,8 @@ import re
 
 from playwright.sync_api import sync_playwright, expect
 
+from finance_dialog_browser import open_finance_shortcut
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('garage_smoke', ROOT / 'tests/browser-smoke.py')
 smoke = importlib.util.module_from_spec(SPEC)
@@ -278,8 +280,7 @@ def check_custom_prefill(browser, base):
     try:
         page.goto(base + '/index.html#today')
         smoke.ready(page, 'Test Owner')
-        nav = page.get_by_role('navigation', name='Кабинет владельца')
-        nav.get_by_role('link', name='Финансы', exact=True).click()
+        opener = open_finance_shortcut(page)
         page.locator('.workspace-menu a[href="#ledger"]').click()
         page.get_by_role('button', name='Добавить запись', exact=True).click()
         form = page.locator('.ledger-form')
@@ -307,6 +308,9 @@ def check_custom_prefill(browser, base):
         assert cells['C']['origin_order'] == 'custom:' + orders[2]['id']
         assert not page.evaluate("""__garageCalls.some(c => ['garage_add_cash_movement',
             'garage_save_alfort_receipt', 'garage_act_save', 'garage_save_custom_order'].includes(c.name))""")
+        page.keyboard.press('Escape')
+        expect(page).to_have_url(base + '/index.html#today')
+        expect(opener).to_be_focused()
         assert not errors and not live, (errors, live)
     finally:
         context.close()

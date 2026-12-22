@@ -4,6 +4,8 @@ import re
 
 from playwright.sync_api import expect
 
+from finance_dialog_browser import open_finance_shortcut
+
 
 def exercise_recipient_reload(browser, base, new_page, kind):
     """An old selection cannot authorize a new movement when the current list is unavailable."""
@@ -169,11 +171,11 @@ def exercise_mechanic_payout(browser, base, new_page):
     try:
         page.expose_function('__garageRpcFixture', owner_rpc)
         page.goto(base + '/index.html#orders')
-        finance = page.get_by_role('navigation', name='Кабинет владельца').get_by_role('link', name='Финансы')
+        launcher = page.get_by_role('button', name='Поиск и действия', exact=True)
         dialog = page.locator('.workspace-menu')
 
         def cash_book():
-            finance.click()
+            open_finance_shortcut(page)
             dialog.locator('[href="#cash-flow"]').click()
             expect(dialog).to_have_accessible_name('Движение денег')
 
@@ -211,6 +213,7 @@ def exercise_mechanic_payout(browser, base, new_page):
                 page.go_back()
             expect(dialog).to_have_count(0)
             expect(page).to_have_url(base + '/index.html#orders')
+            expect(launcher).to_be_focused()
             assert len(requests) == 1
             assert not page.evaluate('id => JSON.stringify([localStorage, sessionStorage, history.state]).includes(id)',
                                      requests[0]['p_request_id'])

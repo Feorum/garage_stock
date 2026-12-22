@@ -15,6 +15,7 @@ import { Omission } from './owner-omission';
 import { OrderType } from './order-type';
 import { IntakeIssues, isHistoricalAlfortIntake, isPendingManagerIntake } from './owner-intakes';
 import { sourceText } from './alfort-source';
+import type { OrderSection } from './order-section-bar';
 
 interface Props {
   client: Client;
@@ -45,6 +46,7 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
   const drafts = useRef(new Map<string, string>());
   const view = useRef('');
   const giftPrompt = useRef<string>();
+  const nextSection = useRef<{ id: string; section: OrderSection }>();
   view.current = [recordId, directReview, editor?.mode, omission?.id].join('/');
   const editingOrder = Boolean(recordId?.startsWith('edit-'));
   const id = recordId?.replace(/^(?:intake-|edit-)/, '');
@@ -92,6 +94,7 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
   async function freshSeed(): Promise<EditorSeed | null> {
     const latest = await refresh();
     if (editingOrder) {
+      if (activeOrder?.alfort_source && !latest.intakeReady) return null;
       const order = latest.orders.find((o) => o.id === activeOrder?.id && o.status === 'published');
       return order
         ? { mode: 'edit', order, intake: latest.intakes.find((i) => i.order_id === order.id) }
@@ -202,11 +205,15 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                 promptGift={giftPrompt.current === activeOrder.id} offer={data.giftOffer}
                 giftError={data.giftError} client={client} staff={data.staff} mutate={mutate}
                 refreshOrder={refreshOrder} notify={setNotice} reload={freshSeed} saved={afterSave}
-                close={() => navigate('orders', activeOrder.id)} />
+                close={() => navigate('orders', activeOrder.id)} openSection={section => {
+                  nextSection.current = { id: activeOrder.id, section };
+                  navigate('orders', activeOrder.id);
+                }} />
             ) : activeOrder ? (
               <OwnerDetail
                 key={activeOrder.id}
                 order={activeOrder}
+                initialSection={nextSection.current?.id === activeOrder.id ? nextSection.current.section : undefined}
                 staff={data.staff}
                 offer={data.giftOffer}
                 intake={activeIntake}
@@ -223,6 +230,7 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                 edit={(promptGift = false) => {
                   setNotice('');
                   giftPrompt.current = promptGift ? activeOrder.id : undefined;
+                  nextSection.current = undefined;
                   navigate('orders', 'edit-' + activeOrder.id);
                 }}
                 omit={() => setOmission(activeOrder)}

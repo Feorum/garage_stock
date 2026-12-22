@@ -96,25 +96,6 @@ function WeekDatePicker({ week, onChange }: { week: string | null; onChange: Pro
   </label>;
 }
 
-export function DashboardWeekNavigation({ week, currentWeek, onChange }: {
-  week: string; currentWeek: string; onChange: Props['onWeekChange'];
-}) {
-  const previous = shiftDate(week, -7);
-  const next = shiftDate(week, 7);
-  return <div class="dash-calendar-week" role="group" aria-label="Период расписания">
-    <span class="dash-calendar-range" aria-live="polite">{rangeLabel(week, shiftDate(week, 13) || lastDayOfWeek(week))}</span>
-    <div class="dash-period-controls">
-      <button type="button" aria-label="Предыдущая неделя" title="Предыдущая неделя"
-        disabled={!previous} onClick={() => onChange(previous)}><Icon name="left" /></button>
-      <button type="button" aria-label="Следующая неделя" title="Следующая неделя"
-        disabled={!next} onClick={() => onChange(next)}><Icon name="right" /></button>
-      <WeekDatePicker week={week} onChange={onChange} />
-      <button type="button" aria-pressed={week === currentWeek}
-        onClick={() => onChange(currentWeek)}>Текущая неделя</button>
-    </div>
-  </div>;
-}
-
 function Chart({ orders, week, today, drillDown, title = 'Активность', metric, onMetricChange, disabled }: {
   orders: DashboardOrder[]; week: string; today: string; drillDown: boolean; title?: string;
   metric?: WidgetMetric<'chart'>; onMetricChange?: (metric: WidgetMetric<'chart'>) => void; disabled?: boolean;

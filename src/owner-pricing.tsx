@@ -1,4 +1,5 @@
 import './owner-workflow.css';
+import { Pencil } from 'lucide-preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { customerPrice, money, decimal, hundredths, payRead, type Payout, type PrivatePricing } from './pay-model';
 import { isConflict } from './owner-model';
@@ -39,6 +40,7 @@ export function TaskPricing({
   value,
   reload,
   inline = false,
+  editorIcon = false,
   onSaved,
 }: {
   client: GarageClient;
@@ -46,6 +48,7 @@ export function TaskPricing({
   value: PrivatePricing;
   reload(): Promise<void>;
   inline?: boolean;
+  editorIcon?: boolean;
   onSaved?(): void;
 }) {
   const [edit, setEdit] = useState(false);
@@ -195,7 +198,7 @@ export function TaskPricing({
       ) : value.private_version != null && (
         <button ref={trigger} class={inline ? 'money-row-value job-amount' : 'button'} type="button"
           aria-label={inline ? 'Изменить стоимость · ' + display : undefined}
-          disabled={busy} onClick={open}>{inline ? display : 'Изменить стоимость'}</button>
+          disabled={busy} onClick={open}>{inline ? display : 'Изменить стоимость'}{editorIcon && <Pencil size={14} aria-hidden="true" />}</button>
       )}
       {inline && !edit && value.private_comment && <p class="owner-private-comment">{value.private_comment}</p>}
       {error && <p role="alert">{error}</p>}

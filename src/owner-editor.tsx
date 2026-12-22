@@ -1,13 +1,16 @@
+import { CalendarDays, Check, LockKeyhole, Plus, Wrench, X } from 'lucide-preact';
 import { GiftDialog, qualifies, type GiftOffer } from './owner-gift';
 import { useEffect, useState, useRef } from 'preact/hooks';
 import { WORKS, VEHICLE_GROUPS } from './catalogue.js';
 import { orderVehicleChoices, vehicleGroupLabel } from './vehicle-models';
-import type { GarageClient } from './shift-model';
+import { participants, taskName, type GarageClient } from './shift-model';
 import {
   availableWorks,
   errorText,
   sameWorkOrHoodVariant,
   isConflict,
+  intakeAlfortSource,
+  statusText,
   workName,
   type EditorSeed,
   type Mutate,
@@ -23,6 +26,9 @@ import { Quote, SourceReference } from './owner-summary';
 import { OrderType } from './order-type';
 import { formatOrderDay } from './order-calendar';
 import { IntakeIssues } from './owner-intakes';
+import { maskedVin } from './dashboard-order-table';
+import { OrderManagerComment } from './order-manager-comment';
+import { mayLeaveOwnerOrderDraft, useOwnerOrderDraftGuard } from './owner-order-draft-guard';
 
 interface EditorProps {
   seed: EditorSeed;
@@ -71,6 +77,9 @@ export function OrderEditor({
   const mandatory = draft.fields.source === 'owner';
   const ambiguous = resolving && (base.intake?.row_numbers?.length || 0) > 1;
   const options = availableWorks(draft.fields.vehicle_group_code);
+  const [catalogueOpen, setCatalogueOpen] = useState(false);
+  const catalogueButton = useRef<HTMLButtonElement>(null);
+  const committed = useRef(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [gift, setGift] = useState<SelectedGift | null>(null);
   const touchedWork = useRef(false);
@@ -83,6 +92,20 @@ export function OrderEditor({
     draft.fields.vehicle_group_code,
     draft.choices.map((c) => c.work_code),
   );
+  const dirty = Boolean(gift || defaultWorker || JSON.stringify(draft) !== firstDraft);
+  const releaseDraft = useOwnerOrderDraftGuard(editing && dirty && !committed.current, editing && pending && !committed.current);
+  const sourceRevision = (value: EditorSeed) => JSON.stringify([
+    value.intake?.source_missing, value.order?.source_missing, value.order?.alfort_source_ambiguous,
+    value.order?.alfort_source, value.intake?.latest, value.intake?.observations?.map(row => row.raw),
+  ]);
+  const alfort = intakeAlfortSource(seed.intake) || seed.order?.alfort_source;
+  const sourceShifted = editing && !!alfort && sourceRevision(seed) !== sourceRevision(base);
+  useEffect(() => {
+    if (!sourceShifted || busy.current) return;
+    setStale(true);
+    setConflict(seed);
+    setTakeMine({});
+  }, [sourceShifted, seed.intake?.version, seed.order?.version, pending]);
   const giftAvailable = eligible && gift?.code === offer?.work_code;
   const reviewGift = gift && (gift.needsConfirmation || !giftAvailable) ? gift : null;
   useEffect(() => {
@@ -169,6 +192,24 @@ export function OrderEditor({
       return { ...d, choices };
     });
   }
+  function teamField(choice: Choice) {
+    const code = choice.work_code;
+    const people = choice.mechanic_ids.map(id => staff.find(person => person.id === id)?.name ||
+      base.order?.tasks.flatMap(task => task.participants || []).find(person => person.mechanic_id === id)?.name || 'Механик');
+    return <fieldset id={'team-' + code} tabIndex={-1} class="team-picker">
+      <legend>Исполнители · {workName(code)}</legend>
+      {choice.id ? <p>{people.join(', ')} · Состав меняется в разделе «Цены и начисления».</p>
+        : staff.map(person => <label class="work-choice" key={person.id}>
+          <input type="checkbox" checked={choice.mechanic_ids.includes(person.id)} onChange={event => {
+            const next = event.currentTarget.checked
+              ? [...choice.mechanic_ids, person.id]
+              : choice.mechanic_ids.filter(id => id !== person.id);
+            changeChoice(code, { mechanic_ids: next, assigned_to: next[0] || null });
+          }} />{person.name}
+        </label>)}
+    </fieldset>;
+  }
+
   async function loadConflict() {
     try {
       const current = await reload();
@@ -197,7 +238,22 @@ export function OrderEditor({
     setPending(true);
     setMessage('');
     try {
+      if (editing && alfort) {
+        const latest = await reload();
+        if (!latest) {
+          setMessage('Не удалось сверить заявку GPT ALFORT. Ваши данные сохранены в форме.');
+          return;
+        }
+        if (sourceRevision(latest) !== sourceRevision(base)) {
+          setStale(true);
+          setConflict(latest);
+          setTakeMine({});
+          return;
+        }
+      }
       const result = await mutate<{ order_id: string }>(request.name, request.args);
+      committed.current = true;
+      releaseDraft();
       await saved(
         result.order_id,
         editing
@@ -235,10 +291,9 @@ export function OrderEditor({
     </label>
   );
   const foldExtras = narrow && !!changeType;
-  const extras = <>
-    {textInput('vin', resolving ? 'VIN' : 'VIN (необязательно)', 40, resolving)}
-    {textInput('colour', 'Цвет (необязательно)', 80)}
-    <label>
+  const vinInput = textInput('vin', resolving ? 'VIN' : 'VIN (необязательно)', 40, resolving);
+  const colourInput = textInput('colour', 'Цвет (необязательно)', 80);
+  const priorityInput = <label>
       Приоритет
       <select
         value={draft.fields.priority}
@@ -248,18 +303,78 @@ export function OrderEditor({
         <option value="high">Высокий</option>
         <option value="urgent">Срочный</option>
       </select>
-    </label>
+    </label>;
+  const extras = <>{vinInput}{colourInput}{priorityInput}</>;
+  const instructions = <label>
+    Указания (необязательно)
+    <textarea rows={3} maxLength={4000} value={draft.fields.instructions}
+      onInput={e => field('instructions', e.currentTarget.value)} />
+  </label>;
+  const source = <label>
+    Источник заказа
+    <select id="new-source" disabled={base.mode !== 'new'} value={draft.fields.source}
+      onChange={e => field('source', e.currentTarget.value)}>
+      <option value="owner">Назначение владельца</option>
+      <option value="manager">Общая очередь менеджеров</option>
+    </select>
+  </label>;
+  const finder = options.filter(code => !draft.choices.some(choice => choice.work_code === code)
+    && !fixed.some(task => sameWorkOrHoodVariant(code, task.work_code)));
+  const selectedRows = editing ? draft.choices : [];
+  const pricePreview = <>
+    {changeType && draft.fields.vehicle && <p class="order-check-vehicle">
+      <strong>{draft.fields.vehicle}</strong>
+      {draft.fields.planned_date && <time dateTime={draft.fields.planned_date}>{formatOrderDay(draft.fields.planned_date)}</time>}
+      {draft.fields.vin && <span>VIN {draft.fields.vin}</span>}
+    </p>}
+    {!editing && instructions}
+    {giftError && <p role="status">Не удалось проверить предложения для этого заказа.</p>}
+    {reviewGift ? (
+      <div class="gift-selection">
+        <p role="alert">Заказ изменился. Проверьте стоимость работы «{workName(reviewGift.code)}» и выберите, как её сохранить.</p>
+        {giftAvailable && <button type="button" class="button" disabled={!quote}
+          onClick={() => setGift({ ...reviewGift, needsConfirmation: false })}>
+          Подтвердить подарок
+        </button>}
+        <button type="button" class="button" disabled={!reviewGift.added && !quote} onClick={undoGift}>
+          {reviewGift.added ? 'Убрать работу' : 'Оставить работу по текущей цене'}
+        </button>
+      </div>
+    ) : eligible &&
+      offer &&
+      (gift ? (
+        <div class="gift-selection">
+          <p>Подарок клиенту · {workName(gift.code)}</p>
+          <button type="button" class="button" onClick={undoGift}>
+            Отменить подарок
+          </button>
+        </div>
+      ) : (
+        <button type="button" class="button" onClick={() => setDialogOpen(true)}>
+          Выбрать подарок
+        </button>
+      ))}
+    {dialogOpen && eligible && offer && <GiftDialog offer={offer} choose={chooseGift} />}
+    <Quote
+      key={`${quoteRevision ?? ''}/${quoteAttempt}`}
+      giftCode={gift && !reviewGift ? gift.code : undefined}
+      onQuote={setQuote}
+      client={client}
+      group={draft.fields.vehicle_group_code}
+      choices={draft.choices}
+      orderId={base.order?.id}
+    />
   </>;
   return (
     <form
-      class="new-order-form"
+      class={'new-order-form' + (editing ? ' owner-source-edit' : '')}
       onSubmit={submit}
       aria-label={resolving ? 'Проверка заявки менеджера' : editing ? 'Изменение заказа' : 'Новый заказ'}
     >
       {changeType && <OrderType change={changeType} disabled={pending}
         dirty={!!defaultWorker || JSON.stringify(draft) !== firstDraft} />}
       <fieldset disabled={pending} class="order-form-fields">
-        <legend class={!resolving && !editing ? 'sr-only' : undefined}>
+        <legend class={!resolving ? 'sr-only' : undefined}>
           {resolving
             ? 'Проверка заявки менеджера'
             : editing
@@ -275,8 +390,9 @@ export function OrderEditor({
             Перед публикацией разделите повторяющиеся строки в рабочей таблице и обновите заявку.
           </p>
         )}
-        <fieldset>
+        <fieldset class={editing ? 'owner-edit-vehicle' : undefined}>
           <legend>Автомобиль и сроки</legend>
+          {editing && alfort && <span class="owner-edit-source visit-count"><CalendarDays size={13} aria-hidden="true" />GPT ALFORT</span>}
           <div class="form-grid">
             <label>
               Модель автомобиля
@@ -307,18 +423,7 @@ export function OrderEditor({
                 ))}
               </select>
             </label>}
-            <label>
-              Источник заказа
-              <select
-                id="new-source"
-                disabled={base.mode !== 'new'}
-                value={draft.fields.source}
-                onChange={(e) => field('source', e.currentTarget.value)}
-              >
-                <option value="owner">Назначение владельца</option>
-                <option value="manager">Общая очередь менеджеров</option>
-              </select>
-            </label>
+            {editing ? colourInput : source}
             {!mandatory &&
               textInput('manager_label', resolving ? 'Менеджер' : 'Менеджер (необязательно)', 120, resolving)}
             <label>
@@ -338,8 +443,13 @@ export function OrderEditor({
                 onInput={(e) => field('due_date', e.currentTarget.value)}
               />
             </label>
-            {!foldExtras && extras}
+            {editing ? priorityInput : !foldExtras && extras}
           </div>
+          {editing && <details class="vehicle-options">
+            <summary>Реквизиты{draft.fields.vin && ' · ' + maskedVin(draft.fields.vin)}</summary>
+            <div class="form-grid">{vinInput}{source}</div>
+          </details>}
+          {editing && instructions}
           {foldExtras && <details class="vehicle-options">
             <summary>VIN, цвет и приоритет</summary>
             <div class="form-grid">{extras}</div>
@@ -347,8 +457,26 @@ export function OrderEditor({
         </fieldset>
         <fieldset class="ordered-works">
           <legend id="work-legend" tabIndex={-1}>
-            Работы и исполнители
+            Работы и исполнители {editing && <span class="visit-count">{draft.choices.length}</span>}
           </legend>
+          {editing && <div class="owner-edit-catalogue-button">
+            <button type="button" class="button button-small" ref={catalogueButton}
+              aria-expanded={catalogueOpen} aria-controls="owner-work-catalogue"
+              onClick={() => setCatalogueOpen(open => !open)}>
+              <Plus size={16} aria-hidden="true" />Добавить
+            </button>
+          </div>}
+          {editing && <div id="owner-work-catalogue" class="owner-edit-catalogue" hidden={!catalogueOpen}>
+            <p>Каталог работ</p>
+            {finder.length ? <ul role="list">{finder.map(code => <li key={code}>
+              <button type="button" class="button" data-work-code={code} onClick={() => {
+                toggleWork(code, true);
+                setCatalogueOpen(false);
+                requestAnimationFrame(() => catalogueButton.current?.focus());
+              }}><Plus size={15} aria-hidden="true" />{workName(code)}</button>
+            </li>)}</ul> : <p class="muted">{draft.fields.vehicle_group_code
+              ? 'Все доступные работы уже выбраны.' : 'Сначала выберите группу автомобиля.'}</p>}
+          </div>}
           {mandatory && (
             <label>
               Назначить механика
@@ -376,7 +504,23 @@ export function OrderEditor({
               </select>
             </label>
           )}
-          <div class="work-choices">
+          {editing ? <ul class="owner-edit-selected" role="list">{selectedRows.map(choice => {
+            const task = base.order?.tasks.find(row => row.id === choice.id);
+            const locked = Boolean(task && protectedTask(task));
+            const people = task && participants(task).map(person => person.name).join(', ');
+            const Icon = locked ? LockKeyhole : Check;
+            return <li key={choice.work_code}>
+              <div class="owner-edit-work-row">
+                <Icon size={15} aria-label={locked ? 'Работа защищена от удаления' : undefined} aria-hidden={!locked} />
+                <strong id={'new-work-' + choice.work_code} tabIndex={-1}>{task ? taskName(task) : workName(choice.work_code)}</strong>
+                <span>{locked && task ? <><Wrench size={13} aria-hidden="true" />{statusText[task.status]}
+                  {people && ' · ' + people}</> : people || (mandatory ? 'Назначение владельца' : 'Общая очередь')}</span>
+                {!locked && <button class="button owner-remove-work" type="button" aria-label={'Убрать работу · ' + workName(choice.work_code)}
+                  onClick={() => toggleWork(choice.work_code, false)}><X size={15} aria-hidden="true" /></button>}
+              </div>
+              {mandatory && teamField(choice)}
+            </li>;
+          })}</ul> : <div class="work-choices">
             {WORKS.map((w) => {
               const choice = draft.choices.find((c) => c.work_code === w.code);
               const retained = fixed.some(t => sameWorkOrHoodVariant(w.code, t.work_code));
@@ -393,46 +537,11 @@ export function OrderEditor({
                     />
                     {w.name}
                   </label>
-                  {choice && mandatory && (
-                    <fieldset id={'team-' + w.code} tabIndex={-1} class="team-picker">
-                      <legend>Исполнители · {w.name}</legend>
-                      {choice.id ? (
-                        <p>
-                          {choice.mechanic_ids
-                            .map(
-                              (id) =>
-                                staff.find((s) => s.id === id)?.name ||
-                                base.order?.tasks
-                                  .flatMap((t) => t.participants || [])
-                                  .find((p) => p.mechanic_id === id)?.name ||
-                                'Механик',
-                            )
-                            .join(', ')}{' '}
-                          · Состав меняется в разделе «Цены и начисления».
-                        </p>
-                      ) : (
-                        staff.map((person) => (
-                          <label class="work-choice" key={person.id}>
-                            <input
-                              type="checkbox"
-                              checked={choice.mechanic_ids.includes(person.id)}
-                              onChange={(e) => {
-                                const next = e.currentTarget.checked
-                                  ? [...choice.mechanic_ids, person.id]
-                                  : choice.mechanic_ids.filter((id) => id !== person.id);
-                                changeChoice(w.code, { mechanic_ids: next, assigned_to: next[0] || null });
-                              }}
-                            />
-                            {person.name}
-                          </label>
-                        ))
-                      )}
-                    </fieldset>
-                  )}
+                  {choice && mandatory && teamField(choice)}
                 </div>
               );
             })}
-          </div>
+          </div>}
           {draft.choices.some((c) => c.work_code === 'W19') && (
             <label>
               Светопропускание
@@ -450,63 +559,21 @@ export function OrderEditor({
               </select>
             </label>
           )}
+          {editing && fixed.length > 0 && <p class="field-hint"><LockKeyhole size={13} aria-hidden="true" /> Начатые и выполненные работы защищены от удаления.</p>}
+          {editing && <OrderManagerComment comment={seed.order?.manager_comment} owner />}
         </fieldset>
-        <fieldset>
+        {editing ? <details class="owner-edit-quote" open={eligible || undefined}>
+          <summary>Стоимость и подарок</summary>
+          <div class="owner-visit-box">{pricePreview}</div>
+        </details> : <fieldset>
           <legend>Проверка и отправка</legend>
-          {changeType && draft.fields.vehicle && <p class="order-check-vehicle">
-            <strong>{draft.fields.vehicle}</strong>
-            {draft.fields.planned_date && <time dateTime={draft.fields.planned_date}>{formatOrderDay(draft.fields.planned_date)}</time>}
-            {draft.fields.vin && <span>VIN {draft.fields.vin}</span>}
-          </p>}
-          <label>
-            Указания (необязательно)
-            <textarea
-              rows={3}
-              maxLength={4000}
-              value={draft.fields.instructions}
-              onInput={(e) => field('instructions', e.currentTarget.value)}
-            />
-          </label>
-          {giftError && <p role="status">Не удалось проверить предложения для этого заказа.</p>}
-          {reviewGift ? (
-            <div class="gift-selection">
-              <p role="alert">Заказ изменился. Проверьте стоимость работы «{workName(reviewGift.code)}» и выберите, как её сохранить.</p>
-              {giftAvailable && <button type="button" class="button" disabled={!quote}
-                onClick={() => setGift({ ...reviewGift, needsConfirmation: false })}>
-                Подтвердить подарок
-              </button>}
-              <button type="button" class="button" disabled={!reviewGift.added && !quote} onClick={undoGift}>
-                {reviewGift.added ? 'Убрать работу' : 'Оставить работу по текущей цене'}
-              </button>
-            </div>
-          ) : eligible &&
-            offer &&
-            (gift ? (
-              <div class="gift-selection">
-                <p>Подарок клиенту · {workName(gift.code)}</p>
-                <button type="button" class="button" onClick={undoGift}>
-                  Отменить подарок
-                </button>
-              </div>
-            ) : (
-              <button type="button" class="button" onClick={() => setDialogOpen(true)}>
-                Выбрать подарок
-              </button>
-            ))}
-          {dialogOpen && eligible && offer && <GiftDialog offer={offer} choose={chooseGift} />}
-          <Quote
-            key={`${quoteRevision ?? ''}/${quoteAttempt}`}
-            giftCode={gift && !reviewGift ? gift.code : undefined}
-            onQuote={setQuote}
-            client={client}
-            group={draft.fields.vehicle_group_code}
-            choices={draft.choices}
-            orderId={base.order?.id}
-          />
-        </fieldset>
+          {pricePreview}
+        </fieldset>}
         {stale && (
           <section class="notice ledger-conflict" aria-live="polite">
-            <strong>Заказ изменился. Проверьте актуальную версию</strong>
+            <strong>{alfort && (sourceShifted || conflict && sourceRevision(conflict) !== sourceRevision(base))
+              ? 'Заявка GPT ALFORT изменилась. Сверьте источник' : 'Заказ изменился. Проверьте актуальную версию'}</strong>
+            {alfort && conflict && <SourceReference intake={conflict.intake} alfortSource={conflict.order?.alfort_source} />}
             {conflict && merged ? (
               <>
                 <p>
@@ -565,12 +632,13 @@ export function OrderEditor({
             {message}
           </p>
         )}
-        <div class="button-row">
+        <div class={editing ? 'button-row owner-edit-actions' : 'button-row'}>
+          {editing && <p class="muted">Изменения увидит команда после сохранения.</p>}
+          <button class="button" type="button" onClick={() => { if (!editing || mayLeaveOwnerOrderDraft()) close(); }}>
+            {editing ? 'Отмена' : 'Закрыть форму'}
+          </button>
           <button class="button button-primary" disabled={stale || pending || ambiguous || Boolean(reviewGift)} type="submit">
             {resolving ? 'Опубликовать заказ' : editing ? 'Сохранить изменения' : 'Отправить заказ'}
-          </button>
-          <button class="button" type="button" onClick={close}>
-            Закрыть форму
           </button>
         </div>
       </fieldset>

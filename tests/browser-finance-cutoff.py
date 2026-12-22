@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from order_results_browser import exercise_order_results
-from finance_dialog_browser import exercise_parallel_drafts
+from finance_dialog_browser import exercise_parallel_drafts, open_finance_shortcut, report_tools_link
 
 root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('garage_smoke', root / 'tests/browser-smoke.py')
@@ -72,7 +72,7 @@ if __name__ == '__main__':
             month = page.get_by_label('Месяц движения')
             month.fill('2026-01')
             expect(page.locator('.cash-totals dd').first).to_have_text(re.compile(r'^0,00\s+BYN$'))
-            page.get_by_role('navigation', name='Кабинет владельца').get_by_role('link', name='Финансы').click()
+            report_tools_link(page).click()
             dialog = page.locator('.workspace-menu')
             dialog.locator('[href="#act-payments"]').click()
             act = page.get_by_role('article', name='Акт № 719999/12')
@@ -156,7 +156,7 @@ if __name__ == '__main__':
                     channel = page.get_by_label('Способ оплаты')
                     channel.select_option('bank_byn')
                     expect(page.get_by_text('Б/н BYN · Не оплачен', exact=True)).to_be_visible()
-                page.get_by_role('navigation', name='Кабинет владельца').get_by_role('link', name='Финансы').click()
+                report_tools_link(page).click()
                 dialog = page.locator('.workspace-menu')
                 dialog.locator('[href="#act-payments"]').click()
                 dialog.get_by_role('button', name='Новое поступление ALFORT').click()
@@ -201,9 +201,8 @@ if __name__ == '__main__':
                 };
             """)
             page.goto(base + '/index.html#orders')
-            finance = page.get_by_role('navigation', name='Кабинет владельца').get_by_role('link', name='Финансы')
             dialog = page.locator('.workspace-menu')
-            finance.click()
+            launcher = open_finance_shortcut(page)
             dialog.locator('[href="#act-payments"]').click()
             dialog.get_by_role('button', name='Новое поступление ALFORT').click()
             form = dialog.get_by_role('form', name='Новое поступление ALFORT')
@@ -213,7 +212,8 @@ if __name__ == '__main__':
             form.get_by_role('button', name='Подтвердить поступление ALFORT').click()
             expect(dialog.get_by_text('Не удалось загрузить оплаты.', exact=False)).to_be_visible()
             dialog.get_by_role('button', name='Закрыть окно').click()
-            finance.click()
+            expect(launcher).to_be_focused()
+            open_finance_shortcut(page)
             dialog.locator('[href="#act-payments"]').click()
             retry = form.get_by_role('button', name='Повторить отправку')
             expect(retry).to_be_enabled()

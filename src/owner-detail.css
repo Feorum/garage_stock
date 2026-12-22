@@ -12,16 +12,6 @@
 .order-detail-head .owner-board-phase { grid-area: 1 / 2; align-self: center; }
 .owner-price-section { display: grid; min-width: 0; gap: var(--gap-tight); }
 .owner-price-section h3 { margin: 0; }
-.owner-order-detail .owner-price-rows { display: grid; gap: .125rem; padding: 0; margin: 0; list-style: none; }
-.owner-price-rows li {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: var(--gap-control);
-  align-items: start; padding: var(--gap-tight) var(--gap-row); background: var(--surface-raised);
-  border-radius: .25rem; line-height: 1.3; overflow-wrap: anywhere;
-}
-.owner-price-rows strong { font-weight: 600; }
-.owner-price-rows span { font-variant-numeric: tabular-nums; text-align: end; }
-.owner-price-rows li.is-cancelled { color: var(--muted); }
-.owner-price-rows li.is-cancelled strong { text-decoration: line-through; }
 .owner-price-actions > .button { font-size: .875rem; }
 .order-price-list {
   table-layout: fixed;
@@ -71,12 +61,10 @@
 .job-editor-row > td { background: var(--surface-raised); }
 .job-editor-row fieldset, .job-management { min-width: 0; }
 .job-management .task-actions { margin: 0; }
-.owner-price-rows li:has(.money-row-form) { grid-template-columns: minmax(4rem, 1fr) minmax(0, 3fr); }
-.owner-price-rows li:has(.money-row-form) > strong { align-self: start; padding-block-start: .6rem; }
-.owner-price-rows .job-inline-price { text-align: end; }
+.job-inline-price { text-align: end; }
 .job-inline-price { min-width: 0; }
 .job-inline-price .money-row-controls label { display: block; }
-.job-inline-price small, .job-inline-price summary, .owner-price-rows .owner-private-comment { color: var(--muted); font-size: .8rem; }
+.job-inline-price small, .job-inline-price summary, .job-inline-price .owner-private-comment { color: var(--muted); font-size: .8rem; }
 .job-inline-price summary { cursor: pointer; }
 .job-inline-price textarea { min-height: 3.25rem; display: block; }
 .order-job .job-inline-price .money-row-controls { justify-content: start; }
@@ -149,17 +137,10 @@
 .order-facts dd { margin: 0; font-weight: 590; overflow-wrap: anywhere; }
 .order-detail-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-detail-instructions { margin: .35rem 0 0; }
-.owner-order-detail .order-scope ul { list-style: none; padding: 0; }
-.order-scope li { display: grid; align-items: center; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: .75rem;
-  min-height: 3.5rem; padding: .75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .order-scope-heading, .order-work-people { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .order-scope-heading { justify-content: space-between; }
-.order-scope > .button { margin-top: .85rem; }
-.order-scope > .button.button-small { font-size: .8rem; min-height: 2.4rem; }
 .order-overview .order-manager-comment h3 { font-size: .845rem; color: var(--muted); }
 .order-detail-instructions { font-size: .915rem; }
-.button.jump-to-closure { display: none; }
-.order-scope small { color: var(--muted); }
 .order-sheet-footer { border-top: 1px solid var(--line); padding-top: 1rem; }
 .order-footer-actions, .order-accept-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .order-footer-actions { justify-content: space-between; }
@@ -200,17 +181,12 @@
 .custom-client-total strong, .custom-work-price, .custom-work-overview li > strong { font-variant-numeric: tabular-nums; }
 .custom-client-total small, .custom-work-stage small, .custom-work-people, .custom-price-summary small { color: var(--muted); }
 .custom-work-people { font-size: .85rem; }
-.custom-order-form .custom-work-overview li { grid-template-columns: minmax(0, 1fr) auto; }
-.custom-work-overview li > :last-child { text-align: end; }
 .order-sheet .owner-price-section { gap: .75rem; }
 @media (max-width: 600px) {
   .order-section-bar button, .order-photo-shortcut, .order-cancel-link { min-height: 44px; }
   .order-section-bar { gap: .15rem 1rem; }
   .order-section-bar button { font-size: .815rem; }
-  .order-scope li { grid-template-columns: minmax(0,1fr) minmax(0,42%); gap: .45rem; font-size: .92rem; }
   .order-work-people { grid-column: 1/-1; grid-row: 2; }
   .order-work-people:empty { display: none; }
-  .order-scope small { text-align: end; }
-  .button.jump-to-closure { display: inline-flex; justify-self: start; color: var(--accent); border: none; padding: 0; min-height: 36px; }
   .order-facts { gap: .3rem .85rem; }
 }

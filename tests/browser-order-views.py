@@ -47,7 +47,7 @@ def run(args):
             columns = journal.get_by_role('group', name='Сортировка по столбцам')
             rows = journal.locator('.od-body [data-order-id]')
             first_row = rows.filter(has_text='Автомобиль 2')
-            expect(first_row).to_contain_text('VIN....0002')
+            expect(first_row).to_contain_text('VIN …0002')
             expect(first_row).not_to_contain_text(first['vin'])
             expect(first_row).not_to_contain_text(first['order_number'])
             expect(rows.filter(has_text='Кастомная машина').locator('.od-cell-vin .od-cell-value')).to_have_text('—')
@@ -90,11 +90,11 @@ def run(args):
             expect(page).to_have_url(view_url)
 
             columns.get_by_role('button', name='VIN', exact=True).click()
-            expect(rows.nth(0)).to_contain_text('VIN....0002')
-            expect(rows.nth(1)).to_contain_text('VIN....0010')
+            expect(rows.nth(0)).to_contain_text('VIN …0002')
+            expect(rows.nth(1)).to_contain_text('VIN …0010')
             columns.get_by_role('button', name='VIN', exact=True).click()
-            expect(rows.nth(0)).to_contain_text('VIN....0010')
-            expect(rows.nth(1)).to_contain_text('VIN....0002')
+            expect(rows.nth(0)).to_contain_text('VIN …0010')
+            expect(rows.nth(1)).to_contain_text('VIN …0002')
             expect(rows.nth(3)).to_contain_text('Автомобиль 3')
 
             with page.expect_download() as event:
@@ -102,7 +102,7 @@ def run(args):
             with event.value.path().open(encoding='utf-8-sig', newline='') as contents:
                 exported = list(csv.reader(contents, delimiter=';'))
             assert exported[0][:2] == ['Автомобиль', 'VIN'] and exported[0][-1] == 'Менеджер'
-            assert 'По прайсу, BYN' not in exported[0] and exported[1][:2] == ['Автомобиль 10', 'VIN....0010']
+            assert 'По прайсу, BYN' not in exported[0] and exported[1][:2] == ['Автомобиль 10', 'VIN …0010']
 
             first_row.get_by_role('link').click()
             expect(page.get_by_role('dialog', name='Карточка заказа')).to_be_visible()
@@ -111,7 +111,7 @@ def run(args):
             page.reload()
             expect(columns.get_by_role('button', name='VIN', exact=True)).to_have_attribute('aria-description', 'По убыванию')
             expect(columns.get_by_role('button').nth(0)).to_have_text('Автомобиль')
-            expect(rows.nth(0)).to_contain_text('VIN....0010')
+            expect(rows.nth(0)).to_contain_text('VIN …0010')
             tabs.get_by_role('link', name='Основная').click()
             expect(columns.get_by_role('button', name='По прайсу', exact=True)).to_be_visible()
             tabs.get_by_role('link', name='Приёмка и осмотр').click()

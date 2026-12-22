@@ -1,3 +1,6 @@
+import { ArrowUpRight, Pencil } from 'lucide-preact';
+import { ExecutorMarker } from './executor-marker';
+import { scopedReport } from './owner-order-frame';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { dayLabel, instantLabel, stageLabel, taskName, type GarageClient } from './shift-model';
 import { decimal, formatRoundingAdjustment, hundredths, money } from './pay-model';
@@ -113,8 +116,11 @@ function Calculation({ order, client, mutate, staff }: Props) {
   }
   if (failed && !model) return <p role="alert">Не удалось загрузить расчёт. <button type="button" class="button" onClick={refresh}>Повторить</button></p>;
   if (!model) return <p role="status">Загружаем расчёт…</p>;
-  if (model.historical) return <p>Для этого заказа сохранён прежний порядок оплаты. <a href="#pay">Распределение по работам</a></p>;
-  if (!model.applicable) return <p>Для этого заказа расчёт по ставкам не применяется.</p>;
+  if (model.historical || !model.applicable) return <>
+    {model.historical ? <p>Для этого заказа сохранён прежний порядок оплаты. <a href="#pay">Распределение по работам</a></p>
+      : <p>Для этого заказа расчёт по ставкам не применяется.</p>}
+    {order.status === 'closed' && <a class="visit-text-action" href={scopedReport(order.id)}>Открыть отчёт <ArrowUpRight size={15} aria-hidden="true" /></a>}
+  </>;
   const missingEditorPerson = editor && !['roles', 'reserve', 'additional'].includes(editor.key) &&
     !model.people.some(person => person.mechanic_id === editor.key) ? editor : null;
   const stale = !!editor && (editor.token !== model.token || Boolean(missingEditorPerson));
@@ -139,12 +145,18 @@ function Calculation({ order, client, mutate, staff }: Props) {
       </div>)}</dl>;
   }
 
-  function row(label: string, key: string, current: Amount, auto: Amount, override: Amount, note?: string) {
+  function row(label: string, key: string, current: Amount, auto: Amount, override: Amount, note?: string, worker?: Payroll['people'][number]) {
     const active = editor?.key === key;
-    return <div key={key} class={'payroll-amount-row' + (active ? ' is-editing' : '')}><dt>{label}</dt><dd>
+    return <div key={key} class={'payroll-amount-row' + (active ? ' is-editing' : '')}>
+      <dt>{worker ? <ExecutorMarker name={label} id={worker.mechanic_id} /> : label}</dt><dd>
+      {worker && separateStageBudget && !active && <div class="payroll-split-amounts">
+        <span><span class="sr-only">Основные работы · </span>{fmt(worker.direct_kopeks)}</span>
+        <span><span class="sr-only">Этапы · </span>{fmt(worker.stage_kopeks)}</span>
+        <span><span class="sr-only">Округление до рубля · </span>{worker.rounding_kopeks == null ? '—' : formatRoundingAdjustment(worker.rounding_kopeks)}</span>
+      </div>}
       <button class="money-row-value" type="button" hidden={active} disabled={!!editor || !editable}
         aria-label={'Изменить сумму · ' + label}
-        onClick={event => { amountButton.current = event.currentTarget; begin(key, label, current); }}>{fmt(current)}</button>
+        onClick={event => { amountButton.current = event.currentTarget; begin(key, label, current); }}>{fmt(current)}<Pencil size={14} aria-hidden="true" /></button>
       {active && <form class="money-row-form" onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -161,6 +173,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
             <button type="button" class="button" disabled={!editable} onClick={() => void save(true)}>По расчёту</button>
           </div>
         </fieldset>
+        <p class="field-hint">Было {fmt(current)}{amount != null && <> · Станет {fmt(amount)}</>}</p>
         {pendingExcess !== null && pendingExcess > 0 && <p class="notice">{separateStageBudget
           ? 'После сохранения начисления за основные работы превысят лимит на '
           : 'После сохранения начисления превысят потолок на '}{money(pendingExcess)}.</p>}
@@ -168,7 +181,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
         {message && <p role="status">{message}</p>}
       </form>}
       {override != null && <small>Вручную · расчёт {fmt(auto)}</small>}
-      {note && <small>{note}</small>}
+      {note && <small class={worker && separateStageBudget ? 'sr-only' : undefined}>{note}</small>}
     </dd></div>;
   }
   return <div class="payroll-calculation">
@@ -182,38 +195,28 @@ function Calculation({ order, client, mutate, staff }: Props) {
     </details>}
     {model.missing_prices?.length ? <p class="notice">Для расчёта нужны цены работ: {model.missing_prices.map(service).join(', ')}.</p> : null}
     {model.missing_rates.length > 0 && <p class="notice">Укажите ставки на дату работы: {model.missing_rates.map(r => r.name + ' · ' + dayLabel(r.work_date)).join(', ')}.</p>}
-    <dl class="payroll-amounts">
-      {separateStageBudget ? <>
-        <div><dt>«Цена» работ · прайс Б/н BYN минус 20%</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
-        {(wrappingSteps || savedSteps) && <>
-          {model.wrapping_basis_kopeks !== model.basis_kopeks && <div><dt>«Цена» оклейки</dt><dd>{fmt(model.wrapping_basis_kopeks)}</dd></div>}
-          <div><dt>Бюджет подготовки и загрева · по 3% «Цены» оклейки</dt><dd>{fmt(model.stage_budget_kopeks)}{model.stage_budget_kopeks != null && ' за этап'}</dd></div>
-          <div><dt>«Цена» за вычетом подготовки и загрева</dt><dd>{fmt(model.budget_basis_kopeks)}</dd></div>
-        </>}
-        <div><dt>Лимит основных работ · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
-        <div><dt>Начислено за основные работы</dt><dd>{fmt(model.direct_kopeks)}</dd></div>
-      </> : <>
-        <div><dt>Внутренняя «Цена» выполненных работ</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
-        <div><dt>Потолок начислений · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
-      </>}
+    <div class="owner-visit-split">
+    <div class="owner-visit-main">
+      <div class="payroll-people">
+        <div class={'payroll-person-columns' + (separateStageBudget ? ' with-stages' : '')} aria-hidden="true">
+          <span>Исполнитель</span>{separateStageBudget && <><span>Работы</span><span>Этапы</span><span>Округление</span></>}
+          <span>Итого</span>
+        </div>
+        <dl class={'payroll-amounts' + (separateStageBudget ? ' with-stages' : '')}>
       {model.people.map(p => {
         const breakdown = [];
         if (separateStageBudget && p.stage_kopeks != null && p.stage_kopeks > 0)
           breakdown.push('Основные работы · ' + fmt(p.direct_kopeks) + ', этапы · ' + money(p.stage_kopeks));
         if (separateStageBudget && p.rounding_kopeks)
           breakdown.push('округление до рубля · ' + formatRoundingAdjustment(p.rounding_kopeks));
-        return row(p.name, p.mechanic_id, p.kopeks, p.automatic_kopeks, p.override_kopeks, breakdown.join(', '));
+        return row(p.name, p.mechanic_id, p.kopeks, p.automatic_kopeks, p.override_kopeks, breakdown.join(', '), p);
       })}
       {missingEditorPerson && row(missingEditorPerson.label, missingEditorPerson.key, null, null, null)}
       {separateStageBudget && !!model.rounding_kopeks &&
         <div><dt>Округление до рубля</dt><dd>{formatRoundingAdjustment(model.rounding_kopeks)}</dd></div>}
-      <div><dt>Всего исполнителям</dt><dd>{fmt(model.total_kopeks)}</dd></div>
-      {row('Премиальный фонд · 5%', 'reserve', model.reserve_kopeks, model.automatic_reserve_kopeks, model.override_reserve_kopeks,
-        separateStageBudget ? 'Коммерческая «Цена» · ' + fmt(model.reserve_basis_kopeks) : undefined)}
-      {row('доп прем', 'additional', fund.additionalKopeks, fund.automaticAdditionalKopeks, model.override_additional_kopeks,
-        model.closed ? undefined : 'Предварительно · начислится при закрытии')}
-      <div><dt>Всего в премиальный фонд</dt><dd>{fmt(fund.totalKopeks)}</dd></div>
-    </dl>
+      <div class="payroll-people-total"><dt>Всего исполнителям</dt><dd>{fmt(model.total_kopeks)}</dd></div>
+        </dl>
+      </div>
     {(model.excess_kopeks ?? 0) > 0 && <p class="notice">{separateStageBudget
       ? 'Начисления за основные работы выше лимита на '
       : 'Начисления выше потолка на '}{fmt(model.excess_kopeks)}.</p>}
@@ -225,11 +228,24 @@ function Calculation({ order, client, mutate, staff }: Props) {
       {!editor && !model.confirmed_wrapping_steps && <button type="button" class="button" disabled={!editable}
         onClick={() => begin('roles')}>Выбрать исполнителей подготовки и загрева</button>}
     </>}
-    {!!model.stage_shares?.length && <details>
-      <summary>Начисления за этапы по деталям</summary>
-      {stageBreakdown(model.stage_shares)}
+    {!!model.stage_shares?.length && <section class="payroll-stage-shares" aria-label="Начисления за этапы по деталям">
+      <div class="order-scope-heading"><h3>Этапы оклейки</h3><span class="muted">По 3% за этап</span></div>
+      <div class="order-table-frame">
+        <table class="visit-work-prices">
+          <thead><tr><th scope="col">Работа</th><th scope="col">Подготовка</th><th scope="col">Загрев</th></tr></thead>
+          <tbody>{[...new Set(model.stage_shares.map(share => share.task_id))].map(taskId => <tr key={taskId}>
+            <th scope="row">{service(taskId)}</th>
+            {(['prep', 'heat'] as const).map(stage => {
+              const shares = model.stage_shares!.filter(share => share.task_id === taskId && share.stage === stage);
+              return <td key={stage}>{shares.length ? shares.map(share => <span key={share.mechanic_id}>
+                {names([share.mechanic_id])} · {fmt(share.kopeks)}
+              </span>) : '—'}</td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
       <p class="field-hint">Доли до итогового округления и ручных корректировок.</p>
-    </details>}
+    </section>}
     {editor?.key === 'roles' && <form class="payroll-editor" onSubmit={e => { e.preventDefault(); void save(); }}>
       <div class="payroll-role-grid">{(['p_prep_ids', 'p_heat_ids'] as const).map(field =>
         <RoleField key={field} name={field === 'p_prep_ids' ? 'Подготовка' : 'Загрев'} ids={editor.inputs[field]} roster={[...roster.values()]} disabled={busy}
@@ -257,12 +273,49 @@ function Calculation({ order, client, mutate, staff }: Props) {
       {h.people?.length ? <ul>{h.people.map(p => <li key={p.mechanic_id}>{p.name} · {fmt(p.kopeks)}</li>)}</ul> : null}
       {h.reserve_kopeks != null && <p>Премиальный фонд · {fmt(h.reserve_kopeks)}. Доп прем · {fmt(h.additional_kopeks)}</p>}
     </li>)}</ol></details>}
+      </div>
+      <aside class="owner-visit-aside" aria-label="Сводка расчёта">
+        <section class="owner-visit-box">
+          <h3>{separateStageBudget ? 'Лимит основных работ' : 'Потолок начислений'}</h3>
+    <dl class="visit-value-list">
+      {separateStageBudget ? <>
+        <div><dt>«Цена» работ · прайс Б/н BYN минус 20%</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
+        {(wrappingSteps || savedSteps) && <>
+          {model.wrapping_basis_kopeks !== model.basis_kopeks && <div><dt>«Цена» оклейки</dt><dd>{fmt(model.wrapping_basis_kopeks)}</dd></div>}
+          <div><dt>Бюджет подготовки и загрева · по 3% «Цены» оклейки</dt><dd>{fmt(model.stage_budget_kopeks)}{model.stage_budget_kopeks != null && ' за этап'}</dd></div>
+          <div><dt>«Цена» за вычетом подготовки и загрева</dt><dd>{fmt(model.budget_basis_kopeks)}</dd></div>
+        </>}
+        <div><dt>Лимит основных работ · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
+        <div><dt>Начислено за основные работы</dt><dd>{fmt(model.direct_kopeks)}</dd></div>
+      </> : <>
+        <div><dt>Внутренняя «Цена» выполненных работ</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
+        <div><dt>Потолок начислений · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
+      </>}
+          </dl>
+        </section>
+        <section class="owner-visit-box">
+          <h3>Премиальный фонд</h3>
+          <dl class="visit-value-list payroll-fund">
+      {row('Премиальный фонд · 5%', 'reserve', model.reserve_kopeks, model.automatic_reserve_kopeks, model.override_reserve_kopeks,
+        separateStageBudget ? 'Коммерческая «Цена» · ' + fmt(model.reserve_basis_kopeks) : undefined)}
+      {row('доп прем', 'additional', fund.additionalKopeks, fund.automaticAdditionalKopeks, model.override_additional_kopeks,
+        model.closed ? undefined : 'Предварительно · начислится при закрытии')}
+      <div><dt>Всего в премиальный фонд</dt><dd>{fmt(fund.totalKopeks)}</dd></div>
+          </dl>
+        </section>
+        {order.status === 'closed' && <section class="owner-visit-box">
+          <h3>Фактические выплаты</h3>
+          <p>Выдача денег учитывается отдельно.</p>
+          <a class="visit-text-action" href={scopedReport(order.id)}>Открыть отчёт <ArrowUpRight size={15} aria-hidden="true" /></a>
+        </section>}
+      </aside>
+    </div>
     {message && (!editor || editor.key === 'roles') && <p role="status">{message}</p>}
   </div>;
 }
 export function OrderPayroll(props: Props) {
   return <section class="order-payroll" aria-label="Начисления и премиальный фонд">
-    <h3>Начисления и премиальный фонд</h3>
+    <h3>Расчёт механиков</h3>
     <Calculation {...props} />
   </section>;
 }

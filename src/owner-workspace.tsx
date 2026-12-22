@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { ArrowLeft, ChartNoAxesColumn, FileClock, Wallet } from 'lucide-preact';
+import { ArrowLeft, ChartNoAxesColumn, List } from 'lucide-preact';
+import { OwnerJournal } from './owner-journal';
 import { WorkshopToday } from './workshop-today';
 import { Modal, NewOrderLink, PanelActions } from './interface';
 import { OwnerOrders } from './owner-orders';
@@ -16,10 +17,11 @@ import { workshopDay, type Client, type Navigate, type Profile } from './workspa
 import { compareOrderDays, formatOrderDay, newestFirst, orderDay, weekdayClass, workshopOrderDay } from './order-calendar';
 import './owner-workspace.css';
 import { CustomOrderError, CustomOrderPage } from './owner-custom-orders';
-import { lastDayOfWeek, parseDashboardScope } from './dashboard-model';
+import { dashboardScopeHref, lastDayOfWeek, mondayOf, parseDashboardScope } from './dashboard-model';
 import { AlfortIntakeArchive, ManagerIntakes } from './owner-intakes';
 import { AlfortMirrorCard, OwnerAlfortMirror } from './owner-alfort-mirror';
-import { alfortJournalOrders } from './alfort-order-journal';
+import { maskedVin } from './dashboard-order-table';
+import { alfortJournalOrders, matchesAlfortVisit } from './alfort-order-journal';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
 
@@ -109,6 +111,7 @@ function HistoryCard({ order, day }: { order: OwnerOrder; day: string }) {
     <a class="owner-board-open" href={'#orders/' + encodeURIComponent(order.id)}>
       <h2>{order.vehicle}</h2>
       <span class="owner-board-meta">
+        {order.vin && <>{maskedVin(order.vin)} · </>}
         {order.colour && <>{order.colour} · </>}
         {day && 'Закрыт '}
         {day ? <time dateTime={day}>{formatOrderDay(day)}</time> : 'Дата закрытия не указана'}
@@ -158,10 +161,10 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   const sheet = mirrorPage && mirror.data?.source_id ? mirror.data : null;
   const primaryMirror = Boolean(sheet?.cutover_active);
   const sheetJournal = useMemo(() => sheet ? {
-    orders: alfortJournalOrders(rows, orders || [], custom.data || [], sheet),
+    orders: alfortJournalOrders(rows, sheet),
     sheetOrder: sheet.cutover_active,
     openRow: setSelectedSheetRow,
-  } : undefined, [rows, orders, custom.data, sheet]);
+  } : undefined, [rows, sheet]);
   const selectedSheet = sheet?.rows.find(row => row.id === selectedSheetRow);
   useEffect(() => { if (!mirrorPage) setSelectedSheetRow(''); }, [mirrorPage]);
   const showIntakes = (review && !week) || (section === 'orders' && !viewId && !scoped);
@@ -192,6 +195,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
 
   const journalSummary = section === 'orders' && !primaryMirror && !scoped;
   return <div class={'owner-board owner-page-' + section}>
+    {section === 'reports' ? <OwnerJournal client={client} online={online} query={query}/> :
     <div class={'owner-board-heading' + (section === 'home' || review ? ' home-board-heading' : '')}>
       <h1 data-route-heading tabIndex={-1}>{section === 'home' ? 'Расписание' : review ? 'К закрытию'
         : section === 'orders' ? title || 'Заказы' : 'Отчёты'}</h1>
@@ -199,12 +203,13 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
         aria-label="Сводка заказов" title="Сводка заказов" onClick={() => setShowSummary(!showSummary)}>
         <ChartNoAxesColumn size={17} aria-hidden="true" /><span>Сводка</span>
       </button>}
+      {section === 'home' && <a class="button button-small calendar-journal" aria-label="К журналу заказов"
+        href={dashboardScopeHref(mondayOf(orderDay({ planned_date: new URLSearchParams(query).get('week') }) || week || workshopDay()), 'orders')}>
+        <List size={17} aria-hidden="true" /><span>К журналу</span>
+      </a>}
       {(section === 'home' || review || section === 'orders') && <NewOrderLink className="home-new-order" />}
-    </div>
-    {section === 'reports' && <nav class="owner-board-tools" aria-label="Инструменты отчётов">
-      <a href="#reports/activity"><FileClock size={17} aria-hidden="true" />Отчёт по работам</a>
-      <a href="#finance" aria-haspopup="dialog"><Wallet size={17} aria-hidden="true" />Финансовые инструменты</a>
-    </nav>}
+    </div>}
+    {section === 'reports' && <h2 class="owner-history-title" id="report-widgets" tabIndex={-1}>Сводка заказов</h2>}
     {feedback && <p role="status" class="owner-review-feedback">{feedback}</p>}
     {(error || priceError) && <p role="alert" class="notice">{error ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить цены работ.'}{' '}
       <button class="button" type="button" onClick={() => refreshReview()}>Повторить</button></p>}
@@ -212,8 +217,8 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
     {(section === 'reports' || (journalSummary && showSummary)) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
       renderMonthly={section === 'reports' ? opts => orders && <MonthlyReport {...opts} closed={closed}
         prices={prices} priceError={priceError} /> : undefined} />}
-    {section === 'reports' && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
-      retry={refreshReview} history />}
+    {section === 'reports' && <div id="report-alfort" tabIndex={-1}>
+      <AlfortIntakeArchive intakes={intakes} failed={intakeError} retry={refreshReview} history /></div>}
     {journal && <>
       {intakeList}
       {!primaryMirror && showIntakes && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
@@ -226,7 +231,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
     {sheet && <OwnerAlfortMirror data={sheet} openRow={setSelectedSheetRow}
       refresh={() => store.refreshBoard()} failed={mirror.failed} />}
     {sheet && selectedSheet && <AlfortMirrorCard key={selectedSheet.id} row={selectedSheet} source={sheet}
-      openOrder={all.some(order => order.id === selectedSheet.order_id) &&
+      openOrder={rows.some(row => matchesAlfortVisit(selectedSheet, row)) &&
         sheet?.rows.filter(row => row.order_id === selectedSheet.order_id).length === 1}
       dismiss={() => setSelectedSheetRow('')} />}
     {review && <section class="owner-attention" aria-label="Требует внимания">
@@ -249,7 +254,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
       <OwnerTabWidgets tab={section} orders={rows} />
     </section>}
     {orders && section === 'reports' && <>
-      <h2 class="owner-history-title">История заказов</h2>
+      <h2 class="owner-history-title" id="report-history" tabIndex={-1}>История заказов</h2>
       {closed.length ? <div class="owner-board-list">{closed.map(order =>
         <HistoryCard key={order.id} order={order} day={closedDay(order)} />)}</div>
         : <p class="owner-board-empty">Закрытых заказов пока нет.</p>}
@@ -257,8 +262,8 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   </div>;
 }
 
-function OrderDrawer({ children, dismiss, custom, returnHash, toolLabel }: {
-  children: ComponentChildren; dismiss(): void; custom: boolean; returnHash: string; toolLabel?: string;
+function OrderDrawer({ children, dismiss, returnHash, toolLabel }: {
+  children: ComponentChildren; dismiss(): void; returnHash: string; toolLabel?: string;
 }) {
   const backLabel = returnHash.startsWith('#orders') ? 'К списку заказов'
     : returnHash.startsWith('#reports') ? 'К отчётам'
@@ -268,7 +273,7 @@ function OrderDrawer({ children, dismiss, custom, returnHash, toolLabel }: {
   return <Modal title="Карточка заказа" className="owner-order-drawer" dismiss={dismiss}>
     <div class="owner-drawer-sheet">
       <div class="owner-drawer-caption" data-panel-start tabIndex={-1}>
-        {custom || toolLabel ? <span>Карточка заказа</span> : <button class="order-back" type="button" onClick={dismiss}>
+        {toolLabel ? <span>Карточка заказа</span> : <button class="order-back" type="button" onClick={dismiss}>
           <ArrowLeft size={17} aria-hidden="true" />{backLabel}
         </button>}
         <PanelActions back={toolLabel ? { label: 'Назад · ' + toolLabel, run: dismiss } : undefined}
@@ -283,7 +288,7 @@ export function OwnerOrderDialog({ client, profile, navigate, recordId, directRe
   client: Client; profile: Profile; navigate: Navigate; recordId: string; directReview: boolean;
   dismiss(): void; returnHash: string; toolLabel?: string;
 }) {
-  return <OrderDrawer toolLabel={toolLabel} custom={recordId.startsWith('custom-')} returnHash={returnHash} dismiss={dismiss}>
+  return <OrderDrawer toolLabel={toolLabel} returnHash={returnHash} dismiss={dismiss}>
     {recordId.startsWith('custom-')
       ? <CustomOrderPage key={recordId} client={client} record={recordId.slice(7)} navigate={navigate} close={dismiss} returnHash={toolLabel ? '' : returnHash} />
       : <OwnerOrders client={client} profile={profile} navigate={navigate} recordId={recordId}

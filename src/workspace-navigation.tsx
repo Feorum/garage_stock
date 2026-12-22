@@ -58,14 +58,14 @@ export function WorkspaceNavigation({ profile, active, views, signOut, online, e
     <nav class="workspace-nav" aria-label={owner ? 'Кабинет владельца' : 'Кабинет механика'} data-workspace-role={profile.role}>
       {getSections(profile.role).map(item => {
         const Icon = icons[item.icon];
-        const menu = ['settings', 'finance', 'more'].includes(item.id);
+        const menu = ['settings', 'more'].includes(item.id);
         return <a key={item.id} class={'nav-link nav-' + item.id}
           onClick={expanded && active === 'calendar' && item.id === active ? event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             navigate(active);
           } : undefined}
-          href={'#' + item.id} title={item.label} aria-label={item.id === 'shift' ? item.label : undefined}
+          href={'#' + item.id} title={item.label} aria-label={owner ? item.label : undefined}
           aria-haspopup={menu ? 'dialog' : undefined}
           aria-current={active === item.id || item.id === 'more' && inMore ? 'page' : undefined}
           data-subsection={item.id === 'more' && inMore || undefined}

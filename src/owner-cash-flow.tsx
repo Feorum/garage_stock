@@ -4,6 +4,7 @@ import { useOwnerData } from './owner-data';
 import type { CashSubmission, CashOrder as Order } from './finance-submission';
 import { formatOrderDay } from './order-calendar';
 import type { AlfortReceipt } from './alfort-receipt-model';
+import { maskedVin } from './dashboard-order-table';
 import { cashFlowForMonth, payoutRecipients, type CashMovement, type PayoutAccount } from './owner-cash-flow-model';
 import { decimal, hundredths, money } from './pay-model';
 import { confirmedWrite, readRpc } from './workspace-rpc';
@@ -170,7 +171,7 @@ function MovementForm({ client, receipt, onClose }: {
           }}>
           <option value="">{orders === null ? 'Загрузка заказов…' : 'Выберите заказ'}</option>
           {orders?.map(option => <option key={orderKey(option)} value={orderKey(option)}>{option.vehicle}
-            {option.custom && ' · Кастомный заказ'}{option.vin && ' · ' + option.vin}{' · '}{formatOrderDay(option.order_day)}
+            {option.custom && ' · Кастомный заказ'}{option.vin && ' · ' + maskedVin(option.vin)}{' · '}{formatOrderDay(option.order_day)}
           </option>)}
         </select></label>
         {ordersFailed && <p role="alert">Заказы не загрузились.{' '}

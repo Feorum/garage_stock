@@ -1,11 +1,14 @@
 import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useState } from 'preact/hooks';
-import { instantLabel, taskName } from './shift-model';
+import { ClipboardCheck } from 'lucide-preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { instantLabel, primaryTasks, taskName } from './shift-model';
 import { useOwnerData, useResource } from './owner-data';
 import type { OwnerOrder } from './owner-model';
 import { closingPayrollAmounts, reviewProblem, type ReviewProblem, type ReviewSnapshot } from './owner-review-model';
 import { ReviewActions, ReviewJobs } from './owner-review';
 import { Price } from './owner-summary';
+import { Status } from './interface';
+import { ownerCustomerTotal } from './owner-order-frame';
 import { usesSeparateStageBudget, type Payroll } from './order-payroll-model';
 import { formatRoundingAdjustment, money } from './pay-model';
 import { readRpc } from './workspace-rpc';
@@ -60,6 +63,8 @@ export function OwnerReviewPanel({ client, order, active, notify, showPrices, on
   const [problem, setProblem] = useState<ReviewProblem | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const decision = useRef<HTMLDivElement>(null);
 
   // Reopen the overview after editing prices or rates with a fresh calculation.
   // A background order change never silently replaces an already inspected version.
@@ -90,40 +95,62 @@ export function OwnerReviewPanel({ client, order, active, notify, showPrices, on
     ? { token: snapshot.token, acknowledged } : undefined;
   const flow = order.vehicle_workflow;
   const cancelled = order.tasks.filter(t => t.status === 'cancelled');
-  return <section class="owner-closure" aria-label="Сверка заказа">
-    <div class="closure-work">
-      <h3>Выполненные работы</h3>
-      <ReviewJobs order={order} rates={ready ? snapshot.financials.tasks : undefined} loadingPrices={!blocked && !ready} />
-      {cancelled.length > 0 && <p class="muted">Отменено · {cancelled.map(taskName).join(', ')}</p>}
-      {children}
+  const scoped = primaryTasks(order.tasks).filter(task => task.status !== 'cancelled');
+  const complete = scoped.filter(task => task.status === 'completed').length;
+  const total = ownerCustomerTotal(ready ? snapshot.financials : null);
+  const refresh = (message?: string) => {
+    if (message) { notify(message); store.orderChanged(); }
+    else void store.refreshBoard();
+  };
+  return <section class="owner-visit-closure" aria-label="Сверка заказа">
+    <div class="owner-closure-summary">
+      <div class="order-scope-heading"><h3>Сверка перед закрытием</h3><Status tone="attention" icon={ClipboardCheck}>К сверке</Status></div>
+      <dl class="visit-closure-totals">
+        <div><dt>Для клиента</dt><dd>{total == null ? blocked ? 'Не определено' : ready ? 'Уточните цены' : 'Загрузка…' : money(total)}</dd></div>
+        <div><dt>Передано</dt><dd>{complete} из {scoped.length}</dd></div>
+      </dl>
+      {blocked && !expanded && <p class="notice" role="status">{changed ? 'Работы или суммы изменились. Сверьте заказ заново.' : 'Не удалось сверить заказ.'}</p>}
+      <div class="owner-closure-actions">
+        {!expanded && flow?.can_return && <ReviewActions order={order} client={client} current={!orders.failed && online}
+          showReviewLink={false} refresh={refresh} />}
+        <button type="button" class={'button' + (expanded ? '' : ' button-primary')} aria-expanded={expanded}
+          aria-controls="closure-decision" onClick={() => {
+            setExpanded(open => !open);
+            if (!expanded) requestAnimationFrame(() => decision.current?.focus());
+          }}>{expanded ? 'Свернуть сверку' : 'Сверить и закрыть'}</button>
+      </div>
     </div>
-    <div class="closure-decision" id="closure-decision" tabIndex={-1}>
-    <h3>Сверка заказа</h3>
-    {flow?.handed_at && <p class="muted">Передан · {instantLabel(flow.handed_at)}</p>}
-    {blocked ? <div role="alert" class="notice">
-      <p>{changed ? 'Работы или суммы изменились. Сверьте заказ заново.' : 'Не удалось сверить заказ.'}</p>
-      <button class="button button-small" type="button" onClick={async () => {
-        await store.refreshBoard();
-        setAttempt(n => n + 1);
-      }}>Обновить сверку</button>
-    </div> : ready ? <>
-      <Price value={snapshot.financials} />
-      <ClosingPayroll model={snapshot.payroll} order={order} />
-      {snapshot.requires_acknowledgement && <>
-        <button type="button" class="button button-small" onClick={showPrices}>Проверить цены работ</button>
-        <label class="closing-acknowledgement">
-        <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} />
-        Закрыть заказ с неуказанными ценами или ставками
-        </label>
-      </>}
-    </> : <p role="status">Проверяем суммы…</p>}
-    {!online && <p class="notice" role="status">Нет сети. Для сверки и закрытия нужно подключение.</p>}
-    <ReviewActions order={order} client={client} current={!orders.failed && online}
-      verification={{ closure, invalidate: conflict => setProblem(conflict ? 'changed' : 'error') }}
-      refresh={message => {
-        if (message) { notify(message); store.orderChanged(); }
-        else void store.refreshBoard();
-      }} />
+    <div class="owner-closure" hidden={!expanded}>
+      <div class="closure-work">
+        <h3>Выполненные работы</h3>
+        <ReviewJobs order={order} rates={ready ? snapshot.financials.tasks : undefined} loadingPrices={!blocked && !ready} />
+        {cancelled.length > 0 && <p class="muted">Отменено · {cancelled.map(taskName).join(', ')}</p>}
+        {children}
+      </div>
+      <div class="closure-decision" id="closure-decision" tabIndex={-1} ref={decision}>
+        <h3>Сверка заказа</h3>
+        {flow?.handed_at && <p class="muted">Передан · {instantLabel(flow.handed_at)}</p>}
+        {blocked ? <div role="alert" class="notice">
+          <p>{changed ? 'Работы или суммы изменились. Сверьте заказ заново.' : 'Не удалось сверить заказ.'}</p>
+          <button class="button button-small" type="button" onClick={async () => {
+            await store.refreshBoard();
+            setAttempt(n => n + 1);
+          }}>Обновить сверку</button>
+        </div> : ready ? <>
+          <Price value={snapshot.financials} />
+          <ClosingPayroll model={snapshot.payroll} order={order} />
+          {snapshot.requires_acknowledgement && <>
+            <button type="button" class="button button-small" onClick={showPrices}>Проверить цены работ</button>
+            <label class="closing-acknowledgement">
+              <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} />
+              Закрыть заказ с неуказанными ценами или ставками
+            </label>
+          </>}
+        </> : <p role="status">Проверяем суммы…</p>}
+        {!online && <p class="notice" role="status">Нет сети. Для сверки и закрытия нужно подключение.</p>}
+        {expanded && <ReviewActions order={order} client={client} current={!orders.failed && online}
+          verification={{ closure, invalidate: conflict => setProblem(conflict ? 'changed' : 'error') }} refresh={refresh} />}
+      </div>
     </div>
   </section>;
 }

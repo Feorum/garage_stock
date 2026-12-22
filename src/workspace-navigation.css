@@ -41,8 +41,8 @@
   .mechanic-space:has(.calendar-back) .brand-home { display: none; }
   .mechanic-space .calendar-back { margin-inline-end: auto; }
 }
-.nav-finance { margin-top: 1.4rem; position: relative; }
-.nav-finance::before { content: ''; position: absolute; top: -.78rem; height: 1px; background: var(--line); inset-inline: .6rem; }
+.nav-reports { margin-top: 1.4rem; position: relative; }
+.nav-reports::before { content: ''; position: absolute; top: -.78rem; height: 1px; background: var(--line); inset-inline: .6rem; }
 .nav-settings { margin-top: auto; }
 .nav-review-count::before { content: attr(data-count); }
 .nav-review-count {
@@ -165,9 +165,9 @@
   .nav-link svg { width: 20px; height: 20px; }
   .nav-link[aria-current=page], .nav-link[data-subsection] { background: none; color: var(--accent); font-weight: 730; }
   .nav-more { display: flex; }
-  .nav-link:is(.nav-home, .nav-shift, .nav-mechanics, .nav-reports, .nav-settings) { display: none; }
-  .nav-finance { margin: 0; }
-  .nav-finance::before { display: none; }
+  .nav-link:is(.nav-home, .nav-shift, .nav-mechanics, .nav-settings) { display: none; }
+  .nav-reports { margin: 0; }
+  .nav-reports::before { display: none; }
   .nav-link:focus-visible { outline-offset: -2px; }
   .account-identity { padding: 0; border: 0; margin: 0; }
   .account-menu > summary { width: 44px; min-height: 44px; display: flex; padding: 0; justify-content: center; }
@@ -200,4 +200,63 @@
 }
 @media (max-width: 760px) {
   .workspace-tool > .dash-widget-setup { order: 2; }
+}
+
+/* The owner compares several lists at once. Reclaim the label column on
+   tablets, keeping accessible names on the same links and controls. */
+.workspace.owner-space {
+  --owner-canvas: #f5f6f7;
+  --owner-card-radius: .75rem;
+  background: var(--owner-canvas);
+}
+.owner-space .workspace-header { background: #fcfcfc; }
+@media (min-width: 1251px) {
+  .workspace.owner-space { --rail-width: 13.375rem; --workspace-gutter: clamp(1.5rem,2.7vw,2.875rem); }
+  .owner-space .workspace-header { padding: 1.65rem .8rem 1rem; }
+  .owner-space .nav-link { gap: .75rem; padding: .6rem .8rem; font-weight: 650; }
+  .owner-space .nav-link[aria-current=page] { font-weight: 745; }
+  .owner-space .workspace-main { max-width: 109rem; padding-top: 1.75rem; }
+  .owner-space .quick-launch { padding-inline: .5rem; gap: .4rem; margin-inline: 0; background: var(--surface); }
+}
+@media (min-width: 731px) and (max-width: 1250px) {
+  .workspace.owner-space {
+    display: grid; --rail-width: 4.625rem; --workspace-gutter: 1.5rem; --nav-height: 0px;
+    grid-template-columns: var(--rail-width) minmax(0,1fr);
+  }
+  .owner-space .workspace-header {
+    position: sticky; inset: 0 auto auto 0; height: 100dvh; display: flex; flex-direction: column;
+    align-items: center; gap: 0; padding: 1.35rem .35rem 1rem; overflow: visible;
+    border: 0; border-right: 1px solid var(--line); z-index: 6;
+  }
+  .owner-space .workspace-main { padding: 1.5rem var(--workspace-gutter) 2rem; }
+  .owner-space .brand-home { margin: 0 auto 1rem; min-height: 44px; }
+  .owner-space .brand-home .wordmark { font-size: 0; gap: 0; }
+  .owner-space .quick-launch { width: 44px; height: 44px; margin: 0 0 1rem; justify-content: center; padding: 0; }
+  .owner-space .quick-launch :is(span,kbd), .owner-space .nav-label, .owner-space .nav-more,
+  .owner-space .profile-role, .owner-space .account-menu summary::after { display: none; }
+  .owner-space .workspace-nav {
+    position: static; flex-direction: column; justify-content: flex-start; min-height: 0;
+    height: auto; overflow: auto; width: 100%; padding: 2px 0; background: none; border: 0; gap: .3rem;
+  }
+  .owner-space .workspace-nav .nav-link:not(.nav-more) {
+    display: flex; flex: none; justify-content: center; margin-inline: auto; padding: 0;
+    width: 44px; height: 44px; position: relative;
+  }
+  .owner-space .nav-reports { margin-top: 1rem; }
+  .owner-space .nav-reports::before { display: block; inset-inline: .4rem; top: -.65rem; }
+  .owner-space .nav-link[aria-current=page] { background: var(--accent-soft); }
+  .owner-space .nav-link:focus-visible { outline-offset: -3px; }
+  .owner-space .nav-review-count { position: absolute; inset: -1px -3px auto auto; padding: 0 4px; font-size: .67rem; }
+  .owner-space .account-identity { padding: .65rem 0 0; margin-top: .55rem; }
+  .owner-space .account-menu summary { display: flex; width: 44px; justify-content: center; padding: 0; min-height: 44px; }
+  .owner-space .account-menu summary::before { background: #27323b; color: white; }
+  .owner-space .account-menu .account-name { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; padding: 0; overflow: hidden; }
+  .owner-space .account-menu > div { inset: auto auto 0 calc(100% + .5rem); min-width: 13rem; }
+  .owner-space .network-alert { margin: auto; }
+  .owner-space .network-alert .connection { flex-direction: column; font-size: .625rem; }
+  .owner-space .owner-order-drawer { --rail-width: 4.625rem; }
+}
+@media (min-width:731px) and (max-width:860px) {
+  .workspace.owner-space { --rail-width: 3.75rem; --workspace-gutter: 1rem; }
+  .owner-space .owner-order-drawer { --rail-width: 3.75rem; }
 }

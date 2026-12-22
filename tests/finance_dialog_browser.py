@@ -2,6 +2,21 @@
 from playwright.sync_api import expect
 
 
+def open_finance_shortcut(page):
+    opener = page.get_by_role('button', name='Поиск и действия', exact=True)
+    opener.press('Enter')
+    quick = page.get_by_role('dialog', name='Поиск и действия', exact=True)
+    quick.get_by_role('button', name='Все действия', exact=True).press('Enter')
+    quick.get_by_role('link', name='Финансовые инструменты', exact=True).press('Enter')
+    expect(quick).to_have_count(0)
+    return opener
+
+
+def report_tools_link(page):
+    return page.get_by_role('navigation', name='Раздел отчётов', exact=True).get_by_role(
+        'link', name='Инструменты отчётов', exact=True)
+
+
 def exercise_parallel_drafts(browser, base, smoke, fixture):
     for tool, reject in [('act-payments', False), ('act-payments', True), ('cash-flow', False)]:
         context, page, errors, live = smoke.new_page(browser, {})
@@ -37,7 +52,8 @@ def exercise_parallel_drafts(browser, base, smoke, fixture):
                 draft.get_by_label('Комментарий').fill('Незавершённый ввод')
             draft.get_by_label(date).fill('2026-01-03')
             draft.get_by_label(amount).fill('12,34')
-            page.get_by_role('navigation', name='Кабинет владельца').get_by_role('link', name='Финансы').click()
+            opener = report_tools_link(page)
+            opener.press('Enter')
             dialog = page.locator('.workspace-menu')
             dialog.locator(f'[href="#{tool}"]').click()
             dialog.get_by_role('button', name=action, exact=True).click()
@@ -52,6 +68,8 @@ def exercise_parallel_drafts(browser, base, smoke, fixture):
             page.wait_for_function("typeof __finishNested === 'function'")
             dialog.get_by_role('button', name='Закрыть окно').click()
             expect(dialog).to_have_count(0)
+            expect(opener).to_be_focused()
+            expect(page).to_have_url(base + '/index.html#' + tool)
             page.evaluate("reject => __finishNested(reject)", reject)
             expected = ('Сумма или отметка по акту изменилась.' if reject else
                         'Поступление ALFORT проведено.' if bank else 'Движение сохранено.')

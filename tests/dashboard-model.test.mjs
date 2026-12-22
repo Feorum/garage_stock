@@ -163,3 +163,47 @@ test('ALFORT comparison needs an ambiguous visit with a complete date and VIN in
   const invalid = { ...current, raw: { ...current.raw, vin: 'unknown' } };
   assert.deepEqual(duplicateObservations(invalid, { rows: [{ ...invalid, id: 'loose' }] }), []);
 });
+
+test('owner crews combine actual task and stage participation by mechanic identity', () => {
+  const planned = { id: 'm', name: 'Назначен', mechanic_id: 'm', status: 'assigned' };
+  const working = { name: 'Работает', mechanic_id: 'same', status: 'working' };
+  const prepared = { name: 'Подготовил', mechanic_id: 'prep', status: 'confirmed' };
+  const wrapping = { id: 'wrapping', work_name: 'Капот', work_code: 'W01', status: 'pending',
+    participants: [planned], stages: { prep: { participants: [prepared] }, heat: { participants: [prepared] } } };
+  const tasks = [wrapping, { ...wrapping, id: 'active', participants: [working] },
+    { ...wrapping, id: 'cancelled', status: 'cancelled', participants: [{ ...working, mechanic_id: 'cancelled' }] }];
+  const active = { ...visit, vehicle_workflow: { state: 'available' }, tasks };
+  const [row] = dashboardOrders([active], []);
+  assert.deepEqual(row.performers.map(({ id }) => id), ['prep', 'same']);
+  assert.equal(row.tone, 'active');
+  assert.equal(workSummary(row).total, 2);
+  assert.deepEqual(dashboardOrders([{ ...active, status: 'closed' }], [])[0].performers, row.performers);
+  const [assignedOnly] = dashboardOrders([{ ...active, tasks: [{ ...wrapping, stages: undefined }] }], []);
+  assert.deepEqual(assignedOnly.performers, []);
+  assert.deepEqual(assignedOnly.people.map(({ id }) => id), ['m']);
+});
+
+test('journal requires a verified full VIN and visit date for the mirror order ID', async () => {
+  const { alfortJournalOrders } = await vite.ssrLoadModule('/src/alfort-order-journal.ts');
+  const first = { ...visit, id: 'first', vin: 'TEST0000000000064', planned_date: '2026-12-22' };
+  const repeat = { ...first, id: 'repeat', planned_date: '2026-12-23' };
+  const sameTail = { ...first, id: 'same-tail', vin: 'TEST0000001000064' };
+  const orders = dashboardOrders([first, repeat, sameTail], []);
+  const row = { id: 'row', order_id: first.id, row_number: 4, state: 'planned', issues: [],
+    raw: { date: '22.12.2026', vin: 'TEST‑ 0000000000064', vehicle: 'Тест', location: 'Альфорт', completion: false } };
+  const mirror = { cutover_active: true, rows: [row] };
+  const visible = alfortJournalOrders(orders, mirror);
+  assert.equal(visible.length, 3);
+  assert.equal(visible[0].href, '#orders/first');
+  assert.equal(visible[0].location, 'Альфорт');
+  assert.equal(visible[0].sheetCompletion, 'Не отмечено');
+  assert.equal(visible[1].sheetCompletion, '');
+  assert.equal(visible[2].sheetCompletion, '');
+  const stale = alfortJournalOrders(orders, { ...mirror, rows: [{ ...row, order_id: repeat.id }] });
+  assert.equal(stale.length, 4);
+  assert.equal(stale[0].href, '');
+  assert.equal(stale[0].openSheetCard, true);
+  assert.equal(stale[3].href, '#orders/repeat');
+  assert.equal(orders.filter(order => matchesOrder(order, '0064')).length, 3);
+  assert.equal(orders.filter(order => matchesOrder(order, first.vin)).length, 2);
+});

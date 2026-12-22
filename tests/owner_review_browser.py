@@ -66,7 +66,7 @@ def exercise_owner_review(browser, base, smoke, output):
         {**intake, 'id': '80000000-0000-4000-8003-000000000003', 'status': 'source_completed'},
     ]}
     def section(name):
-        if width == 320 and name not in ('Сегодня', 'Заказы', 'Финансы', 'Ещё'):
+        if width == 320 and name not in ('Сегодня', 'Заказы', 'Отчёты', 'Ещё'):
             nav.get_by_role('link', name='Ещё').click()
             page.get_by_role('dialog', name='Ещё').get_by_role('link', name=name, exact=True).click()
         else:
@@ -88,8 +88,8 @@ def exercise_owner_review(browser, base, smoke, output):
             page.clock.set_fixed_time('2026-11-18T12:00:00Z')
             page.goto(base + '/index.html#shift')
             nav = page.get_by_role('navigation', name='Кабинет владельца')
-            labels = (['Сегодня', 'Заказы', 'Финансы', 'Ещё'] if width == 320 else
-                      ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Финансы', 'Отчёты', 'Механики', 'Настройки'])
+            labels = (['Сегодня', 'Заказы', 'Отчёты', 'Ещё'] if width == 320 else
+                      ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Отчёты', 'Механики', 'Настройки'])
             expect(nav.get_by_role('link')).to_have_count(len(labels))
             for label in labels:
                 link = nav.get_by_role('link', name=label, exact=True)
@@ -183,12 +183,13 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(weekly).to_be_hidden()
             schedule = page.get_by_role('region', name='Расписание заказов', exact=True)
             expect(schedule.get_by_text('Заказов на эти две недели пока нет.')).to_be_visible()
-            days = schedule.get_by_role('group', name='Заказы по дням недели')
+            days = schedule.get_by_role('region', name='Заказы по дням недели')
             expect(days.get_by_role('link')).to_have_count(14)
-            for link in days.get_by_role('link').all():
-                expect(link).to_be_in_viewport(ratio=1)
+            expect(days.locator('.home-day-link[aria-current="date"]')).to_have_count(1)
+            if width == 320:
+                assert days.evaluate('el => el.scrollWidth > el.clientWidth')
             schedule.get_by_label('Выбрать неделю по дате').fill('2026-10-30')
-            expect(page).to_have_url(base + '/index.html#home?week=2026-10-26')
+            expect(page).to_have_url(base + '/index.html#home?week=2026-10-26&day=2026-10-30')
             page.locator('.home-weekly > summary').click()
             expect(weekly).to_be_visible()
             schedule.get_by_role('button', name='Следующая неделя').click()
@@ -197,14 +198,14 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(schedule.locator(f'a[href="#orders/{partial}"]')).to_be_visible()
             schedule.get_by_role('button', name='Предыдущая неделя').click()
             expect(page).to_have_url(base + '/index.html#home?week=2026-10-26')
-            schedule.get_by_role('button', name='Текущая неделя').click()
-            expect(page).to_have_url(base + '/index.html#home')
+            schedule.get_by_role('button', name='Сегодня', exact=True).click()
+            expect(page).to_have_url(base + '/index.html#home?day=2026-11-18')
             expect(weekly).to_be_visible()
             schedule.get_by_label('Выбрать неделю по дате').fill('2026-10-30')
             for order_id in (zero, missing, ready):
                 expect(schedule.locator(f'a[href="#orders/{order_id}"]')).to_be_visible()
             expect(schedule.locator(f'a[href="#orders/{partial}"]')).to_be_visible()
-            expect(days.get_by_role('link', name=re.compile(r'^пн 2(?: нояб?)?$'))).to_have_attribute(
+            expect(days.get_by_role('link', name='2 ноября · К журналу заказов')).to_have_attribute(
                 'href', '#orders?week=2026-11-02&metric=orders&day=2026-11-02')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             ready_visit = schedule.locator(f'a[href="#orders/{ready}"]')
@@ -212,15 +213,15 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(drawer).to_be_visible()
             page.keyboard.press('Escape')
             expect(drawer).to_have_count(0)
-            expect(page).to_have_url(base + '/index.html#home?week=2026-10-26')
+            expect(page).to_have_url(base + '/index.html#home?week=2026-10-26&day=2026-10-30')
             expect(ready_visit).to_be_focused()
             expect(weekly).to_be_visible()
-            days.get_by_role('link', name=re.compile(r'^пт 30(?: окт)?$')).click()
+            days.get_by_role('link', name='30 октября · К журналу заказов').click()
             expect(page).to_have_url(base + '/index.html#orders?week=2026-10-26&metric=orders&day=2026-10-30')
             expect(order_link(page, ready)).to_be_visible()
             expect(order_link(page, missing)).to_have_count(0)
             page.go_back()
-            schedule.get_by_role('link', name='К журналу заказов').click()
+            page.get_by_role('link', name='К журналу заказов', exact=True).click()
             expect(weekly).to_have_count(0)
             expect(page).to_have_url(re.compile(r'#orders\?week=2026-10-26'))
             for order_id in (ready, missing, zero):
@@ -247,6 +248,11 @@ def exercise_owner_review(browser, base, smoke, output):
             order_ids = '(cards) => cards.map(card => card.dataset.orderId)'
             assert page.locator('.owner-board > .owner-board-list > article').evaluate_all(order_ids) == [zero, missing, ready, partial, unavailable, active]
             expect(order_card(page, partial)).to_contain_text('С остатком')
+            journal = page.get_by_role('region', name='Список заказов')
+            columns = journal.get_by_role('button', name='Столбцы', exact=True)
+            columns.click()
+            journal.get_by_role('checkbox', name='Показывать столбец «Готовность»', exact=True).check()
+            columns.click()
             expect(order_card(page, partial).locator('.job-progress')).to_contain_text('1/2')
             expect(order_card(page, ready)).to_contain_text('К сверке')
             expect(order_card(page, ready).locator('.job-progress')).to_contain_text('2/2')
@@ -280,6 +286,7 @@ def exercise_owner_review(browser, base, smoke, output):
             order_link(page, partial).click()
             expect(drawer).to_contain_text('Belgee X50')
             private_note = drawer.get_by_role('region', name='Комментарий владельца')
+            private_note.get_by_role('button', name='Добавить заметку', exact=True).click()
             private_note.get_by_role('textbox').fill('Забрать ключи утром')
             private_note.get_by_role('button', name='Сохранить комментарий').click()
             expect(private_note.get_by_role('status')).to_have_text('Комментарий сохранён.')
@@ -290,13 +297,14 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(search).to_have_value('Belgee X50')
             expect(order_link(page, partial)).to_be_focused()
             order_link(page, partial).press('Enter')
-            expect(private_note.get_by_role('textbox')).to_have_value('Забрать ключи утром')
+            expect(private_note.get_by_text('Забрать ключи утром', exact=True)).to_be_visible()
             drawer.get_by_role('button', name='Закрыть карточку заказа').click()
             expect(drawer).to_have_count(0)
             section('Отчёты')
-            expect(nav.get_by_role('link', name='Ещё' if width == 320 else 'Отчёты', exact=True)).to_have_attribute('aria-current', 'page')
+            expect(nav.get_by_role('link', name='Отчёты', exact=True)).to_have_attribute('aria-current', 'page')
             expect(page.get_by_role('heading', name='Отчёты', exact=True)).to_be_visible()
             tools = page.get_by_role('navigation', name='Инструменты отчётов')
+            page.get_by_role('button', name='Ещё · Инструменты отчётов').click()
             expect(tools.get_by_role('link', name='Отчёт по работам')).to_have_attribute('href', '#reports/activity')
             tools.get_by_role('link', name='Финансовые инструменты').click()
             finance = page.get_by_role('dialog', name='Финансы')
@@ -316,7 +324,7 @@ def exercise_owner_review(browser, base, smoke, output):
             settings.get_by_role('button', name='Закрыть окно').click()
             expect(settings).to_have_count(0)
             bounds = page.get_by_role('heading', name='История заказов', exact=True).bounding_box()
-            assert tools.bounding_box()['y'] < bounds['y']
+            assert page.locator('.owner-journal').bounding_box()['y'] < bounds['y']
             expect(order_card(page, previous).locator('time')).to_have_attribute('datetime', '2026-10-31')
             assert page.locator('.owner-board > .owner-board-list > article').evaluate_all(order_ids) == [later, current, previous]
             expect(order_card(page, current).locator('.owner-board-services li > span:first-child')).to_have_text(['Фары', 'Капот'])
@@ -370,6 +378,7 @@ def exercise_owner_review(browser, base, smoke, output):
                 __garageTest.rpcErrors = { garage_review_snapshot: {times: 1, message:'Network timeout', code:'NETWORK'} };
             }""")
             order_card(page, missing).get_by_role('link', name='Сверить', exact=True).click()
+            drawer.get_by_role('button', name='Сверить и закрыть', exact=True).click()
             close = drawer.get_by_role('button', name='Закрыть заказ', exact=True)
             refresh = drawer.get_by_role('button', name='Обновить сверку', exact=True)
             expect(refresh).to_be_visible()
@@ -403,6 +412,7 @@ def exercise_owner_review(browser, base, smoke, output):
             if drawer.is_visible():
                 page.keyboard.press('Escape')
             card.get_by_role('link', name='Сверить', exact=True).click()
+            drawer.get_by_role('button', name='Сверить и закрыть', exact=True).click()
             expect(close).to_be_enabled()
             page.evaluate("""() => {
                 __garageTest.rpcErrors = { garage_close_review: {times: 1, message:'Network timeout', code:'NETWORK'} };
