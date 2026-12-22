@@ -480,11 +480,13 @@ def menu_navigation(browser, base):
         expect(account).to_be_focused()
 
     with session(browser, base, as_mechanic(car), '#finance') as page:
-        for route in ['#finance', '#settings', '#settings/account', '#cash-flow', '#sheets', '#today']:
+        for route in ['#finance', '#settings', '#settings/account', '#cash-flow', '#sheets', '#today',
+                      '#reports', '#reports?panel=acts', '#reports?panel=results', '#order-results', '#act-payments']:
             page.goto(base + '/index.html' + route)
             expect(page.get_by_role('heading', name='Мои работы', level=1)).to_be_visible()
             expect(page.locator('.workspace-menu')).to_have_count(0)
         visits.safe_mechanic(page)
+        assert not page.evaluate("__garageCalls.some(c => /^garage_(report_|journal_)/.test(c.name))")
 
 
 def direct_menu_links(browser, base):

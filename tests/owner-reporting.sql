@@ -231,6 +231,8 @@ begin
     '2025-04-01','проверка страницы','materials',first_page->'next'),'22023');
 
   filtered:=public.garage_report_month('2025-04-01','834101/03','in',true);
+  perform pg_temp.report_check(public.garage_report_month('2025-04-01','SYNTHETIC-VIN-0064','alfort')->'selection'
+      @> '{"received":"200000","count":1}', 'full VIN can find an act in a shared bank payment');
   perform pg_temp.report_check(filtered->'selection' @> '{"received":"200000","spent":"0","count":2}',
     'act-number search finds active and cancelled shared receipt, counting actual income once');
   filtered:=public.garage_report_month('2025-04-01','ПРОВЕРОЧНЫЙ НАЛОГ','tax');
@@ -352,6 +354,8 @@ begin
     'changed material inputs leave the prior result intact for comparison');
   draft:=draft||jsonb_build_object('source_token',view_data->'result'->>'source_token');
   reply:=pg_temp.report_post('result_save',draft,pg_temp.report_id(63),'Подтвердили нулевой расход');
+  perform pg_temp.report_check(reply#>'{before,reference,film_kopeks}'='null'
+    and reply#>>'{after,reference,film_kopeks}'='0','the audit retains the original source and the actual new source');
   perform pg_temp.report_check(reply->'after' @> '{"version":2,"consumables_kopeks":0,"result_kopeks":100000}',
     'confirming the current source updates exactly one saved result');
   current_film:=public.garage_order_film(visit);
@@ -479,6 +483,23 @@ begin
     'a standalone cost with the same numeric amount has its own version and is deducted separately');
 end $$;
 rollback to savepoint shared_cost;
+
+savepoint undated_visit;
+reset role;
+alter table garage_custom.orders disable trigger garage_custom_stamp_close;
+update garage_custom.orders set closed_at=null where id=pg_temp.report_id(7);
+alter table garage_custom.orders enable trigger garage_custom_stamp_close;
+update garage_act.documents set act_date='2025-04-05' where order_id=pg_temp.report_id(3);
+set local role authenticated;
+select pg_temp.report_check(public.garage_report_detail('2025-03-01','visit',pg_temp.report_id(3))->'act'='null'
+  and public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(3))->'act'->>'act_date'='2025-04-05',
+  'an act issued after month end cannot appear in the earlier visit report');
+select pg_temp.report_check(pg_temp.report_pick(
+  public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(7),true)->'visits',
+  'mechanic_id',pg_temp.report_actor(2)::text)
+  @> '{"closed_on":null,"accrued_kopeks":5201,"paid_kopeks":"1000","balance_kopeks":null,"month_accrual":false}',
+  'an undated historic close preserves the accrual but never implies a balance as of a historical date');
+rollback to savepoint undated_visit;
 
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000004';
 select pg_temp.report_reject($q$select public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(7),true)$q$,'42501');

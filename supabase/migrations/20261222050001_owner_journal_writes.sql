@@ -95,7 +95,13 @@ revoke all on garage_journal.visible_cash from public,anon,authenticated,service
 
 create function garage_journal.cash_snapshot(p_id uuid) returns jsonb
 language sql stable set search_path=pg_catalog as $$
-  select to_jsonb(m)-'order_number' from garage_journal.visible_cash m where m.id=p_id
+  select (to_jsonb(m)-'order_number')||jsonb_build_object('category',e.category,'expense_title',e.title,
+      'act_number',d.number,'vin_suffix',right(nullif(btrim(o.vin),''),4))
+  from garage_journal.visible_cash m
+  left join garage_journal.expenses e on e.id=m.expense_id and e.owner_id=auth.uid()
+  left join public.garage_orders o on not m.custom and o.id=m.order_id
+  left join garage_act.documents d on d.order_id=o.id
+  where m.id=p_id
 $$;
 
 create or replace function garage_cash.read_month(p_month date) returns jsonb

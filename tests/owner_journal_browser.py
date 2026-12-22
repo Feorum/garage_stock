@@ -6,7 +6,7 @@ import re
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise_journal(db, directory, chromium, owner, shots=None):
+def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False):
     spec = spec_from_file_location('jr_smoke', Path(__file__).with_name('browser-smoke.py'))
     smoke = module_from_spec(spec)
     spec.loader.exec_module(smoke)
@@ -63,6 +63,7 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
         expect(drawer).to_contain_text('520,00')
         expect(drawer).to_contain_text('647,00')
         expect(drawer).to_contain_text('475,00')
+        screenshot(page, 'results')
         close(page)
 
     def change_tax(page, value):
@@ -76,9 +77,153 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
         drawer.get_by_label('Причина исправления').fill('Изменение по уточнённому уведомлению')
         return drawer
 
+    def exercise_costs(page):
+        drawer = page.locator('.jr-drawer')
+        panel = drawer.locator('.jr-content:visible')
+        button(page, 'Результат по заказам').click()
+        expect(panel).to_contain_text(re.compile(r'1\s*736,00'))
+        screenshot(page, 'adjusted-results')
+        panel.locator('.jr-record').filter(has_text='X70').click()
+        button(panel, 'Изменить результат').click()
+        panel.locator('[name=rent_kopeks]').fill('150')
+        button(panel, 'Проверить изменения').click()
+        expect(panel.get_by_role('alert')).to_contain_text('как учитывать расход')
+        panel.locator('[name=rent_id]').select_option('9efa0000-0000-4000-8000-000000000052')
+        panel.locator('[name=rent_id]').evaluate("e => e.scrollIntoView({block:'center'})")
+        screenshot(page, 'allocation')
+        button(panel, 'Проверить изменения').click()
+        expect(panel.locator('.jr-changes')).to_contain_text(re.compile(r'1\s*736,00\s*BYN → 1\s*736,00'))
+        panel.get_by_label('Причина исправления').fill('Отнесли долю общей аренды на визит')
+        button(panel, 'Подтвердить').click()
+        expect(panel).to_contain_text('Результат по заказу · Сохранено')
+        button(drawer, 'Назад').click()
+        expect(panel).to_contain_text('Уже учтено в заказах')
+        expect(panel).to_contain_text(re.compile(r'1\s*736,00'))
+        close(page)
+        # A change in film consumption should be visible before it is copied.
+        journal = page.locator('.owner-journal')
+        journal.locator('button.jr-tx').filter(has_text='Илья').filter(has_text='X70').click()
+        panel.locator('.jr-link').filter(has_text='X70').click()
+        panel.locator('.jr-link').filter(has_text='Плёнка в заказе').click()
+        panel.locator('[name=film-order-amount]').fill('213,00')
+        button(panel, 'Проверить изменения').click()
+        expect(panel.locator('.jr-changes')).to_contain_text('213,00')
+        button(panel, 'Подтвердить').click()
+        expect(panel).to_contain_text('Сверить с источником · плёнка')
+        expect(panel).to_contain_text('210,00')
+        close(page)
+        expect(journal.locator('.jr-side')).to_contain_text('520,00')
+        expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+
+    def exercise_bank(page):
+        drawer = page.locator('.jr-drawer')
+        panel = drawer.locator('.jr-content:visible')
+        journal = page.locator('.owner-journal')
+        journal.locator('button.jr-tx').filter(has_text='ALFORT').click()
+        button(panel, 'Отменить весь платёж').click()
+        button(panel, 'Проверить изменения').click()
+        expect(panel.locator('.jr-changes')).to_contain_text('810042/12')
+        panel.get_by_label('Причина исправления').fill('В выписке указана другая дата')
+        button(panel, 'Подтвердить').click()
+        expect(panel).to_contain_text('Отменено')
+        close(page)
+        expect(journal.locator('.jr-totals').locator('button').first).to_contain_text('450,00')
+        button(journal, 'Новая операция').click()
+        screenshot(page, 'create')
+        button(panel, 'Банк · ALFORT').click()
+        panel.locator('[name=received_on]').fill('2024-12-20')
+        for number in ['810041/12', '810042/12']:
+            panel.locator('.jr-check').filter(has_text=number).get_by_role('checkbox').check()
+        amount = panel.locator('[name=amount]')
+        amount.fill('1999,99')
+        confirm_source = panel.get_by_label('Подтверждаю поступление ALFORT по выписке')
+        confirm_source.check()
+        expect(button(panel, 'Проверить изменения')).to_be_disabled()
+        amount.fill('2000,00')
+        expect(confirm_source).not_to_be_checked()
+        confirm_source.check()
+        button(panel, 'Проверить изменения').click()
+        expect(panel.locator('.jr-changes')).to_contain_text('810042/12')
+        button(panel, 'Подтвердить').click()
+        expect(drawer).to_have_count(0)
+        expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+        expect(journal.locator('button.jr-tx').filter(has_text='ALFORT')).to_have_count(1)
+
+    def exercise_price_change(page):
+        order_id = '9efa0000-0000-4000-8000-000000000005'
+        visit = db.rpc(owner, 'garage_report_detail', p_month='2024-12-01', p_scope='visit',
+                       p_id=order_id, p_custom=True)
+        basis = visit['result']
+        draft = dict(order_id=order_id, custom=True, expected_version=basis['saved']['version'],
+                     result={key: basis['saved'][key] for key in ('work_date', 'revenue_kopeks', 'consumables_kopeks',
+                             'labor_kopeks', 'rent_kopeks', 'other_kopeks', 'tint_assigned')}, source_token=basis['source_token'])
+        token = db.rpc(owner, 'garage_journal_preview', p_action='result_save', p_payload=draft)['token']
+        db.rpc(owner, 'garage_journal_apply', p_action='result_save', p_payload=draft, p_token=token,
+               p_request_id='9efa0000-0000-4000-8000-000000000081', p_reason='Подтвердили исходную цену')
+        button(page, 'Результат по заказам').click()
+        drawer = page.locator('.jr-drawer')
+        panel = drawer.locator('.jr-content:visible')
+        panel.locator('.jr-record').filter(has_text='Atlas Pro').click()
+        button(panel, 'Изменить результат').click()
+        panel.locator('[name=consumables_kopeks]').fill('63,00')
+        button(panel, 'Проверить изменения').click()
+        panel.get_by_label('Причина исправления').fill('Сверка с договором')
+        # A second writer updates the source between preview and apply.
+        db.sql("update garage_custom.orders set customer_kopeks=65000,version=version+1 where id=:'id'", {'id': order_id})
+        button(panel, 'Подтвердить').click()
+        expect(panel.locator('.jr-changes')).to_contain_text('Сейчас в источнике')
+        expect(panel.locator('.jr-changes')).to_contain_text('450,00')
+        expect(panel.locator('.jr-changes')).to_contain_text('650,00')
+        screenshot(page, 'source-conflict')
+        button(panel, 'Подставить суммы источника').click()
+        expect(panel.locator('.jr-changes .jr-change').first).to_contain_text('450,00')
+        expect(panel.locator('.jr-changes .jr-change').last).to_contain_text('650,00')
+        button(panel, 'Подтвердить').click()
+        expect(panel).to_contain_text('Результат по заказу · Сохранено')
+        close(page)
+        audit = db.rpc(owner, 'garage_report_detail', p_scope='history', p_id=order_id, p_month='2024-12-01')['changes'][0]
+        assert audit['before_data']['reference']['revenue_kopeks'] == 45000
+        assert audit['after_data']['reference']['revenue_kopeks'] == 65000
+        assert audit['after_data']['revenue_kopeks'] == 65000
+        assert audit['after_data']['consumables_kopeks'] == 6300
+
+    def exercise_pagination(page):
+        db.sql("""
+            begin;
+            set local role authenticated;
+            set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000001';
+            select public.garage_add_cash_movement(gen_random_uuid(),'materials','2024-11-18',100,
+                'cash',null,false,null,null,'Учебный рулон '||n,false) from generate_series(1,51) n;
+            commit;
+        """)
+        journal = page.locator('.owner-journal')
+        button(journal, 'Предыдущий месяц').click()
+        rows = journal.locator('button.jr-tx')
+        expect(rows).to_have_count(50)
+        expect(journal.locator('.jr-count')).to_have_text('51')
+        expect(journal.locator('.jr-totals')).to_contain_text('51,00')
+        request_count = page.evaluate("__garageCalls.filter(c=>c.name==='garage_report_month').length")
+        button(journal, 'Показать ещё').click()
+        expect(rows).to_have_count(51)
+        pages = page.evaluate("__garageCalls.filter(c=>c.name==='garage_report_month').map(c=>c.args)")
+        assert len(pages) == request_count + 1 and pages[-1]['p_cursor'] and pages[-1]['p_snapshot']
+        assert rows.evaluate_all('rows=>new Set(rows.map(r=>r.dataset.journalKey)).size') == 51
+        rows.last.click()
+        expect(page.get_by_role('dialog', name='Операция')).to_contain_text('Учебный рулон')
+        close(page)
+        expect(rows.last).to_be_focused()
+        with page.expect_download() as downloaded:
+            button(journal, 'Экспорт выборки').click()
+        with downloaded.value.path().open(encoding='utf-8-sig', newline='') as source:
+            assert len(list(csv.DictReader(source, delimiter=';'))) == 51
+        page.get_by_label('Поиск операций').fill('Учебный рулон 5')
+        expect(rows).to_have_count(3)
+        expect(journal.locator('.jr-selection')).to_contain_text('3,00')
+        expect(journal.locator('.jr-totals')).to_contain_text('51,00')
+
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=chromium, headless=True)
+            browser = pw.webkit.launch() if webkit else pw.chromium.launch(executable_path=chromium, headless=True)
             try:
                 for width in (320, 1024, 1440):
                     page = open_journal(width)
@@ -108,6 +253,17 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
                     check_results(page)
                     if width != 1440:
                         continue
+                    button(journal, 'Все акты').click()
+                    lookup = drawer.get_by_label('Найти акт')
+                    lookup.fill('TEST0000000010064')
+                    expect(drawer.locator('.jr-record')).to_have_count(1)
+                    expect(drawer.locator('.jr-record')).to_contain_text('VIN …0064')
+                    expect(drawer.locator('.jr-record')).not_to_contain_text('TEST000')
+                    drawer.locator('.jr-record').click()
+                    expect(drawer.locator('.jr-content:visible')).to_contain_text('Акт № 810041/12')
+                    button(drawer,'Назад').click()
+                    expect(lookup).to_have_value('TEST0000000010064')
+                    close(page)
                     journal.locator('button.jr-tx').filter(has_text='ALFORT').click()
                     expect(drawer).to_contain_text('810042/12')
                     expect(drawer).to_contain_text('810041/12')
@@ -130,10 +286,16 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
                     drawer.get_by_label('Причина исправления').fill('Уточнили по ведомости')
                     screenshot(page, 'confirm')
                     confirm.click()
-                    button(drawer, 'Повторить отправку').click()
-                    expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
-                    assert len(applied) == 2 and applied[0] == applied[1]
+                    expect(button(drawer, 'Повторить отправку')).to_be_visible()
                     close(page)
+                    page.goto(base + '/index.html#cash-flow')
+                    expect(page).to_have_url(base + '/index.html#reports')
+                    expect(button(journal, 'Новая операция')).to_be_disabled()
+                    expect(page.get_by_label('Месяц движения')).to_have_count(0)
+                    button(journal, 'Повторить отправку').click()
+                    expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+                    expect(journal).to_contain_text('Исправление операции · Сохранено')
+                    assert len(applied) == 2 and applied[0] == applied[1]
                     expect(page.get_by_label('Поиск операций')).to_have_value('Илья')
                     expect(journal.locator('.jr-selection')).to_contain_text('270,00')
                     expect(journal.locator('button.jr-tx')).to_have_count(2)
@@ -168,6 +330,8 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
                 expect(page).to_have_url(base + '/index.html#reports')
                 expect(page.get_by_label('Месяц движения')).to_have_count(0)
                 expect(page.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+                expect(page.get_by_label('Поиск операций')).to_have_value('Илья')
+                expect(page.get_by_label('Показывать отменённые')).to_be_checked()
 
                 peer = open_journal(1024, False)
                 other = change_tax(peer, '147,00')
@@ -188,6 +352,10 @@ def exercise_journal(db, directory, chromium, owner, shots=None):
                 close(peer)
                 expect(peer.locator('.jr-side')).to_contain_text('147,00')
                 expect(peer.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+                exercise_costs(peer)
+                exercise_bank(peer)
+                exercise_price_change(peer)
+                exercise_pagination(peer)
                 assert all(not errors and not live for _, errors, live in sessions), [(e, l) for _, e, l in sessions]
                 print('Passed owner journal, visit balances, tax, multi-act receipt, separate results, atomic correction and lost receipt.')
             except BaseException:

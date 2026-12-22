@@ -94,7 +94,10 @@ begin
       output:=output||jsonb_build_object('rent_id',rent_id,'other_id',other_id,
         'rent_title',(select title from garage_journal.expenses where id=rent_id),
         'other_title',(select title from garage_journal.expenses where id=other_id));
-      base:=base||jsonb_build_object('reference',current_row->'reference');
+      -- When a source was edited elsewhere, keep the previously acknowledged
+      -- basis in the audit. An older result need not have an original basis.
+      saved:=saved||jsonb_build_object('reference',current_row->'confirmed_reference');
+      output:=output||jsonb_build_object('reference',current_row->'reference');
     when 'film_save' then
       if not (p_payload?&array['amount_kopeks','mode','price_token','works']) then
         raise exception using errcode='22023',message='Missing film values.';

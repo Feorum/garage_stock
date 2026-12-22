@@ -2,6 +2,7 @@ import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import { useSyncExternalStore } from 'preact/compat';
 import { createCashSubmission, createReceiptSubmission } from './finance-submission';
+import type { Filter } from './owner-journal-model';
 import { createJournalSubmission } from './owner-journal-data';
 import { subscribeBoardUpdates } from './board-updates';
 import { accountRequest } from './mechanic-accounts';
@@ -202,6 +203,8 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   // Keep the entry point fixed for the lifetime of this authorized profile.
   // An old open client can finish its pending request across a schema upgrade.
   const journalMode: { current?: 'legacy' | 'journal' } = {};
+  const journalView: { month?:string; search?:string; filter?:Filter; voided?:boolean; limit?:number } = {};
+  signal.addEventListener('abort',()=>{ for(const k of Object.keys(journalView))delete journalView[k as keyof typeof journalView]; },{once:true});
   const cashSubmission = createCashSubmission(client, signal);
   const receiptSubmission = createReceiptSubmission(client, signal, () => financeChanges.dispatchEvent(new Event('receipts')));
   const journalSubmission = createJournalSubmission(client, signal, denied => {
@@ -211,7 +214,7 @@ export function ownerResources(client: Client, signal: AbortSignal) {
     financeChanges.dispatchEvent(new Event('payment'));
     orderChanged();
   });
-  return { cashSubmission, receiptSubmission, journalSubmission, journalMode, financeChanges, orders, intakes, mirror, watchMirror,
+  return { cashSubmission, receiptSubmission, journalSubmission, journalMode, journalView, financeChanges, orders, intakes, mirror, watchMirror,
     custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, latestLedgerRevision, invalidateLedgerBook, preload,
     refreshTools, refreshBoard, orderChanged };
 }

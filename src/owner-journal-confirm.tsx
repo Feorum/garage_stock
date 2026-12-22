@@ -19,7 +19,7 @@ const labels: Record<string,string> = {
 const values:Record<string,string> = {
   amount_kopeks:'Сумма',revenue_kopeks:'Выручка',consumables_kopeks:'Расходники',labor_kopeks:'Труд',
   rent_kopeks:'Аренда',other_kopeks:'Прочее',tint_kopeks:'Тонировка',result_kopeks:'Итог визита',paid_kopeks:'Выдано или оплачено',
-  total_kopeks:'Начислено за автомобиль',
+  total_kopeks:'Начислено за автомобиль',film_kopeks:'Плёнка',
 };
 function badge(value: unknown) {
   return typeof value==='string'?labels[value]||value:'';
@@ -27,8 +27,9 @@ function badge(value: unknown) {
 function recordText(row: HistoricData) {
   if(!row)return 'Нет записи';
   const lines=[
-    row.title,row.source,row.vehicle,row.work_name,row.payee,row.number?'Акт '+row.number:null,
-    row.kind&&badge(row.kind),row.mode&&badge(row.mode),
+    row.title,row.source,row.vehicle,row.vin_suffix?'VIN …'+row.vin_suffix:null,row.work_name,row.payee,
+    row.number||row.act_number?'Акт '+(row.number||row.act_number):null,
+    row.kind&&badge(row.category==='tax'?'tax':row.kind),row.expense_title,row.mode&&badge(row.mode),
     row.moved_on||row.received_on||row.work_date||row.period_start
       ?formatOrderDay(String(row.moved_on||row.received_on||row.work_date||row.period_start)):null,
     row.method&&badge(row.method),row.channel&&paymentChannels[row.channel as keyof typeof paymentChannels],
@@ -37,7 +38,7 @@ function recordText(row: HistoricData) {
     row.rent_title?'Доля аренды · '+row.rent_title:null,row.other_title?'Доля расхода · '+row.other_title:null,
   ].filter(x=>typeof x==='string'&&x).map(String);
   for(const [key,title] of Object.entries(values)){
-    if(key in row&&!(key==='amount_kopeks'&&row.kind==='mechanic_unpaid')){
+    if(key in row&&!(key==='amount_kopeks'&&row.kind==='mechanic_unpaid')&&!(key==='tint_kopeks'&&row.tint_assigned===false)){
       lines.push((key==='amount_kopeks'?'':title+' · ')+display(row[key],'Не указано'));
     }
   }
@@ -51,7 +52,19 @@ function recordText(row: HistoricData) {
   return lines.join(' · ') || 'Нет данных';
 }
 function ChangeCard({label,entry}: {label:string;entry:HistoricData}) {
-  return <div class="jr-change"><span>{label}</span><p>{recordText(entry)}</p></div>;
+  const source=entry?.reference as HistoricData;
+  const calculation=entry&&'revenue_kopeks' in entry;
+  return <div class="jr-change"><span>{label}</span><div>
+    {calculation?<div class="jr-calculation">
+      {typeof entry.vehicle==='string'&&<b>{entry.vehicle}</b>}
+      {typeof entry.work_date==='string'&&<Pair label="Дата работ">{formatOrderDay(entry.work_date)}</Pair>}
+      {Object.entries(values).filter(([key])=>key in entry&&(key!=='tint_kopeks'||entry.tint_assigned)).map(([key,title])=>
+        <Pair key={key} label={title} strong={key==='result_kopeks'}>{display(entry[key],'Не указано')}</Pair>)}
+      {typeof entry.rent_title==='string'&&<p>Доля аренды · {entry.rent_title}</p>}
+      {typeof entry.other_title==='string'&&<p>Доля расхода · {entry.other_title}</p>}
+    </div>:<p>{recordText(entry)}</p>}
+    {entry&&'reference' in entry&&<p class="jr-note">Источник · {source?recordText(source):'Предыдущая сверка не сохранена'}</p>}
+  </div></div>;
 }
 function balance(value:string|null) {
   const num=asCents(value);
@@ -60,7 +73,7 @@ function balance(value:string|null) {
 export function Changes({preview,action}: {preview: Preview;action:Draft['action']}) {
   const effect=preview.impact;
   return <section class="jr-changes">
-    <h3>{actionLabels[action]}</h3>
+    <h3>Проверьте изменения</h3>
     <ChangeCard label="Было" entry={preview.before}/>
     {preview.after?<ChangeCard label="Станет" entry={preview.after}/>:<p class="jr-warning">Запись будет отменена. История сохранится.</p>}
     {!!effect.money_by_period.length&&<div class="jr-paper">
@@ -179,11 +192,17 @@ export function ReviewChange({ctrl,children}: {
         <p role="alert" class="jr-warning">Данные изменились в другом окне. Ваш черновик сохранён в этой форме.</p>
         <ChangeCard label="Текущая запись" entry={conflict.current}/>
         <ChangeCard label="Ваш черновик" entry={conflict.proposed}/>
+        {conflict.source&&<>
+          <ChangeCard label="Сейчас в источнике" entry={conflict.source}/>
+          <p>Источник изменился. Можно сверить свои значения или подставить известные суммы. Новая сверка потребует подтверждения.</p>
+        </>}
         {!conflict.next&&<p>Проверьте основание и участников. Для другого состава откройте запись заново.</p>}
         <div class="jr-buttons">
           <button type="button" class="button" onClick={reset}>К черновику</button>
           {conflict.next&&<button type="button" class="button button-primary" disabled={disabled}
-            onClick={()=>void review(conflict.next!)}>Сверить заново</button>}
+            onClick={()=>void review(conflict.next!)}>{conflict.source?'Сверить мои значения':'Сверить заново'}</button>}
+          {conflict.withSource&&<button type="button" class="button" disabled={disabled}
+            onClick={()=>void review(conflict.withSource!)}>Подставить суммы источника</button>}
         </div>
       </div>}
       <SubmissionNotice reset={reset}/>

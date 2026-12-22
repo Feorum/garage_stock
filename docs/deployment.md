@@ -85,6 +85,11 @@ does not edit existing documents or consume an act number.
 
 ## Owner finance and the private workbook
 
+For the unified Owner journal use the [four migration steps and rollback procedure](owner-reports.md#порядок-обновления).
+The journal release follows the mechanic week preferences migration `20261222034541`. Deploy the site only after
+the four database changes are in place and the schema cache exposes the new functions. The existing private
+workbook and the ALFORT reader need no release for this change.
+
 The four finance migrations from `20261207153000` through `20261207161835` precede the matching web release. The first captures provable prices from issued documents. Compare the original document, allocation and payroll records before and after the upgrade. Issuance alone leaves payment status unmarked.
 
 Migration `20261207172642` and the `garage-workbook-export` Edge Function support one private December 2026 workbook. The Mac worker uses a dedicated machine credential for this export. The function verifies the credential against a private registration bound to the project, installation, month and active owner. The database projection can be called only by the server. Keep the token, registration, agreed rates and workbook outside the repository and browser bundle.

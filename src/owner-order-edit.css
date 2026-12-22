@@ -39,6 +39,10 @@
   border: 1px solid var(--line); padding: .7rem 1rem; border-radius: .75rem; background: var(--surface);
 }
 .owner-edit-actions > p { margin: 0 auto 0 0; font-size: .85rem; }
+@container owner-visit (min-width: 48rem) {
+  .owner-edit-actions { position: sticky; bottom: .45rem; z-index: 1; }
+  .owner-source-edit :is(input,textarea,select,button) { scroll-margin-block-end: 6rem; }
+}
 .owner-edit-financials { display: grid; gap: 1rem; }
 @container owner-visit (max-width: 48rem) {
   .owner-source-edit > .order-form-fields { grid-template-columns: minmax(0, 1fr); gap: .8rem; }

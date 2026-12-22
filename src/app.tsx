@@ -166,7 +166,7 @@ function OwnerTool({ client, profile, route, navigate, inMenu = false, covered =
   return <div class="workspace-tool">
     {!inMenu && route.section.id === 'reports' && <nav aria-label="Раздел отчётов" class="jr-tool-links">
       <a href="#reports">К отчётам</a>
-      <a href="#finance" aria-haspopup="dialog">Инструменты отчётов</a>
+      <a href="#finance" aria-haspopup="dialog" onClick={event=>event.currentTarget.focus({preventScroll:true})}>Инструменты отчётов</a>
     </nav>}
     {!inMenu && ['pay', 'ledger', 'sheets'].includes(route.id) && <h1 data-route-heading tabIndex={-1}>{route.label}</h1>}
     {['pay', 'sheets', 'ledger'].includes(route.id) && <TabWidgets tab={route.id === 'pay' && route.record ? 'pay-detail' : route.id} />}

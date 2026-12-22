@@ -4,7 +4,8 @@ import { paymentChannels, paymentStatuses } from './act-payment-model.js';
 import { formatOrderDay } from './order-calendar';
 import { money } from './pay-model';
 import { ExecutorMarker } from './executor-marker';
-import { ActPill, ActRow, Empty, FlowList, LinkRow, Pair, WorkerList, entryInfo, entryTitle, methods, useDetail, visitLink,
+import { workshopDay } from './workspace-types';
+import { ActPill, ActRow, Empty, FlowList, LinkRow, Pair, WorkerList, entryInfo, entryTitle, methods, useDetail, useRead, visitLink,
   type Controls, type Editor, type Panel } from './owner-journal-ui';
 import {
   amount, asCents, display, journalKinds, monthLabel, sourceDrift, statementLabel, subtotal,
@@ -61,7 +62,7 @@ function MoreTools({ctrl}: {ctrl:Controls}) {
     <LinkRow action={()=>scroll('report-history')}>История заказов</LinkRow>
     <LinkRow icon={History} action={()=>ctrl.open({kind:'history'})}>История правок</LinkRow>
     <a href="#ledger" onClick={ctrl.close}>Учёт бизнеса <ArrowUpRight size={17}/></a>
-    <a href="#finance" onClick={ctrl.close}>Финансовые инструменты <ArrowUpRight size={17}/></a>
+    <a href="#pay" onClick={ctrl.close}>Распределение оплаты <ArrowUpRight size={17}/></a>
   </nav>;
 }
 function Create({edit}: {edit:Controls['edit']}) {
@@ -123,6 +124,8 @@ function MovementDetails({ctrl,source}: {ctrl:Controls;source:Entry}) {
 
 function AmountDue({share:s}: {share:Share}) {
   const balance=asCents(s.balance_kopeks);
+  if(s.origin&&!s.closed_on)return <span class="jr-balance">Остаток неизвестен · нет даты закрытия</span>;
+  if(s.accrued_kopeks==null)return <span class="jr-balance">Остаток неизвестен · неполное начисление</span>;
   return <span class="jr-balance">{statementLabel(s)}{balance!=null&&balance!==0n&&<> · {money(balance<0n?-balance:balance)}</>}</span>;
 }
 function WorkerDirectory({ctrl,data}: {ctrl:Controls;data:Journal}) {
@@ -180,16 +183,19 @@ function Acts({ctrl,initial}: {ctrl:Controls;initial?:Act['status']}) {
   const [filter,setFilter]=useState<string>(initial||'all');
   const [channel,setChannel]=useState('all');
   const [query,setQuery]=useState('');
-  const remote=useDetail<{acts:Act[]}>(ctrl,'acts');
-  const source=all?remote.data?.acts:ctrl.report?.acts;
-  const relevant=source?.filter(a=>(filter==='all'||a.status===filter)&&(channel==='all'||a.channel===channel)&&
-    [a.vehicle,a.number,a.vin_suffix].some(v=>v?.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))));
+  const search=query.trim();
+  const remote=useRead<{acts:Act[]}>(ctrl.client,'garage_report_detail',{
+    p_month:ctrl.month+'-01',p_scope:'acts',p_search:search,
+  },!all&&!search,ctrl.revision);
+  const matched=new Set(remote.data?.acts.map(a=>a.order_id));
+  const source=all?remote.data?.acts:search&&!remote.data?undefined:ctrl.report?.acts.filter(a=>!search||matched.has(a.order_id));
+  const relevant=source?.filter(a=>(filter==='all'||a.status===filter)&&(channel==='all'||a.channel===channel));
   const owing=subtotal((relevant||[]).filter(a=>a.status==='unpaid').map(a=>a.amount_kopeks));
   return <>
     <div class="jr-sub"><h3>{all?'Все даты':monthLabel(ctrl.month)}</h3>
       <button type="button" class="button button-small" disabled={!ctrl.online} onClick={()=>ctrl.edit({type:'bank'})}>Сверить платёж</button></div>
     <label class="jr-check"><input type="checkbox" checked={all} onChange={e=>setAll(e.currentTarget.checked)}/>Акты за все месяцы</label>
-    <input type="search" aria-label="Найти акт" placeholder="Номер акта, автомобиль или VIN" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
+    <input type="search" aria-label="Найти акт" maxLength={120} placeholder="Номер акта, автомобиль или VIN" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
     <div class="jr-fields">
       <label>Статус<select value={filter} onChange={e=>setFilter(e.currentTarget.value)}><option value="all">Все статусы</option>
         {Object.entries(paymentStatuses).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
@@ -200,8 +206,8 @@ function Acts({ctrl,initial}: {ctrl:Controls;initial?:Act['status']}) {
       <Pair label="Явно не оплачено">{owing.known||!owing.missing?money(owing.value):'Сумма неизвестна'}</Pair>
       {owing.missing>0&&<p class="jr-note">Без известной суммы · {owing.missing}</p>}
       {!relevant.length&&<Empty>Подходящих актов нет.</Empty>}
-      {relevant.map(act=><ActRow key={act.order_id} act={act} open={ctrl.open}/>)}
-    </>:all?remote.pending:<Empty>Обновите данные журнала.</Empty>}
+      {relevant.map(act=><ActRow key={act.order_id} act={act} open={ctrl.open} allDates={all}/>)}
+    </>:all||search?remote.pending:<Empty>Обновите данные журнала.</Empty>}
   </>;
 }
 
@@ -221,7 +227,8 @@ function VisitPanel({ctrl,visit}: {ctrl:Controls;visit:Key}) {
     {act&&<div class="jr-paper">
       <div class="jr-sub"><h3>Акт № {act.number}</h3><ActPill act={act}/></div>
       <Pair label={formatOrderDay(act.act_date)}>{display(act.amount_kopeks,'Сумма неизвестна')}</Pair>
-      <p class="jr-note"><LockKeyhole size={13} aria-hidden="true"/> Сумма зафиксирована при выдаче.</p>
+      <p class="jr-note"><LockKeyhole size={13} aria-hidden="true"/> {act.amount_kopeks==null?
+        'Исходная сумма при выдаче неизвестна.':'Сумма зафиксирована при выдаче.'}</p>
       <Pair label="Способ">{paymentChannels[act.channel]}</Pair>
       {act.payment_after_period?<p class="jr-note">Показана отметка на конец месяца. Позже поступил связанный платёж. Для сверки откройте месяц поступления.</p>
         :act.receipt_id?<><p>Поступление ALFORT · {display(act.transfer_kopeks)} · {formatOrderDay(act.received_on)}</p>
@@ -363,7 +370,7 @@ export function JournalDetails({panel,...ctrl}: Controls & {panel:Panel}) {
   if(panel.kind==='more')return <MoreTools ctrl={ctrl}/>;
   if(panel.kind==='history')return <JournalHistory ctrl={ctrl} id={panel.id}/>;
   if(panel.kind==='movement')return <MovementDetails ctrl={ctrl} source={panel.row}/>;
-  if(panel.kind==='visit')return <VisitPanel ctrl={ctrl} visit={panel.visit}/>;
+  if(panel.kind==='visit')return <VisitPanel ctrl={panel.allDates?{...ctrl,month:workshopDay().slice(0,7)}:ctrl} visit={panel.visit}/>;
   if(panel.kind==='worker')return <WorkerDetails ctrl={ctrl} worker={panel.worker}/>;
   if(panel.kind==='expense')return <ExpenseDetail ctrl={ctrl} id={panel.id}/>;
   if(panel.kind==='acts')return <Acts ctrl={ctrl} initial={panel.status}/>;

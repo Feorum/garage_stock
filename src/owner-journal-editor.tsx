@@ -84,7 +84,8 @@ function ExpenseFields({ctrl,editor,preview}:Fields<'expense'>){
     {invalid&&<p role="alert">Укажите сумму с точностью до копейки или оставьте поле пустым.</p>}
     <label class="jr-check"><input type="checkbox" checked={complete} onChange={ev=>setComplete(ev.currentTarget.checked)}/>
       Подтверждаю, что все платежи по начислению учтены</label>
-    <p class="jr-note">Сумму указывает владелец. Это общая затрата, которая не должна повторяться в расходах на заказ. Фактический платёж записывается отдельно.</p>
+    <p class="jr-note">{category==='tax'?'Налог вводится по документу за выбранный период.':
+      'В расчёте заказа можно указать долю общей затраты за этот месяц.'} Фактический платёж записывается отдельно.</p>
     <CheckButton disabled={invalid||!source.trim()||!title.trim()}/>
   </form>;
 }

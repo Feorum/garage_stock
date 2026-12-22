@@ -153,7 +153,7 @@ language sql stable set search_path=pg_catalog as $$
       select from garage_custom.orders o where o.id=k.order_id and o.owner_id=auth.uid() and o.deleted_at is null)
       else not exists(select from public.garage_orders o where o.id=k.order_id and o.deleted_at is null) end),
     d.number,e.closed_on,e.origin,e.accrued_kopeks,coalesce(e.closed_on>=p_month,false),i.monthly,
-    i.paid,i.marked,e.accrued_kopeks-i.paid
+    i.paid,i.marked,case when e.closed_on is not null then e.accrued_kopeks-i.paid end
   from visits k left join earnings e using(order_id,custom,mechanic_id)
   left join issued i using(order_id,custom,mechanic_id)
   left join public.profiles p on p.id=k.mechanic_id
@@ -217,8 +217,10 @@ begin
       (f.kind<>'mechanic_unpaid' and f.voided_at is null) as counted,
       case when f.category='tax' then 'tax' else f.kind end as displayed_kind,
       concat_ws(' ',f.vehicle,f.payee,f.note,f.act_number,f.vin_suffix,f.expense_title,
-        (select string_agg(concat_ws(' ',item->>'vehicle', item->>'number'),' ')
-         from jsonb_array_elements(f.lines) item),
+        (select vin from public.garage_orders o where not f.custom and o.id=f.order_id),
+        (select string_agg(concat_ws(' ',item->>'vehicle',item->>'number',o.vin),' ')
+         from jsonb_array_elements(f.lines) item
+         left join public.garage_orders o on o.id=(item->>'order_id')::uuid),
         case when f.category='tax' then 'налог' when f.kind='materials' then 'материалы плёнка'
              when f.kind='rent' then 'аренда' when f.kind='other' then 'прочие расходы'
              when f.kind='contractor' then 'подрядчик' when f.kind='mechanic' then 'выплата механику'
@@ -338,7 +340,7 @@ revoke all on function garage_journal.reference(uuid,boolean), garage_journal.fi
 -- a removed visit remain usable even when the link to the order has gone away.
 create function public.garage_report_detail(
   p_month date,p_scope text,p_id uuid default null,p_custom boolean default false,
-  p_before timestamptz default null,p_before_id uuid default null)
+  p_before timestamptz default null,p_before_id uuid default null,p_search text default '')
 returns jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
 declare
   month_end date;
@@ -346,7 +348,7 @@ declare
 begin
   if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
   if p_month is null or not isfinite(p_month) or p_month not between date '0001-01-01' and date '9999-12-01'
-      or extract(day from p_month)<>1 or p_custom is null or p_scope is null
+      or extract(day from p_month)<>1 or p_custom is null or p_scope is null or p_search is null or length(p_search)>120
       or p_scope not in ('workers','worker','visit','cash','bank','history','expense','charges','acts','contractors','stock','cash_order')
       or (p_id is null and p_scope not in ('workers','history','charges','acts','contractors','stock')) then
     raise exception using errcode='22023',message='Choose a detail and a month.';
@@ -388,7 +390,8 @@ begin
         'vin_suffix',right(nullif(btrim(o.vin),''),4),'status',o.status,
         'archived',o.deleted_at is not null,'closed_on',(o.closed_at at time zone 'Europe/Minsk')::date)
         into info from public.garage_orders o where o.id=p_id;
-      select garage_journal.act_at(a,month_end) into act from garage_journal.acts a where a.order_id=p_id;
+      select garage_journal.act_at(a,month_end) into act from garage_journal.acts a
+        where a.order_id=p_id and a.act_date<month_end;
     end if;
     if info is null then raise exception using errcode='42501',message='Visit unavailable.'; end if;
     result:=garage_journal.reference(p_id,p_custom);
@@ -449,7 +452,9 @@ begin
       into item from garage_journal.expenses e where e.owner_id=auth.uid() and e.voided_at is null;
   elsif p_scope='acts' then
     select jsonb_build_object('acts',coalesce(jsonb_agg(to_jsonb(a) order by a.act_date desc,a.number,a.order_id),'[]'))
-      into item from garage_journal.acts a;
+      into item from garage_journal.acts a join public.garage_orders o on o.id=a.order_id
+      where btrim(p_search)='' or strpos(lower(concat_ws(' ',a.vehicle,a.number,o.vin) collate pg_catalog."und-x-icu"),
+        lower(btrim(p_search) collate pg_catalog."und-x-icu"))>0;
   elsif p_scope in ('stock','contractors') then
     select jsonb_build_object('movements',coalesce(jsonb_agg(to_jsonb(f) order by f.moved_on desc,f.event_key desc),'[]'))
       into item from garage_journal.flow f where f.moved_on>=p_month and f.moved_on<month_end
@@ -463,9 +468,9 @@ begin
 end $$;
 
 revoke all on function public.garage_report_month(date,text,text,boolean,jsonb,text),
-  public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid) from public,anon,authenticated,service_role;
+  public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.garage_report_month(date,text,text,boolean,jsonb,text),
-  public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid) to authenticated;
+  public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid,text) to authenticated;
 insert into public.garage_schema_migrations(version) values('20261222050003');
 notify pgrst,'reload schema';
 commit;

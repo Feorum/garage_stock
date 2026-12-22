@@ -60,7 +60,13 @@ export function WorkspaceNavigation({ profile, active, views, signOut, online, e
         const Icon = icons[item.icon];
         const menu = ['settings', 'more'].includes(item.id);
         return <a key={item.id} class={'nav-link nav-' + item.id}
-          onClick={expanded && active === 'calendar' && item.id === active ? event => {
+          onClick={owner && menu ? event => {
+            // WebKit does not always focus a link activated with a pointer.
+            // The dialog restores the exact active element when it closes.
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+              event.currentTarget.focus({preventScroll:true});
+            }
+          } : expanded && active === 'calendar' && item.id === active ? event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             navigate(active);

@@ -11,6 +11,8 @@ export type Conflict = {
   current: HistoricData;
   proposed: HistoricData;
   next?: Draft;
+  source?: VisitDetail['result']['reference'];
+  withSource?: Draft;
 };
 
 // Refresh the same record using its authorized key. A repeat preview is an
@@ -63,7 +65,21 @@ export async function compareDraft(client: Client, month: string, draft: Draft, 
   } else if (action==='result_save') {
     const {result} = await fetchDetail<VisitDetail>(client,month,'visit',signal,orderId,!!payload.custom);
     compare.current=result.saved||result.reference;
-    again({expected_version:result.saved?.version||0,source_token:result.source_token});
+    const updated={...payload,expected_version:result.saved?.version||0,source_token:result.source_token};
+    compare.next={action,payload:updated};
+    if(result.source_token!==payload.source_token){
+      compare.source=result.reference;
+      const source={...fields};
+      const {revenue_kopeks,film_kopeks,labor_kopeks,separate_custom_amounts}=result.reference;
+      // Copy only known values. A separate contractor or stand-alone custom
+      // payment cannot be merged into the labor amount by inference.
+      if(revenue_kopeks!=null)source.revenue_kopeks=revenue_kopeks;
+      if(film_kopeks!=null)source.consumables_kopeks=film_kopeks;
+      if(labor_kopeks!=null&&!separate_custom_amounts&&!source.tint_assigned)source.labor_kopeks=labor_kopeks;
+      if(Object.keys(source).some(key=>source[key]!==fields?.[key])) {
+        compare.withSource={action,payload:{...updated,result:source}};
+      }
+    }
   } else if (action==='film_save') {
     const film=await readRpc<{version:number;price_token:string;mode:string;amount_kopeks:number|null}>(
       client,'garage_order_film',{p_order_id:orderId},signal);

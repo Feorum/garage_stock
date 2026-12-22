@@ -18,7 +18,7 @@ import { JournalExport } from './owner-journal-export';
 import './owner-journal.css';
 
 type Frame = {panel: Panel; opener: HTMLElement | null; scroll: number};
-function visitFromQuery(query: string): Panel | undefined {
+function panelFromQuery(query: string): Panel | undefined {
   const params=new URLSearchParams(query);
   const tab=params.get('panel');
   if(tab==='acts'||tab==='results')return {kind:tab};
@@ -71,25 +71,29 @@ function Summary({data,open}: {data:Journal;open:Controls['open']}) {
 }
 
 export function OwnerJournal({client,online,query}: {client:Client;online:boolean;query:string}) {
-  const {financeChanges,journalSubmission:command,journalMode} = useOwnerData();
+  const {financeChanges,journalSubmission:command,journalMode,journalView} = useOwnerData();
   const submission = useSyncExternalStore(command.subscribe,command.get);
-  const [month, setMonth] = useState(workshopDay().slice(0,7));
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
-  const [voided,setVoided] = useState(false);
+  const [month, setMonth] = useState(journalView.month || workshopDay().slice(0,7));
+  const [search, setSearch] = useState(journalView.search || '');
+  const [filter, setFilter] = useState<Filter>(journalView.filter || 'all');
+  const [voided,setVoided] = useState(journalView.voided || false);
   const [rev, setRev] = useState(0);
   const [data,setData] = useState<Journal | null>(null);
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
   const [frames,setFrames] = useState<Frame[]>([]);
-  const [limit,setLimit] = useState(1);
+  const [limit,setLimit] = useState(journalView.limit || 1);
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLElement>(null);
   const previousPage = useRef<{key:string;rev:number;limit:number;data:Journal}>();
   const top = frames.at(-1)?.panel;
   const refresh = useCallback(()=>setRev(n=>n+1),[]);
   const previous = monthShift(month,-1), next = monthShift(month,1);
+  useLayoutEffect(()=>{
+    // Same-session navigation only. Never put customer queries or money in the URL or browser storage.
+    Object.assign(journalView,{month,search,filter,voided,limit});
+  },[journalView,month,search,filter,voided,limit]);
 
   useEffect(()=>{
     const update=()=>{ if (navigator.onLine && !document.hidden) refresh(); };
@@ -159,18 +163,19 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
   },[client,month,filter,voided,search,rev,limit]);
 
   function open(panel: Panel) {
+    setNotice('');
     const current = dialog.current;
     const frame={panel,opener:document.activeElement instanceof HTMLElement ? document.activeElement : null,
       scroll:current?.scrollTop || 0};
     setFrames(prior=>[...prior,frame]);
   }
   useEffect(()=>{
-    const panel=visitFromQuery(query);
+    const panel=panelFromQuery(query);
     if(panel) setFrames([{panel,opener:null,scroll:0}]);
   },[query]);
   function close() {
     setFrames([]);
-    if (visitFromQuery(location.hash.split('?')[1]||'')) {
+    if (panelFromQuery(location.hash.split('?')[1]||'')) {
       history.replaceState(history.state,'','#reports');
       window.dispatchEvent(new Event('hashchange'));
     }
@@ -219,7 +224,10 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
     if(!/^\d{4}-\d\d$/.test(value)||value.startsWith('0000'))return;
     setNotice('');setMonth(value);setLimit(1);
   }
-  return <section class="owner-journal" aria-label="Финансовый журнал">
+  return <section class="owner-journal" aria-label="Финансовый журнал" onClickCapture={event=>{
+    const button=event.target instanceof Element?event.target.closest('button'):null;
+    if(button&&document.activeElement!==button)button.focus({preventScroll:true});
+  }}>
     <div class="owner-board-heading">
       <h1 data-route-heading tabIndex={-1}>Отчёты</h1>
       <div class="jr-controls">
@@ -281,7 +289,7 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
       </div>
       {frames.map(({panel},depth)=><div class="jr-content" key={depth} hidden={depth!==frames.length-1}>
         {notice&&panel===top&&top.kind!=='edit'&&<p role="status" class="jr-notice">{notice}</p>}
-        {panel.kind==='edit'?<JournalEditor {...ctrl} editor={panel.editor}/>:<JournalDetails {...ctrl} key={rev} panel={panel}/>}
+        {panel.kind==='edit'?<JournalEditor {...ctrl} editor={panel.editor}/>:<JournalDetails {...ctrl} revision={rev} panel={panel}/>}
       </div>)}
     </Modal>}
   </section>;

@@ -22,7 +22,7 @@
 3. Владелец начинает с [«Сегодня»](../src/workshop-today.tsx) (`#today`). [OwnerWorkspace](../src/owner-workspace.tsx)
    собирает разделы, [OwnerData](../src/owner-data.tsx) загружает общие списки.
    `#shift` ведёт к очереди «К закрытию», `#home` открывает расписание, `#orders` — журнал.
-   [Меню](../src/workspace-navigation.tsx#L116) «Финансы» и «Настройки» открываются поверх раздела.
+   `#reports` открывает [журнал владельца](owner-reports.md). [Меню](../src/workspace-navigation.tsx) настроек и финансовых инструментов открываются поверх раздела.
    [Стрелка](../src/owner-menu-route.ts) возвращает на уровень выше, крестик закрывает меню.
    `#orders/new` открывает [OrderEditor](../src/owner-editor.tsx), `#orders/custom-new` —
    [CustomOrderEditor](../src/owner-custom-orders.tsx). Сохранённый заказ открывает `OwnerOrderDialog`.
@@ -93,15 +93,13 @@
 
 ## От записи выплаты до остатка
 
-1. Владелец открывает «Финансы» → «Движение денег» (`#cash-flow`).
-   [payoutRecipients](../src/owner-cash-flow-model.ts#L47) готовит список активных аккаунтов.
-   [MovementForm.save](../src/owner-cash-flow.tsx#L127) проверяет [заказ и получателя](../src/owner-cash-flow.tsx#L73).
-   [createCashSubmission](../src/finance-submission.ts#L89) отправляет `garage_add_cash_movement`.
-   Повтор после закрытия меню в том же сеансе сохраняет `p_request_id`.
-2. [garage_cash.add_movement](../supabase/migrations/20261207161823_dated_cash_movements.sql#L127)
-   проверяет владельца, получателя и дату, записывает копейки в `garage_cash.movements`.
-   [read_month](../supabase/migrations/20261207161823_dated_cash_movements.sql#L94) отбирает выплаты по дате выдачи,
-   [cashFlowForMonth](../src/owner-cash-flow-model.ts#L23) считает итог владельца.
+1. Владелец открывает «Отчёты» → «Новая операция» → «Выплата механику».
+   [Форма](../src/owner-journal-editor.tsx) передаёт тип визита, его ID и профиль получателя.
+   [Проверка](../src/owner-journal-confirm.tsx) показывает влияние на кассу и остаток до подтверждения.
+2. [Команда журнала](../supabase/migrations/20261222050001_owner_journal_writes.sql)
+   проверяет права и версию, записывает копейки в `garage_cash.movements` и сохраняет историю.
+   При потере ответа [тот же запрос](../src/owner-journal-data.ts) повторяется с прежним `p_request_id`.
+   [Месячный отчёт](../supabase/migrations/20261222050003_owner_reporting.sql) учитывает дату выдачи и все прежние выплаты по этому визиту.
 3. Механик открывает [вкладку «Мои выплаты»](../src/workspace-navigation.tsx) (`#my-pay`).
    [MyEarnings](../src/my-earnings.tsx#L20) запрашивает `garage_my_statement` без ID получателя.
    [garage_pay.my_statement](../supabase/migrations/20261207161823_dated_cash_movements.sql#L301)

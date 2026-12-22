@@ -32,12 +32,13 @@ export type Panel =
   | { kind: 'history'; id?: string }
   | { kind: 'movement'; row: Entry }
   | { kind: 'worker'; worker: Worker }
-  | { kind: 'visit'; visit: Key }
+  | { kind: 'visit'; visit: Key; allDates?: boolean }
   | { kind: 'edit'; editor: Editor };
 
 export interface Controls {
   client: Client;
   month: string;
+  revision?: number;
   report: Journal | null;
   online: boolean;
   open(panel: Panel): void;
@@ -71,8 +72,8 @@ export function useRead<T>(client: Client, rpc: string, args: Record<string, unk
     ? <p role="alert">{current.error} <button type="button" class="button button-small" onClick={()=>setRetry(x=>x+1)}>Повторить</button></p>
     : !current?.data ? <p role="status">Загружаем данные…</p> : null };
 }
-export function useDetail<T>({client,month}: Controls, scope: string, id?: string, custom = false) {
-  return useRead<T>(client,'garage_report_detail',{p_month:month+'-01',p_scope:scope,p_id:id||null,p_custom:custom});
+export function useDetail<T>({client,month,revision}: Controls, scope: string, id?: string, custom = false) {
+  return useRead<T>(client,'garage_report_detail',{p_month:month+'-01',p_scope:scope,p_id:id||null,p_custom:custom},false,revision);
 }
 
 export function Pair({label,children,strong=false}: {label: string; children: ComponentChildren; strong?: boolean}) {
@@ -98,10 +99,10 @@ export function ActPill({act}: {act:Act}) {
   const Icon=act.status==='paid'?CircleCheck:act.status==='unpaid'?Clock3:CircleDashed;
   return <span class={'jr-pill '+act.status}><Icon size={14} aria-hidden="true" />{paymentStatuses[act.status]}</span>;
 }
-export function ActRow({act,open}: {act:Act;open:Controls['open']}) {
-  return <button class="jr-record" type="button" onClick={()=>open({kind:'visit',visit:{order_id:act.order_id,custom:false}})}>
+export function ActRow({act,open,allDates}: {act:Act;open:Controls['open'];allDates?:boolean}) {
+  return <button class="jr-record" type="button" onClick={()=>open({kind:'visit',visit:{order_id:act.order_id,custom:false},allDates})}>
     <span><b>№ {act.number} · {act.vehicle}</b>
-      <small>{formatOrderDay(act.act_date)} · {paymentChannels[act.channel]}</small></span>
+      <small>{act.vin_suffix&&'VIN …'+act.vin_suffix+' · '}{formatOrderDay(act.act_date)} · {paymentChannels[act.channel]}</small></span>
     <span><b>{amount(act.amount_kopeks,'Неизвестно')}</b><ActPill act={act}/></span>
     <ChevronRight size={16} aria-hidden="true"/>
   </button>;

@@ -3,6 +3,7 @@ import re
 
 from playwright.sync_api import expect
 from order_browser_helpers import check_decision_buttons
+from finance_dialog_browser import open_finance_shortcut
 
 
 def exercise_owner_review(browser, base, smoke, output):
@@ -306,7 +307,10 @@ def exercise_owner_review(browser, base, smoke, output):
             tools = page.get_by_role('navigation', name='Инструменты отчётов')
             page.get_by_role('button', name='Ещё · Инструменты отчётов').click()
             expect(tools.get_by_role('link', name='Отчёт по работам')).to_have_attribute('href', '#reports/activity')
-            tools.get_by_role('link', name='Финансовые инструменты').click()
+            expect(tools.get_by_role('link', name='Учёт бизнеса')).to_have_attribute('href', '#ledger')
+            expect(tools.get_by_role('link', name='Распределение оплаты')).to_have_attribute('href', '#pay')
+            page.keyboard.press('Escape')
+            open_finance_shortcut(page)
             finance = page.get_by_role('dialog', name='Финансы')
             for label, href in (
                 ('Результат по заказам', '#order-results'),
