@@ -17,6 +17,11 @@ export function createClient() {
   globalThis.__garageAuth = {
     signOut: () => emit('SIGNED_OUT', null),
     signIn: () => emit('SIGNED_IN', { user }),
+    switchMechanic(id) {
+      user.id = id;
+      fixture.profile = { id, name: 'Механик', role: 'mechanic', active: true };
+      emit('SIGNED_IN', { user });
+    },
     refresh: () => emit('TOKEN_REFRESHED', session),
     recover(id, nextProfile) {
       fixture.profile = nextProfile;
@@ -377,8 +382,36 @@ export function createClient() {
       return clone(result);
     }
     if (name === 'garage_list_orders') return { data: visibleOrders(), error: null };
+    if (name === 'garage_mechanic_week_order') {
+      const { data: week } = await rpc('garage_mechanic_week', { p_start: args.p_start });
+      const available = week?.visits.some(v => v.id === args.p_order_id && !v.custom && v.can_work);
+      return { data: available ? visibleOrders().filter(o => o.id === args.p_order_id) : [], error: null };
+    }
     if (name === 'garage_my_statement') return {data: clone(fixture.statement || {accruals:[],payouts:[],unpaid:[]}), error:null};
-    if (name === 'garage_mechanic_calendar') return {data: clone(fixture.calendar || []), error:null};
+    if (name === 'garage_mechanic_week' || name === 'garage_save_mechanic_calendar') {
+      if (currentRole() !== 'mechanic') return errorResult('Mechanic required', '42501');
+      const settings = fixture.calendarPreference ||= { layout: 'rows', version: 0 };
+      if (name === 'garage_save_mechanic_calendar') {
+        if (args.p_mechanic_id !== user.id) return errorResult('Wrong mechanic', '42501');
+        if (settings.version !== args.p_expected_version) return errorResult('Another device', '40001');
+        settings.layout = args.p_layout;
+        settings.version++;
+        return { data: clone(settings), error: null };
+      }
+      const start = Date.parse(args.p_start);
+      const allowed = visibleOrders();
+      const visits = (fixture.calendar || []).filter(visit =>
+        Date.parse(visit.day) >= start && Date.parse(visit.day) < start + 7 * 86400000
+      ).map(visit => {
+        const order = !visit.custom && allowed.find(o => o.id === visit.id);
+        const can_work = !!order && order.status === 'published' && order.vehicle_workflow.state !== 'review';
+        const personal = can_work && order.vehicle_workflow.can_submit;
+        const status = order && order.vehicle_workflow.state === 'review' ? 'review'
+          : personal && visit.status === 'planned' ? 'work' : visit.status;
+        return { ...visit, can_work, personal, status };
+      });
+      return { data: clone({ ...settings, visits }), error: null };
+    }
     if (name === 'garage_order_timeline') {
       const order = visibleOrders().find(item => item.id === args.p_order_id);
       if (!order) return errorResult('Order unavailable.', '42501');

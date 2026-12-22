@@ -117,6 +117,11 @@ values ('bf000000-0000-4000-8000-000000000005','00000000-0000-4000-8000-00000000
 set local role authenticated;
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000002';
 select public.garage_comment_order('bf000000-0000-4000-8000-000000000002','Осмотрите бампер.',gen_random_uuid());
+do $$ begin
+  assert public.garage_mechanic_week('2026-12-07')->'visits' @>
+    '[{"id":"bf000000-0000-4000-8000-000000000002","can_work":true,"personal":false}]';
+  assert jsonb_array_length(public.garage_mechanic_week_order('2026-12-07','bf000000-0000-4000-8000-000000000002'))=1;
+end $$;
 reset role;
 update garage_board.alfort_mirror_rows set raw=jsonb_set(raw,'{completion}','"true"')
   where source_id='bf000000-0000-4000-8000-000000000005' and visit_key='2026-12-11|TEST0000000000011';
@@ -134,6 +139,9 @@ begin
   end loop;
   assert not exists(select from jsonb_array_elements(public.garage_list_orders()) v
     where v->>'planned_date'='2026-12-11' and v->>'vin'='TEST0000000000011' and v->>'alfort_sheet_history'='true');
+  assert public.garage_mechanic_week('2026-12-07')->'visits' @>
+    '[{"id":"bf000000-0000-4000-8000-000000000002","can_work":false,"personal":false}]';
+  assert public.garage_mechanic_week_order('2026-12-07','bf000000-0000-4000-8000-000000000002')='[]';
   begin
     perform public.garage_comment_order('bf000000-0000-4000-8000-000000000002','Из устаревшей вкладки',gen_random_uuid());
     raise exception 'An unresolved checkbox conflict accepted a new message.';
@@ -146,6 +154,26 @@ end $$;
 reset role;
 update garage_board.alfort_mirror_rows set raw=jsonb_set(raw,'{completion}','"false"')
   where source_id='bf000000-0000-4000-8000-000000000005' and visit_key='2026-12-11|TEST0000000000011';
+-- Keep the stale source alias, then correct the car in the app. A week loaded
+-- before the correction must not be able to modify the replacement vehicle.
+savepoint stale_calendar;
+update public.garage_sheet_pull_feeds f
+set state=jsonb_build_object('entries',jsonb_build_object('2026-12-11|TEST0000000000011',
+    jsonb_build_object('external_order_id',s.external_order_id)))
+from public.garage_sheet_orders s where f.source_id=s.source_id and s.order_id='bf000000-0000-4000-8000-000000000002';
+update public.garage_orders set vin='TEST0000000000089' where id='bf000000-0000-4000-8000-000000000002';
+set local role authenticated;
+set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000002';
+do $$ begin
+  assert public.garage_mechanic_week('2026-12-07')->'visits' @>
+    '[{"id":"bf000000-0000-4000-8000-000000000002","can_work":false}]';
+  begin
+    perform public.garage_check_work('bf000000-0000-4000-8000-000000000008',gen_random_uuid());
+    raise exception 'Stale ALFORT alias accepted a mark';
+  exception when serialization_failure then null; end;
+  assert not garage_photos.can_upload('bf000000-0000-4000-8000-000000000002/'||gen_random_uuid()||'.png');
+end $$;
+rollback to stale_calendar;
 set local role authenticated;
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000002';
 select public.garage_check_work('bf000000-0000-4000-8000-000000000008',gen_random_uuid());

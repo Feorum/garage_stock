@@ -107,6 +107,15 @@ test('recent active and historical visits use personal stage times and Minsk dat
   assert.deepEqual(historyOrderDate(handed, 'me'), { day: '2026-12-20', timestamp: '2026-12-19T22:00:00Z', handed: true });
 });
 
+test('active strip ignores manual stage allocations but keeps confirmed undetailed legacy stages', () => {
+  const manual = { ...order, tasks: [wrapping('one', stage([person('me', null)], false))] };
+  const old = { ...order, tasks: [{ ...task, work_code: 'OPS_PREP', status: 'completed',
+    participants: [person('me', '2026-12-01T10:00:00Z')] }] };
+  assert.deepEqual(activeVisits([manual], 'me'), []);
+  assert.deepEqual(activeVisits([old], 'me'), [old]);
+  assert.deepEqual(activeVisits([{ ...old, tasks: [...old.tasks, wrapping('two', stage([]))] }], 'me'), []);
+});
+
 test('history search ignores technical references and compares four digits to the VIN suffix', () => {
   const visit = { ...order, order_number: 'G-100001', vehicle: 'Тестовое купе', vin: 'TEST2025000001344',
     tasks: [wrapping('job', stage([person('me')])), { ...task, work_code: 'OPS_PREP', work_name: 'Служебное название' }] };

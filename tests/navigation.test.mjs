@@ -43,10 +43,18 @@ test('today is the owner entry and previous calendar, queue and finance URLs rem
   }
 });
 
-test('the calendar has its own read-only mechanic route between work and history', () => {
+test('calendar detail routes encode the selected week and exact visit only for mechanics', () => {
   assert.deepEqual(getSections('mechanic').map(({ id, label }) => [id, label]), [
     ['my-work', 'Мои работы'], ['calendar', 'Календарь'], ['history', 'История'], ['my-pay', 'Мои выплаты'],
   ]);
   assert.equal(resolveRoute('mechanic', '#calendar/old-record').record, undefined);
+  const work = resolveRoute('mechanic', '#calendar/2026-12-28/order-1');
+  assert.equal(work.view, '2026-12-28');
+  assert.equal(work.id, 'calendar');
+  assert.equal(work.record, 'order-1');
+  for (const bad of ['custom/visit-1', '2026-12-28/visit-1/tasks', '2026-12-28/', '/visit-1']) {
+    assert.equal(resolveRoute('mechanic', '#calendar/' + bad).record, undefined);
+  }
+  assert.equal(resolveRoute('admin', '#calendar/2026-12-28/order-1').record, undefined);
   assert.equal(resolveRoute('admin', '#calendar').id, 'today');
 });

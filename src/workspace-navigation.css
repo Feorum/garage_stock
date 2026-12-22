@@ -34,6 +34,13 @@
   overflow-wrap: anywhere;
 }
 .nav-more, .mechanic-search, .mechanic-back { display: none; }
+.mechanic-space .calendar-back {
+  display: inline-flex; background: none; border: 0; gap: .3rem; padding: 0; color: var(--ink);
+}
+@media (min-width: 761px) and (max-width: 980px) {
+  .mechanic-space:has(.calendar-back) .brand-home { display: none; }
+  .mechanic-space .calendar-back { margin-inline-end: auto; }
+}
 .nav-finance { margin-top: 1.4rem; position: relative; }
 .nav-finance::before { content: ''; position: absolute; top: -.78rem; height: 1px; background: var(--line); inset-inline: .6rem; }
 .nav-settings { margin-top: auto; }
@@ -186,6 +193,7 @@
 }
 @media (max-width: 360px) {
   .nav-link { font-size: .7rem; }
+  .mechanic-space .nav-link { font-size: .65rem; letter-spacing: -.015em; }
   .workspace { --workspace-gutter: .8rem; }
   .workspace-header .brand-home .wordmark { font-size: 1.16rem; }
   .network-alert .connection { font-size: .7rem; }

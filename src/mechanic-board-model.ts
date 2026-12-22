@@ -1,5 +1,5 @@
 import {
-  finishedAt, hasPersonalMark, isTerminal, isWrappingOperation, lastPersonalMark, ownStage, participants,
+  finishedAt, hasPersonalMark, isTerminal, isWrappingOperation, lastPersonalMark, legacyStageParticipants, mine, ownStage, participants,
   primaryTasks, taskName, wrappingStages, type Order, type Task, type VehicleWorkflow, type WrappingStage,
 } from './shift-model';
 import { newestFirst } from './order-calendar';
@@ -108,7 +108,13 @@ export function matchesSavedHandoff(order: BoardOrder, checklist: string) {
 }
 
 export function activeVisits(orders: BoardOrder[], mechanic: string) {
-  return orders.filter(order => isWorkOpen(order) && hasPersonalMark(order, mechanic))
+  // A migrated payroll allocation without a check time is still needed for
+  // settlement, but it does not put a car in this mechanic's active strip.
+  return orders.filter(order => isWorkOpen(order) && (
+    primaryTasks(order.tasks).some(task => task.status !== 'cancelled' &&
+      (mine(task, mechanic) === 'confirmed' || wrappingStages.some(stage => ownStage(task, stage, mechanic)?.confirmed_at))) ||
+    wrappingStages.some(stage => legacyStageParticipants(order, stage).some(person => person.mechanic_id === mechanic))
+  ))
     .sort((a, b) => newestFirst(lastPersonalMark(a, mechanic), lastPersonalMark(b, mechanic)));
 }
 

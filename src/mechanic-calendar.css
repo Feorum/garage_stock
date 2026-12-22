@@ -1,66 +1,129 @@
-.mechanic-calendar { overflow-wrap: anywhere; }
-.mechanic-calendar h1 { font-size: clamp(1.45rem, 6.4vw, 2rem); margin-bottom: .55rem; }
+.mechanic-calendar {
+  container: week / inline-size;
+  max-width: 62rem; margin-inline: auto; overflow-wrap: anywhere;
+}
+.mc-heading, .mc-switch, .mc-switch button, .mc-legend, .mc-legend > span,
+.mc-weekend, .mc-weekend > span, .mc-more, .mc-state, .mc-place {
+  display: flex; align-items: center;
+}
+.mc-heading { min-height: 44px; column-gap: .45rem; flex-wrap: wrap; }
+.mc-heading h1 { font-size: 1.45rem; font-weight: 795; }
+.mc-heading .mb-list-count { color: #465260; background: #edf0f3; font-weight: 720; }
+.mc-switch { margin-inline-start: auto; position: relative; gap: .12rem; }
+.mc-switch::before { content: ''; position: absolute; inset: 3px 0; border-radius: .55rem; background: #edf0f3; }
+.mc-switch button {
+  position: relative; isolation: isolate; min-height: 44px; padding: 0 .625rem;
+  gap: .3rem; background: none; border: 0; border-radius: .55rem;
+  font-size: .77rem; letter-spacing: -.01em; font-weight: 710; color: var(--body-ink);
+}
+.mc-switch button[aria-pressed=true] { color: var(--accent); }
+.mc-switch button[aria-pressed=true]::before {
+  content: ''; position: absolute; z-index: -1; inset: 6px 3px;
+  border-radius: .375rem; background: var(--surface); box-shadow: 0 1px 3px #16263720;
+}
+.mc-switch button[aria-pressed=true] svg { stroke-width: 2.3; }
 .mechanic-calendar-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: .3rem .6rem; flex-wrap: wrap;
-  margin-bottom: .65rem;
+  display: grid; grid-template-columns: 44px minmax(0,1fr) 44px;
+  align-items: center; margin: .3rem 0 .45rem;
 }
-.mechanic-calendar-period { color: var(--muted); font-size: .86rem; }
-.mechanic-calendar-controls { display: flex; align-items: center; gap: .4rem; }
-.mechanic-calendar-controls :is(.icon-action,.button,.mechanic-calendar-picker) {
-  min-height: 44px; border: 1px solid var(--control-line); border-radius: var(--radius); color: var(--ink);
+.mechanic-calendar-period { text-align: center; font-size: 1.06rem; font-weight: 760; letter-spacing: -.02em; }
+.mechanic-calendar-toolbar .icon-action:first-child { margin-left: -.4rem; }
+.mechanic-calendar-toolbar .icon-action:last-child { margin-left: .4rem; }
+.mc-legend {
+  gap: .4rem; flex-wrap: wrap; justify-content: space-between;
+  margin-bottom: .8rem; font-size: .73rem; font-weight: 700; letter-spacing: -.015em;
 }
-.mechanic-calendar-controls .button[aria-pressed=true] {
-  background: var(--accent-soft); border-color: #efcdbf; color: var(--accent);
-}
-.mechanic-calendar-picker {
-  width: 44px; height: 44px; position: relative; display: grid; place-items: center; color: var(--muted);
-}
-.mechanic-calendar-picker input {
-  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
-}
-.mechanic-calendar-picker input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; }
-.mechanic-calendar-picker:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: .4rem; }
-.mechanic-calendar-scroll {
-  overflow-x: auto; overscroll-behavior-inline: contain; scroll-snap-type: x mandatory;
-  border: 1px solid var(--line); border-radius: .55rem;
-}
-.mechanic-calendar-week {
-  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
-}
-.mechanic-calendar-week + .mechanic-calendar-week { border-block-start: 1px solid var(--line); }
-.mechanic-calendar-day {
-  min-height: 6rem; scroll-snap-align: start;
-}
-.mechanic-calendar-day + .mechanic-calendar-day { border-inline-start: 1px solid var(--line); }
+.mc-legend > span { gap: .25rem; line-height: 1.35; }
+.mc-legend svg, .mc-mine, .mc-state svg { stroke-width: 2.1; }
+.mc-mine { color: var(--accent); }
 .mechanic-calendar-day-heading {
-  font-size: .82rem; padding: .8rem .1rem; color: var(--muted); background: var(--surface-raised);
-  border-bottom: 1px solid var(--line);
+  text-align: center; color: var(--muted); font-size: .75rem; line-height: 1.3;
+  font-weight: 670; letter-spacing: 0;
 }
-.mechanic-calendar-day-heading time { display: flex; align-items: center; justify-content: center; gap: .3rem; }
-.mechanic-calendar-day-heading span { text-transform: capitalize; font-weight: 720; color: var(--ink); }
-.mechanic-calendar-day-heading strong { font-weight: 560; }
-.mechanic-calendar-day-heading[aria-current=date] {
-  color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 -2px var(--accent);
+.mechanic-calendar-day-heading time { display: grid; justify-items: center; gap: .18rem; }
+.mechanic-calendar-day-heading b {
+  display: grid; place-items: center; width: 2rem; height: 2rem;
+  color: var(--ink); font-size: 1.125rem; font-weight: 770; letter-spacing: -.025em; border-radius: 50%;
 }
-.mechanic-calendar-day-heading[aria-current=date] span { color: inherit; }
-.mechanic-calendar-day ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; list-style: none; padding: .32rem; margin: 0; }
-.mechanic-calendar-empty { display: block; color: var(--muted); padding: .5rem; text-align: center; }
+.mechanic-calendar-day-heading[aria-current=date] b { color: var(--surface); background: #242d36; }
+.mechanic-calendar-day-heading[aria-current=date] span { color: var(--ink); font-weight: 790; }
+.mc-visits { display: grid; gap: .375rem; min-width: 0; }
+.mechanic-calendar-card, .mc-more {
+  background: var(--calendar-fill); min-width: 0; width: 100%; padding: .5rem;
+  border: 1px solid transparent; border-radius: .55rem; min-height: 44px;
+  line-height: 1.25; text-align: start; color: var(--calendar-ink); overflow-wrap: anywhere;
+}
 .mechanic-calendar-card {
-  --calendar-accent: var(--muted); --calendar-fill: var(--surface-raised);
-  width: 100%; display: grid; gap: .15rem; align-items: start; text-align: start;
-  border: 0; border-radius: .35rem; overflow-wrap: anywhere;
-  padding: .45rem .4rem; background: var(--calendar-fill); color: var(--ink); cursor: pointer;
-  font-size: .75rem; line-height: 1.3; white-space: normal;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  align-content: center; row-gap: .25rem;
 }
-.mechanic-calendar-card strong { font-size: .93rem; font-weight: 750; }
-.mechanic-calendar-place { display: flex; align-items: start; gap: .15rem; color: var(--body-ink); }
-.mechanic-calendar-place svg { flex: none; margin-top: .05rem; }
-.mechanic-calendar .tone-work, .mechanic-calendar-detail .tone-work { --calendar-accent: #225388; --calendar-fill: #e5eef9; }
-.mechanic-calendar .tone-review, .mechanic-calendar-detail .tone-review { --calendar-accent: #884711; --calendar-fill: #fbefdf; }
-.mechanic-calendar .tone-completed, .mechanic-calendar-detail .tone-completed { --calendar-accent: #1e6845; --calendar-fill: #e4f2e9; }
-.mechanic-calendar .tone-returned, .mechanic-calendar-detail .tone-returned { --calendar-accent: #9d2629; --calendar-fill: #f9e6e5; }
-.calendar-state { color: var(--calendar-accent, #4a5360); font-weight: 730; }
-.mechanic-calendar-message { color: var(--muted); font-size: .86rem; margin-top: .75rem; }
+.mechanic-calendar-card strong { color: var(--ink); font-size: 1rem; font-weight: 795; letter-spacing: -.03em; }
+.mc-vin { font-size: .82rem; font-weight: 690; letter-spacing: .015em; }
+.mc-vin span { font-size: .7rem; font-weight: 610; letter-spacing: 0; }
+.mc-place { min-width: 0; font-size: .75rem; line-height: 1.4; font-weight: 620; gap: .2rem; }
+.mc-place span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mc-state, .mc-legend > span:not(.mc-mine), .calendar-state {
+  color: var(--calendar-tone);
+}
+.mechanic-space .tone-planned { --calendar-tone: #58626c; --calendar-fill: #f0f3f5; --calendar-ink: #455260; }
+.mechanic-space .tone-work { --calendar-tone: var(--info); --calendar-fill: #e5f0ff; --calendar-ink: #27517e; }
+.mechanic-space .tone-completed { --calendar-tone: var(--green); --calendar-fill: #e8f4ec; --calendar-ink: #265c44; }
+.mechanic-space .tone-review { --calendar-tone: #87460b; --calendar-fill: #fcf1da; --calendar-ink: #754217; }
+.mechanic-space .tone-returned { --calendar-tone: #9d2629; --calendar-fill: #f9e6e5; --calendar-ink: #832623; }
+.mechanic-space .tone-cancelled { --calendar-tone: #515960; --calendar-fill: #e8eaeb; --calendar-ink: #4a5159; }
+.mechanic-calendar-card:not(.tone-planned) strong { color: var(--calendar-tone); }
+.mechanic-calendar-card.tone-cancelled strong { text-decoration: line-through; }
+.mechanic-calendar-card.is-personal { background: var(--own-tint); color: #6e4430; border-color: var(--own-line); }
+.mechanic-calendar-card.is-personal strong { color: var(--own-ink); }
+.mc-state { font-size: .75rem; font-weight: 720; gap: .25rem; }
+.mc-state span { display: none; }
+.mc-empty { grid-column: 1/-1; place-self: center; color: var(--muted); }
+.mc-more { color: var(--info); background: #f1f5fa; border: 1px dashed #b6c8dc; font-size: .8rem; font-weight: 710; justify-content: center; gap: .25rem; }
+.mc-more[aria-expanded=true] { grid-column: 1/-1; }
+.mc-weekend[aria-expanded=true] svg, .mc-more[aria-expanded=true] svg { transform: rotate(180deg); }
+.mc-rows .mechanic-calendar-day {
+  display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: start;
+  gap: .55rem; border-top: 1px solid var(--line); padding-block: .5rem;
+}
+.mc-rows .mechanic-calendar-day-heading { margin-top: .75rem; }
+.mc-rows .mc-visits { grid-template-columns: repeat(3, minmax(0,1fr)); min-height: 4.85rem; }
+.mc-rows .mechanic-calendar-card { min-height: 4.85rem; }
+.mc-rows .mc-vin, .mc-rows .mc-place { grid-column: 1/-1; }
+.mc-rows :is(.mc-mine,.mc-state) { grid-row: 1; grid-column: 2; justify-self: end; }
+.mc-rows .is-personal .mc-state { grid-row: 3; }
+.mc-rows .is-personal .mc-place { grid-column: 1; }
+.mc-columns { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: .32rem; margin-bottom: .95rem; }
+.mc-columns .mechanic-calendar-day-heading { border-bottom: 1px solid var(--line); padding: .5rem 0 .62rem; margin-bottom: .5rem; }
+.mc-columns .mc-visits { grid-template-columns: minmax(0,1fr); }
+.mc-columns .mechanic-calendar-card {
+  min-height: 6.35rem; padding-inline: .18rem; justify-items: center; text-align: center; gap: .3rem;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+}
+.mc-columns :is(.mc-vin,.mc-place,strong) { grid-column: 1 / -1; }
+.mc-columns :is(.mc-state,.mc-mine) { grid-row: 1; grid-column: 1/-1; }
+.mc-columns .is-personal .mc-state { grid-column: 1; justify-self: end; }
+.mc-columns .mc-mine { grid-column: 2; justify-self: start; }
+.mc-columns strong { font-size: .94rem; }
+.mc-columns :is(.mc-vin,.mc-place) { font-size: .75rem; }
+.mc-columns .mc-place svg,.mc-columns .mc-vin span { display: none; }
+.mc-columns .mc-more { padding-inline: 0; gap: .1rem; }
+.mc-columns .mc-more[aria-expanded=true] svg { display: none; }
+@container week (max-width: 39.99rem) {
+  .mechanic-calendar-card .mc-long-name { font-size: .79rem; }
+  .mc-rows .mc-long-name { grid-column: 1/-1; }
+  .mc-rows .mc-long-name ~ .mc-state { grid-row: 2; }
+  .mc-rows .is-personal .mc-long-name ~ .mc-state { grid-row: 3; }
+  .mc-rows .mc-long-name ~ .mc-mine { grid-row: 2; }
+  .mc-rows .mc-long-name ~ .mc-vin { grid-column: 1; }
+  .mc-rows .mc-long-name ~ .mc-vin span { display: none; }
+}
+.mc-weekend {
+  width: 100%; background: none; border: none; border-top: 1px solid var(--line);
+  padding: .65rem 0; min-height: 51px; justify-content: space-between; gap: .4rem; font-size: .82rem; font-weight: 690;
+}
+.mc-weekend > span { gap: .5rem; }
+.mc-weekend > span:last-child, .mc-weekend > span > span { color: var(--muted); font-size: .76rem; font-weight: 615; }
+.mechanic-calendar-message { color: var(--muted); font-size: .86rem; margin-block: .75rem; }
 .mechanic-calendar-detail {
   width: min(28rem, calc(100vw - 2rem)); max-height: 85dvh; padding: 1.05rem 1.25rem;
   border: 1px solid var(--line); border-radius: .75rem; color: var(--ink); background: var(--surface);
@@ -70,30 +133,150 @@
 .mechanic-calendar-detail h2 { font-size: 1.25rem; }
 .mechanic-calendar-detail h3 { font-size: .95rem; margin: .7rem 0 .25rem; }
 .mechanic-calendar-detail ul { padding-inline-start: 1.25rem; margin: .25rem 0; }
-@media (orientation: portrait) {
-  .mechanic-calendar-week { width: calc(700% / 3); }
+@media (hover: hover) {
+  .mechanic-calendar-card:hover,.mc-more:hover { border-color: var(--muted); }
 }
-@media (max-width: 560px) {
-  .mechanic-calendar-controls { width: 100%; gap: .3rem; }
-  .mechanic-calendar-controls .button { flex: 1; padding-inline: .25rem; }
-  .mechanic-calendar-toolbar { gap: .55rem; }
+@media (max-width: 760px) {
+  .mechanic-space .workspace-main:has(.mechanic-calendar) { padding: .625rem .875rem calc(var(--nav-height) + .75rem); }
 }
-@media (max-width: 360px), (orientation: landscape) and (max-width: 760px) {
-  .mechanic-calendar-day ul { padding: .17rem; }
-  .mechanic-calendar-card { padding-inline: .2rem; font-size: .68rem; }
-  .mechanic-calendar-day-heading { font-size: .75rem; }
+@media (max-width: 375px) {
+  .mechanic-space .workspace-main:has(.mechanic-calendar) { padding-inline: .5rem; }
 }
-@media (orientation: landscape) and (max-height: 500px) {
+@container week (min-width: 40rem) {
+  .mc-heading h1 { font-size: 1.8rem; }
+  .mc-legend { justify-content: center; gap: 1rem; font-size: .84rem; }
+  .mc-state span { display: inline; }
+  .mc-rows .mc-state { grid-row: 3; grid-column: 1/-1; justify-self: start; }
+  .mc-rows .is-personal .mc-state { grid-row: 3; }
+  .mc-rows .mc-place, .mc-rows .is-personal .mc-place { grid-row: 4; grid-column: 1/-1; }
+  .mc-columns .is-personal .mc-state { grid-column: 1/-1; justify-self: center; }
+  .mc-columns .mc-mine { grid-column: 1/-1; grid-row: 2; justify-self: center; }
+  .mc-columns :is(.mc-place svg,.mc-vin span) { display: inline; }
+}
+@container week (max-width: 22.25rem) {
+  .mc-heading h1 { font-size: 1.3rem; }
+  .mc-switch button { padding-inline: .5rem; }
+  .mc-legend { font-size: .69rem; gap: .25rem; }
+  .mc-legend > span { gap: .16rem; }
+  .mc-legend svg { width: 13px; height: 13px; }
+  .mc-rows .mechanic-calendar-day { grid-template-columns: 2.1rem minmax(0, 1fr); gap: .4rem; }
+  .mc-visits, .mc-columns { gap: .25rem; }
+  .mc-rows .mechanic-calendar-card { padding: .4rem; }
+  .mc-rows strong { font-size: .93rem; }
+  .mechanic-calendar-card .mc-long-name { font-size: .74rem; }
+  .mc-rows .mc-more { padding-inline: .125rem; }
+}
+@container week (max-width: 21rem) {
+  .mc-heading h1 { font-size: 1.23rem; }
+  .mc-heading { gap: .32rem; }
+  .mc-switch button svg, .mc-rows .mc-vin span, .mc-rows .mc-place svg { display: none; }
+  .mc-rows .mc-place { font-size: .72rem; }
+  .mc-legend svg { width: 12px; height: 12px; }
+  .mc-columns strong { font-size: .85rem; }
+  .mc-columns .mc-place { font-size: .71rem; }
+  .mechanic-calendar-period { font-size: .925rem; }
+}
+@media (max-height: 775px) and (max-width: 760px) {
+  .mechanic-space .workspace-main:has(.mechanic-calendar) { padding-top: .25rem; }
+  .mechanic-calendar-toolbar { margin-block: 0 .25rem; }
+  .mc-legend { margin-bottom: .5rem; }
+  .mc-rows .mechanic-calendar-day { padding-block: .375rem; }
+  .mc-rows .mc-visits, .mc-rows .mechanic-calendar-card { min-height: 4.35rem; row-gap: .15rem; }
+}
+@media (max-height: 676px) and (max-width: 760px) {
+  .mechanic-space .workspace-main:has(.mechanic-calendar) { padding-top: 0; }
+  .mechanic-space:has(.mechanic-calendar) .workspace-header { padding-block: env(safe-area-inset-top) 0; min-height: 46px; }
+  .mechanic-calendar-toolbar { margin-block: 0; }
+  .mc-legend { margin-bottom: .25rem; }
+  .mc-rows .mechanic-calendar-day { padding-block: .12rem; }
+  .mc-rows .mechanic-calendar-day-heading { margin-top: .4rem; }
+  .mc-rows .mc-visits, .mc-rows .mechanic-calendar-card { min-height: 3.55rem; row-gap: .06rem; }
+  .mc-rows .mechanic-calendar-card { padding-block: .2rem; }
+  .mc-rows .mc-place { line-height: 1.2; }
+  .mc-columns .mechanic-calendar-day-heading { padding-block: .2rem; margin-bottom: .3rem; }
+  .mc-columns .mechanic-calendar-card { min-height: 4.5rem; padding-block: .18rem; gap: .06rem; }
+  .mc-columns .mechanic-calendar-day-heading time { display: flex; justify-content: center; align-items: center; gap: .15rem; }
+  .mc-columns .mechanic-calendar-day-heading b { width: 1.7rem; height: 1.7rem; font-size: .96rem; }
+  .mc-columns .mechanic-calendar-card { padding-inline: .12rem; line-height: 1.13; }
+  .mc-columns .mc-place { line-height: 1.2; letter-spacing: -.02em; }
+}
+
+/* On a phone turned sideways the toolbar would consume most of the height.
+   Keep the controls within thumb reach beside the same five days. */
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 980px) and (max-height: 500px) {
+  .mechanic-space:has(.mechanic-calendar) {
+    --nav-height: calc(50px + env(safe-area-inset-bottom));
+    --workspace-gutter: .75rem;
+  }
+  .mechanic-space:has(.mechanic-calendar) .workspace-header {
+    min-height: 44px; padding-block: env(safe-area-inset-top) 0;
+  }
+  .mechanic-space:has(.mechanic-calendar) .workspace-nav { padding-block: 0 env(safe-area-inset-bottom); }
+  .mechanic-space .workspace-main:has(.mechanic-calendar) {
+    padding: .35rem max(.7rem,env(safe-area-inset-right)) calc(var(--nav-height) + .5rem) max(.7rem,env(safe-area-inset-left));
+  }
+  .mechanic-calendar {
+    display: grid; grid-template-columns: clamp(11.9rem,27%,15rem) minmax(0,1fr);
+    grid-template-rows: auto auto auto 1fr; column-gap: .9rem; align-items: start;
+  }
+  .mechanic-calendar > * { grid-column: 1; }
+  .mechanic-calendar .mechanic-calendar-week { grid-area: 1/2/5/3; margin: 0; }
+  .mechanic-calendar .mc-weekend-days { grid-column: 2; }
+  .mc-heading h1 { font-size: 1.25rem; }
+  .mc-switch { margin: .1rem 0 0; flex: 1 0 100%; }
+  .mc-switch button { flex: 1; justify-content: center; padding-inline: .3rem; }
+  .mechanic-calendar-toolbar { margin: .2rem 0; }
+  .mechanic-calendar-period { font-size: .85rem; line-height: 1.25; }
+  .mc-legend { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: .3rem; font-size: .7rem; }
+  .mc-weekend { font-size: .75rem; min-height: 44px; padding-block: .2rem; }
+  .mc-weekend > span { gap: .15rem; flex-wrap: wrap; }
+  .mc-weekend > span:last-child { flex-wrap: nowrap; flex: none; }
+  .mc-rows .mechanic-calendar-day { gap: .3rem; padding-block: .16rem; }
+  .mechanic-calendar-day-heading time { gap: 0; font-size: .69rem; }
+  .mechanic-calendar-day-heading b { font-size: .96rem; width: 1.7rem; height: 1.7rem; }
+  .mc-rows .mechanic-calendar-day-heading { margin-top: 0; }
+  .mc-visits { gap: .25rem; }
+  .mc-rows .mc-visits,.mc-rows .mechanic-calendar-card,.mc-columns .mechanic-calendar-card { min-height: 44px; }
+  .mc-columns .mechanic-calendar-day-heading { margin-bottom: .28rem; padding: 0; }
+  .mc-columns .mechanic-calendar-day-heading time { display: flex; justify-content: center; align-items: center; gap: .2rem; }
+  .mechanic-calendar .mechanic-calendar-card {
+    grid-template-columns: minmax(2.5rem,1fr) minmax(1.4rem,33%) .875rem; grid-template-rows: auto auto;
+    gap: .1rem .15rem; justify-items: start; padding: .2rem .32rem;
+  }
+  .mechanic-calendar .mechanic-calendar-card strong { grid-area: 1/1/2/3; font-size: .84rem; }
+  .mechanic-calendar .mechanic-calendar-card.is-personal strong { grid-column: 1; }
+  .mechanic-calendar .mechanic-calendar-card .mc-long-name { font-size: .72rem; }
+  .mechanic-calendar .mechanic-calendar-card .mc-vin { grid-area: 2/1/3/2; font-size: .75rem; white-space: nowrap; }
+  .mechanic-calendar .mechanic-calendar-card .mc-place {
+    grid-area: 2/2/3/4; justify-self: end; font-size: .7rem;
+  }
+  .mechanic-calendar .mechanic-calendar-card .mc-state { grid-area: 1/3/2/4; justify-self: end; }
+  .mechanic-calendar .mechanic-calendar-card .mc-mine { grid-area: 1/2/2/3; justify-self: end; }
+  .mechanic-calendar .mechanic-calendar-card :is(.mc-state span, .mc-vin span, .mc-place svg) { display: none; }
+  .mc-more { padding: .2rem; font-size: .75rem; }
+}
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 760px) and (max-height: 500px) {
+  .mechanic-calendar { column-gap: .55rem; }
+  .mc-columns { gap: .2rem; }
+  .mc-columns .mc-visits { gap: .15rem; }
+  .mc-columns .mechanic-calendar-card {
+    grid-template-columns: minmax(0,1fr) 14px;
+    padding: .1rem .2rem; row-gap: 0; justify-items: center;
+  }
+  .mc-columns .mechanic-calendar-card strong { grid-column: 1; font-size: .74rem; }
+  .mc-columns .mechanic-calendar-card .mc-vin { grid-column: 1/-1; font-size: .69rem; }
+  .mc-columns .mechanic-calendar-card.is-personal .mc-vin { grid-column: 1; }
+  .mc-columns .mechanic-calendar-card .mc-mine { grid-area: 2/2/3/3; }
+  .mc-columns .mechanic-calendar-card .mc-state { grid-area: 1/2/2/3; }
+  .mc-columns .mechanic-calendar-card .mc-place { grid-area: 3/1/4/-1; justify-self: center; line-height: 1.2; }
+  .mc-rows .mechanic-calendar-day { padding-block: .1rem; }
+}
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 980px) and (max-height: 349px) {
   .mechanic-space:has(.mechanic-calendar) { --nav-height: calc(46px + env(safe-area-inset-bottom)); }
-  .mechanic-space:has(.mechanic-calendar) .nav-link { flex-direction: row; min-height: 38px; gap: .4rem; }
-  .mechanic-space:has(.mechanic-calendar) .workspace-main { padding: .35rem .65rem calc(var(--nav-height) + .5rem); }
-  .mechanic-calendar { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .3rem 1rem; }
-  .mechanic-calendar :is(h1,.mechanic-calendar-toolbar) { margin: 0; }
-  .mechanic-calendar h1 { font-size: 1.18rem; }
-  .mechanic-calendar-toolbar { justify-content: flex-end; gap: .6rem; }
-  .mechanic-calendar-scroll, .mechanic-calendar > p { grid-column: 1 / -1; }
-  .mechanic-calendar-day-heading { padding-block: .5rem; }
-  .mechanic-calendar-card { padding-block: .25rem; font-size: .71rem; gap: 1px; line-height: 1.23; }
-  .mechanic-calendar-card strong { font-size: .84rem; }
-  .mechanic-calendar-day ul { padding: .22rem; gap: .2rem; }
+  .mechanic-space:has(.mechanic-calendar) .nav-link { min-height: 44px; }
+  .mechanic-space .workspace-main:has(.mechanic-calendar) { padding-top: 0; }
+  .mc-legend { row-gap: .12rem; margin-bottom: .12rem; font-size: .68rem; }
+  .mc-rows .mechanic-calendar-day { padding-block: 0; }
+  .mc-rows .mechanic-calendar-card { row-gap: 0; padding: 0 .2rem; line-height: 1.08; }
+  .mc-rows .mc-place { line-height: 1.1; }
 }

@@ -65,8 +65,14 @@ def check_card_layout(browser, base, output):
             assert date.evaluate("el => parseFloat(getComputedStyle(el).fontSize)") >= 14
             assert date.bounding_box()['y'] > toggle.locator('strong').bounding_box()['y']
             assert rows.evaluate_all('''items => items.every(item =>
-              getComputedStyle(item).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-              parseFloat(getComputedStyle(item).fontSize) >= 16 && item.scrollWidth <= item.clientWidth)''')
+              parseFloat(getComputedStyle(item).fontSize) >= 13 && item.scrollWidth <= item.clientWidth)''')
+            assert toggle.evaluate('''btn => {
+              const style = getComputedStyle(btn);
+              return parseFloat(style.borderRadius) >= 10 && parseFloat(style.borderTopWidth) >= 1 &&
+                style.backgroundColor !== getComputedStyle(btn.closest('.mechanic-space')).backgroundColor;
+            }''')
+            expect(toggle).not_to_contain_text('Запись')
+            assert date.evaluate("el => getComputedStyle(el,'::before').content==='none'")
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if output:
                 card.screenshot(path=output / f'mechanic-collapsed-{width}.png')
@@ -238,8 +244,11 @@ def check_handoff(browser, base, output=None):
         expect(visits.nth(1).locator('time')).to_have_attribute('datetime', '2026-11-19')
         expect(visits.nth(2).locator('time')).to_have_attribute('datetime', '2026-11-23')
         shared = page.locator('[data-vehicle-id="013"], [data-vehicle-id="014"]')
-        assert shared.evaluate_all("rows => rows.every(row => getComputedStyle(row.querySelector('time'), '::before').width === '7px') && "
-                                   "new Set(rows.map(row => getComputedStyle(row.querySelector('time'), '::before').backgroundColor)).size === 2")
+        assert shared.evaluate_all("""rows => rows.length === 2 && rows.every(row =>
+          getComputedStyle(row.querySelector('time'), '::before').content === 'none' &&
+          parseFloat(getComputedStyle(row.querySelector('time')).fontWeight) >= 650)""")
+        expect(visits.nth(1).locator('time')).to_contain_text('Срок')
+        expect(visits.nth(2).locator('time')).not_to_contain_text('Запись')
         card = open_visit(page, '013')
         row = card.locator('[data-task-id="glass"]')
         box = row.get_by_role('checkbox')
@@ -569,7 +578,7 @@ def check_wrapping_and_comment(browser, base):
     data = fixture()
     data['loseInlineResponseOnce'] = ['garage_set_wrapping_stage', 'garage_comment_order']
     visit = data['orders'][2]
-    visit.update(vehicle='Тестовый X50', colour='Синий', order_number='G-000034',
+    visit.update(vehicle='Тестовый X50', colour='Синий', vin='TEST0000000000052', order_number='G-000034',
                  manager_comment='Оставить ключи у стойки')
     visit['alfort_source'] = {'profile': 'alfort_v1', 'completion': 'FALSE', 'location': 'Пост 2',
                              'handover': 'После обеда', 'wrapping_note': 'Уточнить оттенок плёнки'}
@@ -590,13 +599,19 @@ def check_wrapping_and_comment(browser, base):
     try:
         page.goto(base + '/index.html#my-work')
         queue = page.get_by_role('region', name='Очередь заказов')
-        expect(queue.locator('[data-vehicle-id="013"] .alfort-preview-item').first).to_have_text('Готовность в таблице Не отмечено')
-        expect(queue.locator('[data-vehicle-id="011"] .alfort-preview-item').first).to_have_text('Готовность в таблице Пусто')
-        expect(queue.locator('[data-vehicle-id="014"] .alfort-preview-item').first).to_have_text('Готовность в таблице Отмечено')
+        for key in ('013', '011', '014'):
+            expect(queue.locator(f'[data-vehicle-id="{key}"] .alfort-preview-item')).to_have_count(2)
+        expect(queue).not_to_contain_text(re.compile(r'Готовность в таблице|Не отмечено|Моё участие|Запись'))
+        expect(queue.locator('[data-vehicle-id="013"] .mb-vin')).to_have_text('VIN …0052')
+        expect(queue.locator('[data-vehicle-id="013"] .mb-car-colour i')).to_be_visible()
         expect(queue.locator('[data-vehicle-id="013"] .alfort-preview')).to_contain_text('Пост 2')
         expect(queue).not_to_contain_text(re.compile(r'G-000034|TRUE|FALSE'))
         expect(page.get_by_role('region', name='В работе', exact=True)).to_have_count(0)
         card = open_visit(page, '013')
+        expect(card).not_to_have_class(re.compile('is-personal'))
+        expect(card.locator('[data-alfort-column="I"]')).to_have_count(0)
+        expect(card.locator('[data-alfort-column="J"]')).to_contain_text('Пост 2')
+        expect(card.locator('[data-alfort-column="K"]')).to_contain_text('После обеда')
         expect(card.get_by_role('region', name='Комментарий к Заказу')).to_contain_text(visit['manager_comment'])
         expect(card.get_by_role('region', name='Комментарий к Заказу')).not_to_contain_text('Уточнить оттенок')
         expect(card.locator('.mb-jobs-heading .job-progress')).to_contain_text('0/3')
@@ -616,6 +631,7 @@ def check_wrapping_and_comment(browser, base):
         sent = calls(page, 'garage_set_wrapping_stage')
         assert len(sent) == 2 and sent[0] == sent[1]
         expect(prep).to_have_attribute('aria-checked', 'mixed')
+        expect(card).to_have_class(re.compile('is-personal'))
         expect(heat).not_to_be_checked()
         prep.click()
         expect(prep).to_be_checked()
@@ -660,8 +676,10 @@ def check_wrapping_and_comment(browser, base):
         expect(active.locator('[data-active-visit]')).to_have_count(1)
         expect(active.locator('[data-active-visit]')).to_contain_text('0/3')
         expect(active.locator('[data-active-visit]')).to_have_class(re.compile('is-recent'))
+        expect(queue.locator('[data-vehicle-id="013"]')).to_have_class(re.compile('is-personal'))
+        expect(page.locator('.mb-now b')).to_have_text('1')
         page.get_by_role('link', name='Календарь', exact=True).click()
-        expect(page.get_by_role('heading', name='Расписание заказов', exact=True)).to_be_visible()
+        expect(page.get_by_role('heading', name='Календарь', exact=True)).to_be_visible()
         navigate_section(page, 'Мои работы')
         expect(active.locator('[data-active-visit]')).to_have_count(1)
         other_card = open_visit(page, '014')
@@ -672,6 +690,10 @@ def check_wrapping_and_comment(browser, base):
         active.locator('[data-active-visit]').click()
         expect(card.locator('.mb-order')).to_have_attribute('aria-expanded', 'true')
         expect(card.locator('.mb-comments .mb-comment-list li')).to_have_count(1)
+        page.locator('.mechanic-back').click()
+        expect(active.locator('[data-active-visit]')).to_be_focused()
+        active.locator('[data-active-visit]').click()
+        expect(card.locator('.mb-order')).to_have_attribute('aria-expanded', 'true')
         for width in (320, 390, 430):
             page.set_viewport_size({'width': width, 'height': 844})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width

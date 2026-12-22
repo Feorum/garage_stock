@@ -34,12 +34,22 @@ export function useWorkspaceRoute(role: Profile['role']) {
 
   const navigate: Navigate = (section, recordId, replace = false) => {
     const prior = resolveRoute(role, current.current);
+    if (role === 'mechanic' && prior.id === 'calendar' && prior.record && section === 'calendar' && !recordId) {
+      // Only pop an entry created by this workspace, never an external referrer.
+      if (history.state?.garageCalendar === session) history.back();
+      else location.replace('#calendar');
+      return;
+    }
     const query = role === 'mechanic' && prior.query ? '?' + prior.query : '';
     const next = '#' + section + (recordId ? '/' + encodeURIComponent(recordId) : '') + query;
     if (role === 'admin' && prior.id === 'orders' && ['new', 'custom-new'].includes(prior.record || '')
         && isOwnerOrderDetail(section, recordId)) savedFromEditor.current = next;
     if (replace) location.replace(next);
-    else location.hash = next;
+    else {
+      location.hash = next;
+      if (role === 'mechanic' && prior.id === 'calendar' && !prior.record && section.startsWith('calendar/') && recordId)
+        history.replaceState({ ...history.state, garageCalendar: session }, '');
+    }
   };
 
   // A direct link has no underlying history entry. Replace the URL and its

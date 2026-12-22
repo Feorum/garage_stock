@@ -31,6 +31,7 @@ RPC = {
     'garage_owner_gift_offer', 'garage_save_order_with_gift', 'garage_owner_review_prices',
     'garage_check_work', 'garage_uncheck_work', 'garage_submit_work',
     'garage_set_wrapping_stage', 'garage_comment_order', 'garage_mechanic_calendar', 'garage_my_statement',
+    'garage_mechanic_week', 'garage_mechanic_week_order', 'garage_save_mechanic_calendar',
     'garage_act_get', 'garage_act_save', 'garage_act_template', 'garage_save_commercial',
     'garage_custom_orders', 'garage_save_custom_order', 'garage_delete_order', 'garage_permanently_delete_order',
     'garage_owner_order_note', 'garage_save_owner_order_note',
@@ -38,7 +39,7 @@ RPC = {
     'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
 }
 PARAM_TYPES = {
-    'p_checked':'boolean', 'p_stage':'text', 'p_start':'date',
+    'p_checked':'boolean', 'p_stage':'text', 'p_start':'date', 'p_layout':'text',
     'p_source_id':'uuid', 'p_fingerprint':'text',
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
     'p_mechanic_id': 'uuid', 'p_replacement_id': 'uuid', 'p_assignee': 'uuid',
@@ -247,6 +248,18 @@ def before_statement_upgrade(db):
 
 
 def before_stage_upgrade(db):
+    # Older editors could remove the wrapping detail after prep was confirmed.
+    # Only the historical aggregate and an unrelated tint task remain active.
+    legacy = 'Старая подготовка без деталей'
+    db.rpc(OWNER, 'garage_create_order', p_vehicle=legacy, p_vehicle_group_code='VG02', p_source='manager',
+           p_planned_date='2031-02-13', p_tasks=[{'work_code': 'W01'},
+           {'work_code': 'W19', 'options': {'tint_percent': 15}}], p_request_id=str(uuid4()))
+    older = order(db, OWNER, legacy)
+    prep = next(t for t in older['tasks'] if t['work_code'] == 'OPS_PREP')
+    db.rpc(A, 'garage_check_work', p_task_id=prep['id'], p_request_id=str(uuid4()))
+    db.sql("""update public.garage_order_tasks set status='cancelled', version=version+1
+              where order_id=:'id' and work_code='W01';
+              select garage_board.sync_wrapping_operations(:'id');""", {'id': older['id']})
     label = 'Существующие общие отметки'
     db.rpc(OWNER, 'garage_create_order', p_vehicle=label, p_vehicle_group_code='VG02', p_source='manager',
            p_tasks=[{'work_code': code} for code in ('W01', 'W08')], p_request_id=str(uuid4()))
@@ -258,6 +271,10 @@ def before_stage_upgrade(db):
 
 
 def check_stage_upgrade(db, label):
+    for actor in (A, B):
+        week = db.rpc(actor, 'garage_mechanic_week', p_start='2031-02-10')
+        previous = next(v for v in week['visits'] if v['vehicle'] == 'Старая подготовка без деталей')
+        assert previous['can_work'] and previous['personal'] == (actor == A)
     original = order(db, OWNER, label)
     tasks = [task for task in original['tasks'] if task['work_code'] in ('W01','W08')]
     assert len(tasks) == 2
@@ -681,11 +698,14 @@ if __name__ == '__main__':
                           'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql',
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
                           'workbook-export.sql','mechanic-payroll-formula.sql',
-                          'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql'):
+                          'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql','mechanic-week.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             if not args.sql_only:
                 exercise_custom_order(database, args.directory, args.chromium, OWNER)
             from alfort_roundtrip import exercise_roundtrip
             exercise_roundtrip(database, None if args.sql_only else args.directory, args.chromium)
+            if not args.sql_only:
+                from mechanic_week_sessions import exercise_week_sessions
+                exercise_week_sessions(database, args.directory, args.chromium, OWNER, A, B)
     except subprocess.CalledProcessError as failure:
         raise SystemExit(failure.stderr or str(failure)) from failure

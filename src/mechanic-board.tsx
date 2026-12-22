@@ -1,4 +1,4 @@
-import { ArrowRight, Camera, ChevronDown, ChevronRight, Undo2, WifiOff } from 'lucide-preact';
+import { ArrowRight, CalendarDays, Camera, ChevronRight, Undo2, UserRoundCheck, WifiOff, Wrench } from 'lucide-preact';
 import { Progress } from './interface';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { AlfortDetails, AlfortPreview } from './alfort-source-view';
@@ -11,10 +11,10 @@ import { usePersonalStatement } from './personal-statement';
 import { OrderPhotos } from './order-photos';
 import { OrderTimeline } from './order-timeline';
 import { WorkRow, StageControls, Instructions, HandoffForm, handoffLabel, type Draft } from './mechanic-vehicle';
-import { useBoardChanges, useBoardOrders } from './mechanic-board-data';
+import { useBoardOrders, type BoardChanges } from './mechanic-board-data';
 import { activeVisits, boardWork, handoffChecklist, isWorkOpen, matchesSavedHandoff, type BoardOrder, type ChangeState } from './mechanic-board-model';
-import { hasMechanicHistory, historyOrderDate, matchesVisit, mine, sortHistoryVisits, sortVisits, taskName, wasReturned } from './shift-model';
-import { formatOrderDay, orderDay, weekdayClass } from './order-calendar';
+import { hasMechanicHistory, historyOrderDate, matchesVisit, mine, participants, sortHistoryVisits, sortVisits, taskName, wasReturned, wrappingStages } from './shift-model';
+import { formatOrderDay, orderDay } from './order-calendar';
 import type { StatementVisit } from './my-earnings-model';
 import type { Client, Navigate, Profile } from './workspace-types';
 import './mechanic-board.css';
@@ -43,11 +43,14 @@ interface BoardProps {
   section: BoardSection;
   recordId?: string;
   navigate: Navigate;
+  actions: BoardChanges;
+  calendar?: { start: string; returnToWeek(submittedId?: string): void };
 }
 
-function dateLabel(order: BoardOrder, day: string) {
-  const label = day === order.planned_date ? 'Запись' : 'Срок';
-  return label + ' · ' + formatOrderDay(day);
+const shortDate = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+function dateLabel(order: BoardOrder, day: string, expanded: boolean) {
+  const date = expanded ? formatOrderDay(day) : shortDate.format(new Date(day + 'T12:00:00Z'));
+  return day === order.planned_date ? date : 'Срок ' + date;
 }
 
 function canOpenHistory(order: BoardOrder, mechanic: string) {
@@ -65,9 +68,9 @@ function workQueue(orders: BoardOrder[], profileId: string) {
   return sortVisits(orders.filter(isWorkOpen)).sort((first, second) => workPriority(first, profileId) - workPriority(second, profileId));
 }
 
-export function MechanicBoard({ client, profile, section, recordId, navigate }: BoardProps) {
-  const board = useBoardOrders(client, profile.id);
-  const actions = useBoardChanges(client, board.refresh);
+export function MechanicBoard({ client, profile, section, recordId, navigate, calendar, actions }: BoardProps) {
+  const board = useBoardOrders(client, profile.id, calendar?.start, calendar ? recordId : undefined);
+  useLayoutEffect(() => actions.bindRefresh(board.refresh), [actions.bindRefresh, board.refresh]);
   // Both sections share the mounted board. Catch up with a handoff, peer
   // check or closure even if its realtime signal has not reached this tab.
   useEffect(() => {
@@ -79,11 +82,12 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     setTemporary(!storeHandoffDrafts(profile.id, drafts));
   }, [profile.id, drafts]);
   useEffect(() => {
-    if (!board.orders || board.error) return;
+    // A calendar read only returns this visit and cannot invalidate drafts of other visits.
+    if (calendar || !board.orders || board.error) return;
     const available = new Set(board.orders.filter(isWorkOpen).map(order => order.id));
     setDrafts(previous => Object.keys(previous).every(id => available.has(id)) ? previous :
       Object.fromEntries(Object.entries(previous).filter(([id]) => available.has(id))));
-  }, [board.orders, board.error]);
+  }, [board.orders, board.error, calendar]);
   const hasDraftNote = Object.values(drafts).some(draft => !!draft.note.trim());
   useEffect(() => {
     if (!temporary || !hasDraftNote) return;
@@ -99,14 +103,16 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   const history = section === 'history';
   const title = history ? 'История' : 'Мои работы';
   const selected = recordId
-    ? board.orders?.find(order => order.id === recordId || order.tasks.some(task => task.id === recordId))
+    ? board.orders?.find(order => calendar ? order.id === recordId && !order.alfort_sheet_history
+      : order.id === recordId || order.tasks.some(task => task.id === recordId))
     : undefined;
   const rows = useMemo(() => {
     const orders = board.orders || [];
+    if (calendar) return selected && isWorkOpen(selected) ? [selected] : [];
     if (!history) return workQueue(orders, profile.id);
     const related = selected && orders.some(order => order.related_visit_ids?.includes(selected.id));
     return sortHistoryVisits(orders, profile.id, order => canOpenHistory(order, profile.id) || (!!related && order === selected));
-  }, [board.orders, profile.id, history, selected]);
+  }, [board.orders, profile.id, history, selected, calendar]);
   const [filters, setFilters] = useState(allDates);
   const statement = usePersonalStatement(client, profile.id, history);
   const statements = new Map<string, StatementVisit>();
@@ -114,6 +120,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     if (!visit.custom) statements.set(visit.orderId, visit);
   }
   const inWork = useMemo(() => activeVisits(board.orders || [], profile.id), [board.orders, profile.id]);
+  const personalIds = new Set(inWork.map(order => order.id));
   const dateById = new Map(history ? rows.map(order => [order.id, historyOrderDate(order, profile.id).day]) : []);
   const days = [...new Set([...dateById.values()].filter(Boolean))];
   const hasUndated = [...dateById.values()].includes('');
@@ -141,21 +148,30 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     currentRoute.current = { section, recordId, revision: currentRoute.current.revision + 1 };
   }
   const expandedRoute = useRef('');
-  const listPosition = useRef<{ section: BoardSection; y: number; opener: HTMLElement | null }>();
+  const listPosition = useRef<{ section: BoardSection; y: number; id: string; stripLeft?: number }>();
   const expandedId = selected && rows.includes(selected) ? selected.id : '';
   useLayoutEffect(() => {
     if (expandedId) {
-      if (history || matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
+      if (calendar || history || matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
+      if (calendar) region.current?.querySelector<HTMLElement>('.mb-order')?.focus({ preventScroll: true });
       return;
     }
     const position = listPosition.current;
     listPosition.current = undefined;
     if (position?.section === section) {
+      // The active strip is remounted after closing an order, and tapping a
+      // button in Safari does not necessarily make it the active element.
+      const id = CSS.escape(position.id);
+      const strip = region.current?.querySelector<HTMLElement>('.mb-active-strip');
+      const shortcut = position.stripLeft !== undefined && strip?.querySelector<HTMLElement>(`[data-active-visit="${id}"]`);
+      if (strip && position.stripLeft !== undefined) strip.scrollLeft = position.stripLeft;
       window.scrollTo(0, position.y);
-      if (position.opener?.isConnected) position.opener.focus({ preventScroll: true });
+      const target = shortcut || region.current?.querySelector<HTMLElement>(`[data-shift-target="${id}"]`);
+      target?.focus({ preventScroll: true });
     }
   }, [expandedId, section]);
   useLayoutEffect(() => {
+    if (calendar) return;
     if (!recordId || !board.orders) {
       expandedRoute.current = '';
       return;
@@ -188,6 +204,10 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   }
   function completedSubmission(id: string) {
     editDraft(id);
+    if (calendar) {
+      if (region.current) calendar.returnToWeek(id);
+      return;
+    }
     setNotice(id);
     const route = currentRoute.current;
     if (route.section === 'my-work' && (route.recordId === id || (route.recordId === recordId && selected?.id === id)))
@@ -229,16 +249,18 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     if (accepted && state.change.action === 'submit') completedSubmission(state.change.orderId);
     if (accepted && state.change.taskId && state.change.action !== 'stage') focusWork(state.change.taskId);
   }
-  function open(id?: string) {
+  function open(id?: string, fromStrip = false) {
+    if (calendar) return calendar.returnToWeek();
     if (id && !expandedId) {
-      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      listPosition.current = { section, y: window.scrollY, opener };
+      const stripLeft = fromStrip ? region.current?.querySelector('.mb-active-strip')?.scrollLeft : undefined;
+      listPosition.current = { section, y: window.scrollY, id, stripLeft };
     }
     setNotice('');
     navigate(section, id);
   }
   function feedback(inPanel: boolean) {
     return Object.entries(actions.changes).map(([id, state]) => {
+      if (calendar && state.change.orderId !== recordId) return null;
       const onSelectedOrder = !!selected && visibleRows.includes(selected) && selected.id === state.change.orderId;
       if (state.status === 'pending' || inPanel !== onSelectedOrder ||
           (state.change.action === 'comment' && onSelectedOrder && !history)) return null;
@@ -274,12 +296,26 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   const handoffWarning = handoffError && <p class="mb-feedback" role="status">{handoffError}{' '}
     <button type="button" class="button" onClick={() => setHandoffError('')}>Закрыть</button></p>;
 
+  if (calendar && !expandedId) {
+    const loading = board.online ? 'Загружаем заказ…' : 'Для загрузки заказа требуется подключение.';
+    return <div ref={region}>
+      {board.error
+        ? <p role="alert">{board.error} <button class="button" disabled={!board.online} onClick={() => void board.refresh()}>Обновить</button></p>
+        : <p role="status">{board.orders ? 'Заказ недоступен для работы.' : loading}</p>}
+      {board.orders && feedback(false)}
+    </div>;
+  }
+
   return (
-    <div ref={region} class={'mechanic-board' + (history ? ' mb-history' : '') + (expandedId ? ' has-visit' : '')}>
-      <h1 tabIndex={-1} data-route-heading>
-        {title}{history && !expandedId && <span class="mb-list-count" aria-hidden="true">{visibleRows.length}</span>}
-        {expandedId && <span class="sr-only"> · {selected?.vehicle}</span>}
-      </h1>
+    <div ref={region} class={'mechanic-board' + (history ? ' mb-history' : ' mb-queue') + (expandedId ? ' has-visit' : '') + (calendar ? ' mb-from-calendar' : '')}>
+      <div class="mb-board-heading">
+        <h1 tabIndex={-1} data-route-heading>
+          {title}{history && !expandedId && <span class="mb-list-count" aria-hidden="true">{visibleRows.length}</span>}
+          {expandedId && <span class="sr-only"> · {selected?.vehicle}</span>}
+        </h1>
+        {!history && !expandedId && inWork.length > 0 && <span class="mb-now"><Wrench size={15} aria-hidden="true" />
+          В работе <b>{inWork.length}</b></span>}
+      </div>
       {board.error && (
         <p class="mb-feedback" role="alert">
           {board.error}{' '}
@@ -296,15 +332,17 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
         </p>
       )}
       {!history && !expandedId && inWork.length > 0 && <section class="mb-active" aria-label="В работе">
-        <h2>В работе <span class="mb-list-count">{inWork.length}</span></h2>
-        <div class="mb-active-strip">
+        <div class={'mb-active-strip' + (inWork.length > 2 ? ' has-more' : '')}>
           {inWork.map((order, index) => {
             const work = boardWork(order, profile, actions.changes, false);
             return <button key={order.id} type="button" class={'mb-active-card' + (index === 0 ? ' is-recent' : '')}
-              data-active-visit={order.id} onClick={() => open(order.id)}>
-              <span class="mb-active-title"><strong>{order.vehicle}</strong><ChevronRight size={17} aria-hidden="true" /></span>
-              {order.colour && <VehicleColour colour={order.colour} />}
-              {order.vin && <span>VIN …{order.vin.slice(-4)}</span>}
+              data-active-visit={order.id} onClick={() => open(order.id, true)}>
+              <span class="mb-active-title"><UserRoundCheck size={16} aria-hidden="true" />
+                <strong>{order.vehicle}</strong><ChevronRight size={17} aria-hidden="true" /></span>
+              <span class="mb-active-meta">
+                {order.colour && <VehicleColour colour={order.colour} />}
+                {order.vin && <b><span class="sr-only">VIN </span>…{order.vin.slice(-4)}</b>}
+              </span>
               {work.total > 0 ? <Progress done={work.completed} total={work.total} /> : <span>0/0</span>}
             </button>;
           })}
@@ -355,12 +393,13 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
             boardWork(order, profile, actions.changes, false);
           const flow = order.vehicle_workflow;
           const returned = wasReturned(order);
-          const personal = tasks.filter(task => task.status !== 'cancelled').map(task => mine(task, profile.id));
-          const status = returned ? 'Возвращён владельцем' : (!expanded
-            ? ownConfirmation || personal.some(state => state && state !== 'assigned') ? 'Моё участие'
-              : personal.includes('assigned') ? 'Назначено вам'
-              : tasks.some(task => task.can_check_work) ? 'Доступно' : ''
-            : '');
+          const personal = personalIds.has(order.id);
+          const active = personal || flow?.state === 'active' || tasks.some(task => task.status !== 'cancelled' && (
+            task.status !== 'pending' || participants(task).some(person => person.status !== 'assigned') ||
+            wrappingStages.some(stage => task.stages?.[stage].participants.some(member => member.confirmed_at))));
+          const assigned = tasks.some(task => task.status !== 'cancelled' && mine(task, profile.id) === 'assigned');
+          const status = returned ? 'Возвращён владельцем' : assigned && !personal ? 'Назначено вам'
+            : active ? 'В работе' : tasks.some(task => task.can_check_work) ? 'Доступно' : '';
           const orderChange = actions.changes[order.id];
           const stageChange = actions.changes['stage/' + order.id];
           const stageBusy = stageChange?.status === 'pending';
@@ -379,7 +418,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
           const alfort = isAlfortSource(order.alfort_source) ? order.alfort_source : undefined;
           const descriptions = [alfort && sourcePreviewId, preview.length > 0 && omitted > 0 && summaryId].filter(Boolean).join(' ');
           return (
-            <article class={`mb-card ${weekdayClass(day)}${expanded ? ' mb-open' : ''}`} key={order.id} data-vehicle-id={order.id}>
+            <article class={'mb-card' + (expanded ? ' mb-open' : '') + (personal ? ' is-personal' : '')} key={order.id} data-vehicle-id={order.id}>
               <button
                 type="button"
                 class="mb-order"
@@ -390,16 +429,20 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 onClick={() => open(expanded ? undefined : order.id)}
               >
                 <span class="mb-order-heading">
-                  <strong>{order.vehicle}</strong>
+                  <strong>{personal && <><UserRoundCheck size={20} aria-hidden="true" /><span class="sr-only">Вы участвуете. </span></>}
+                    <span>{order.vehicle}</span></strong>
+                  {status && <small class={'mb-order-status' + (returned ? ' mb-returned' : active ? ' is-working' : '')}>
+                    {active && !returned && <Wrench size={15} aria-hidden="true" />}{status}
+                  </small>}
+                  {!expanded && <ChevronRight aria-hidden="true" size={18} class="mb-chevron" />}
                   <span class="mb-order-meta">
-                    {day ? <time dateTime={day}>{dateLabel(order, day)}</time>
+                    {day ? <span class="mb-date"><CalendarDays size={15} aria-hidden="true" />
+                      <time dateTime={day}>{dateLabel(order, day, expanded)}</time></span>
                       : <span>Дата не указана</span>}
-                    {order.colour && <span class="mb-colour">{order.colour}</span>}
-                    {order.vin && <span class="mb-vin">VIN …{order.vin.slice(-4)}</span>}
+                    {order.colour && <VehicleColour colour={order.colour} />}
+                    {order.vin && <span class="mb-vin">VIN <b>…{order.vin.slice(-4)}</b></span>}
                     {!expanded && total > 0 && <Progress done={completed} total={total} />}
                   </span>
-                  {status && <small class={`mb-order-status${returned ? ' mb-returned' : ''}`}>{status}</small>}
-                  <ChevronDown aria-hidden="true" size={18} class="mb-chevron" />
                 </span>
                 {!expanded && returned && flow?.return_note && <span class="mb-return-preview">{flow.return_note}</span>}
                 {alfort && <AlfortPreview source={alfort} id={sourcePreviewId} />}

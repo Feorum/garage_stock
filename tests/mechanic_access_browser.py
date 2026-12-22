@@ -116,7 +116,7 @@ def exercise_accounts(browser, base, new_page):
     finally:
         ctx.close()
     exercise_calendar(browser, base, new_page)
-    return ['read-only mechanic calendar shows two weeks on mobile across both orientations',
+    return ['mechanic week, personal layout, authorized work links and calendar-only privacy',
             'name sign-in verifies the mechanic session and keeps owner settings private',
             'the account menu opens personal name, email and password settings',
             'owner approves a request, creates a mechanic without email, sets access and rates, and removes a profile']

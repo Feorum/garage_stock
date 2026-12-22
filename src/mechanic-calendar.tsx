@@ -1,35 +1,34 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { CalendarDays, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-preact';
-import { subscribeBoardUpdates } from './board-updates';
-import { mondayOf, shiftDate } from './dashboard-model';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import {
+  Calendar, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Columns3,
+  MapPin, Rows3, Undo2, UserRoundCheck, Wrench, X,
+} from 'lucide-preact';
+import { shiftDate } from './dashboard-model';
 import { IconButton, Modal } from './interface';
-import { orderDay } from './order-calendar';
-import { readRpc } from './workspace-rpc';
-import { workshopDay, type Client } from './workspace-types';
+import { MechanicBoard } from './mechanic-board';
+import type { BoardChanges } from './mechanic-board-data';
+import { useMechanicWeek } from './mechanic-calendar-data';
+import {
+  adjacentMonday, calendarStart, calendarStates, dayPreview, visitKey, workVisit,
+  type CalendarLayout, type CalendarVisit,
+} from './mechanic-calendar-model';
+import { workshopDay, type Client, type Navigate, type Profile } from './workspace-types';
 import './mechanic-calendar.css';
 
-const statusText = {
-  planned: 'Запланирован', work: 'В работе', review: 'На проверке',
-  completed: 'Выполнен', returned: 'Возвращён', cancelled: 'Отменён',
+const stateIcons = {
+  planned: Calendar, work: Wrench, review: Clock3, completed: CircleCheck, returned: Undo2, cancelled: CircleX,
 };
-
-interface CalendarVisit {
-  id: string;
-  custom: boolean;
-  day: string;
-  place: string | null;
-  vehicle: string;
-  vin_suffix: string | null;
-  status: keyof typeof statusText;
-  works: string[];
-}
-
-const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'UTC' });
+const dayNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const period = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-const earliest = '0001-01-01';
-const latest = '9999-12-17';
+const acrossMonths = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const dateOf = (day: string) => new Date(day + 'T12:00:00Z');
+const plural = new Intl.PluralRules('ru-RU');
+
+function orderCount(n: number) {
+  const form = plural.select(n);
+  return n + (form === 'one' ? ' заказ' : form === 'few' ? ' заказа' : ' заказов');
+}
 
 function CalendarDetail({ visit, close }: { visit: CalendarVisit; close(): void }) {
   return <Modal title={visit.vehicle} className="mechanic-calendar-detail" dismiss={close}>
@@ -38,141 +37,191 @@ function CalendarDetail({ visit, close }: { visit: CalendarVisit; close(): void 
       <IconButton icon={X} label="Закрыть сведения" onClick={close} />
     </header>
     <p>{visit.place || 'Место не указано'} · {visit.vin_suffix ? 'VIN …' + visit.vin_suffix : 'VIN не указан'}</p>
-    <p class={'calendar-state tone-' + visit.status}>{statusText[visit.status]}</p>
+    <p class={'calendar-state tone-' + visit.status}>{calendarStates[visit.status]}</p>
     <h3>Работы</h3>
     {visit.works.length ? <ul>{visit.works.map((work, index) => <li key={index}>{work}</li>)}</ul> : <p>Работы не указаны.</p>}
+    <p class="mechanic-calendar-message">Только просмотр</p>
   </Modal>;
 }
 
-function Week({ start, byDay, today, open }: {
-  start: string; byDay: Map<string, CalendarVisit[]>; today: string; open(visit: CalendarVisit): void;
-}) {
-  return <div class="mechanic-calendar-week">
-    {Array.from({ length: 7 }, (_, index) => shiftDate(start, index)).map(day => {
-      const date = dateOf(day);
-      const visits = byDay.get(day);
-      return <section class="mechanic-calendar-day" aria-labelledby={'calendar-day-' + day} key={day}>
-        <h2 id={'calendar-day-' + day} class="mechanic-calendar-day-heading" aria-current={day === today ? 'date' : undefined}>
-          <time dateTime={day}><span>{weekday.format(date)}</span><strong>{shortDate.format(date).replace(/\.$/u, '')}</strong></time>
-        </h2>
-        {visits?.length ? <ul>{visits.map(visit => <li key={(visit.custom ? 'c-' : 's-') + visit.id}>
-          <button type="button" class={'mechanic-calendar-card tone-' + visit.status} onClick={() => open(visit)}>
-            <span class="mechanic-calendar-place"><MapPin size={13} aria-hidden="true" />{visit.place || 'Место не указано'}</span>
-            <strong>{visit.vehicle}</strong>
-            <span>{visit.vin_suffix ? 'VIN …' + visit.vin_suffix : 'VIN не указан'}</span>
-            <span class="calendar-state">{statusText[visit.status]}</span>
-          </button>
-        </li>)}</ul> : <span class="mechanic-calendar-empty" aria-label="Нет заказов">—</span>}
-      </section>;
-    })}
-  </div>;
+function VisitCard({ visit, open }: { visit: CalendarVisit; open(visit: CalendarVisit): void }) {
+  const personal = visit.personal && workVisit(visit);
+  const Icon = stateIcons[visit.status];
+  const vin = visit.vin_suffix ? 'VIN …' + visit.vin_suffix : 'VIN не указан';
+  const label = [visit.vehicle, vin, visit.place || 'Место не указано', calendarStates[visit.status],
+    personal && 'Вы участвуете', !workVisit(visit) && 'Только просмотр'].filter(Boolean).join(', ');
+  return <button type="button" class={'mechanic-calendar-card tone-' + visit.status + (personal ? ' is-personal' : '')}
+    data-calendar-visit={visitKey(visit)} aria-label={label} title={label} onClick={event => {
+      // Safari does not focus a button tapped with the pointer. The read-only
+      // dialog needs that exact opener to restore focus on dismissal.
+      event.currentTarget.focus({ preventScroll: true });
+      open(visit);
+    }}>
+    <strong class={visit.vehicle.length > 5 ? 'mc-long-name' : undefined}>{visit.vehicle}</strong>
+    <span class="mc-vin">{visit.vin_suffix ? <><span>VIN </span>…{visit.vin_suffix}</> : '—'}</span>
+    <span class="mc-place"><MapPin size={12} aria-hidden="true" /><span>{visit.place || '—'}</span></span>
+    <span class="mc-state"><Icon size={14} aria-hidden="true" /><span>{calendarStates[visit.status]}</span></span>
+    {personal && <UserRoundCheck class="mc-mine" size={15} aria-hidden="true" />}
+  </button>;
 }
 
-export function MechanicCalendar({ client, profileId }: { client: Client; profileId: string }) {
-  const today = workshopDay();
-  const currentWeek = mondayOf(today);
-  const [picked, setPicked] = useState(today);
-  const start = mondayOf(picked);
-  const next = shiftDate(start, 7);
-  const end = shiftDate(start, 13);
-  const [snapshot, setSnapshot] = useState<{ start: string; visits: CalendarVisit[] | null } | null>(null);
-  const [open, setOpen] = useState<{ custom: boolean; id: string } | null>(null);
-  const [retry, setRetry] = useState(0);
-  const scroller = useRef<HTMLDivElement>(null);
-  const visibleColumn = useRef(0);
+function Day({ day, weekday, visits, layout, expanded, toggle, open }: {
+  day: string; weekday: number; visits: CalendarVisit[]; layout: CalendarLayout;
+  expanded: boolean; toggle(): void; open(visit: CalendarVisit): void;
+}) {
+  const { visible, hidden, expandable } = dayPreview(visits.length, layout, expanded);
+  const date = dateOf(day);
+  const label = period.format(date);
+  return <section class="mechanic-calendar-day" aria-labelledby={'calendar-day-' + day}>
+    <h2 id={'calendar-day-' + day} class="mechanic-calendar-day-heading" aria-current={day === workshopDay() ? 'date' : undefined}>
+      <time dateTime={day} aria-label={dayNames[weekday] + ', ' + label}>
+        <span>{dayNames[weekday]}</span><b>{date.getUTCDate()}</b>
+      </time>
+    </h2>
+    <div class="mc-visits">
+      {visits.slice(0, visible).map(visit => <VisitCard key={visitKey(visit)} visit={visit} open={open} />)}
+      {!visits.length && <span class="mc-empty" aria-label="Нет заказов">—</span>}
+      {expandable && <button class="mc-more" type="button" onClick={toggle} aria-expanded={expanded}
+        aria-label={(expanded ? 'Свернуть' : 'Показать ещё ' + orderCount(hidden)) + ', ' + label}>
+        {expanded ? 'Скрыть' : (layout === 'columns' ? '+' : 'Ещё ') + hidden}
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>}
+    </div>
+  </section>;
+}
 
-  useEffect(() => {
-    const ctl = new AbortController();
-    let request = 0;
-    async function read() {
-      const sequence = ++request;
-      try {
-        const visits = await readRpc<CalendarVisit[]>(client, 'garage_mechanic_calendar', { p_start: start }, ctl.signal);
-        if (!Array.isArray(visits)) throw new Error('Invalid calendar response');
-        if (!ctl.signal.aborted && sequence === request) setSnapshot({ start, visits });
-      } catch {
-        if (!ctl.signal.aborted && sequence === request) setSnapshot({ start, visits: null });
-      }
+interface CalendarProps {
+  client: Client;
+  profile: Profile;
+  actions: BoardChanges;
+  navigate: Navigate;
+  recordId?: string;
+  week?: string;
+}
+
+export function MechanicCalendar({ client, profile, actions, navigate, recordId, week }: CalendarProps) {
+  const [picked, setPicked] = useState(() => calendarStart(week));
+  const start = recordId ? calendarStart(week) : picked;
+  const [weekend, setWeekend] = useState(false);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [details, setDetails] = useState('');
+  const [submitted, setSubmitted] = useState('');
+  const opener = useRef<{ id: string; y: number } | null>(null);
+  const region = useRef<HTMLElement>(null);
+  const { layout, choose, ready, saving, visits, refresh, warning, dismissWarning } =
+    useMechanicWeek(client, profile.id, start, !!recordId);
+  useLayoutEffect(() => {
+    if (!recordId) return actions.bindRefresh(refresh);
+  }, [actions.bindRefresh, refresh, recordId]);
+
+  useLayoutEffect(() => {
+    if (recordId) {
+      if (start !== picked) setPicked(start);
+      window.scrollTo(0, 0);
+      return;
     }
-    const refresh = () => { if (!document.hidden && navigator.onLine) void read(); };
-    void read();
-    const disconnect = subscribeBoardUpdates(client, profileId, refresh, undefined, 'calendar', false);
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
-    const timer = window.setInterval(refresh, 30000);
-    return () => {
-      ctl.abort();
-      disconnect();
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
-      window.clearInterval(timer);
-    };
-  }, [client, profileId, start, retry]);
+    const position = opener.current;
+    if (!position || !region.current) return;
+    opener.current = null;
+    const el = region.current.querySelector<HTMLButtonElement>('[data-calendar-visit="' + CSS.escape(position.id) + '"]');
+    window.scrollTo(0, position.y);
+    (el ?? region.current.querySelector('h1'))?.focus({ preventScroll: true });
+  }, [recordId, start]);
 
-  function restoreColumn() {
-    const container = scroller.current;
-    const week = container?.firstElementChild as HTMLElement | null;
-    if (container && week) container.scrollLeft = visibleColumn.current * week.clientWidth / 7;
+  function open(visit: CalendarVisit) {
+    if (!workVisit(visit)) {
+      setDetails(visitKey(visit));
+      return;
+    }
+    setSubmitted('');
+    opener.current = { id: visitKey(visit), y: window.scrollY };
+    navigate('calendar/' + start, visit.id);
   }
-  function scrollToDay(day: string) {
-    const weekdayIndex = (dateOf(day).getUTCDay() + 6) % 7;
-    visibleColumn.current = Math.min(4, Math.max(0, weekdayIndex - 1));
-    restoreColumn();
-  }
-  useLayoutEffect(() => scrollToDay(picked), [picked]);
-  useEffect(() => {
-    const portrait = window.matchMedia('(orientation: portrait)');
-    const restore = () => { if (portrait.matches) requestAnimationFrame(restoreColumn); };
-    portrait.addEventListener('change', restore);
-    return () => portrait.removeEventListener('change', restore);
-  }, []);
-
-  const visits = snapshot?.start === start ? snapshot.visits : undefined;
-  const byDay = new Map<string, CalendarVisit[]>();
-  for (const visit of visits ?? []) {
-    const others = byDay.get(visit.day);
-    if (others) others.push(visit);
-    else byDay.set(visit.day, [visit]);
-  }
-  const active = visits?.find(visit => visit.id === open?.id && visit.custom === open?.custom);
-  function select(day: string) {
-    setOpen(null);
-    if (day === picked) scrollToDay(day);
+  function changeWeek(day: string) {
+    if (!day) return;
+    setDetails('');
+    setSubmitted('');
+    setWeekend(false);
+    setExpanded([]);
     setPicked(day);
   }
+  const feedback = visits === null
+    ? <p role="alert">Не удалось загрузить календарь. <button class="button" onClick={refresh}>Повторить</button></p>
+    : visits === undefined ? <p role="status">Загружаем расписание…</p> : null;
 
-  return <section class="mechanic-calendar">
-    <h1 data-route-heading tabIndex={-1}>Расписание заказов</h1>
-    <div class="mechanic-calendar-toolbar">
-      <strong class="mechanic-calendar-period">{period.formatRange(dateOf(start), dateOf(end))}</strong>
-      <div class="mechanic-calendar-controls">
-        <IconButton icon={ChevronLeft} label="Предыдущая неделя" disabled={start <= earliest} onClick={() => select(shiftDate(start, -7))} />
-        <IconButton icon={ChevronRight} label="Следующая неделя" disabled={!next || next > latest} onClick={() => select(next)} />
-        <label class="mechanic-calendar-picker" title="Выбрать дату">
-          <CalendarDays size={19} aria-hidden="true" />
-          <input type="date" aria-label="Выбрать дату" value={picked} min={earliest} max={latest} onChange={event => {
-            const day = orderDay({ planned_date: event.currentTarget.value });
-            if (day && day >= earliest && day <= latest) select(day);
-          }} />
-        </label>
-        <button type="button" class="button button-small" aria-pressed={start === currentWeek} onClick={() => select(today)}>
-          Текущая неделя
+  if (recordId) {
+    if (!visits) return feedback;
+    if (week !== start || !visits.some(v => v.id === recordId && workVisit(v)))
+      return <p role="status">Заказ недоступен для работы. <button class="button" onClick={() => navigate('calendar')}>В календарь</button></p>;
+    return <MechanicBoard key={recordId} client={client} profile={profile} recordId={recordId} section="my-work"
+      actions={actions} navigate={navigate} calendar={{ start, returnToWeek: submittedId => {
+        if (submittedId) setSubmitted(submittedId);
+        navigate('calendar');
+      } }} />;
+  }
+
+  const previous = adjacentMonday(start, -1);
+  const next = adjacentMonday(start, 1);
+  const end = shiftDate(start, 6);
+  const byDay = new Map<string, CalendarVisit[]>();
+  for (const visit of visits ?? []) {
+    const list = byDay.get(visit.day) ?? [];
+    list.push(visit);
+    byDay.set(visit.day, list);
+  }
+  const sat = shiftDate(start, 5);
+  const weekendCount = (byDay.get(sat)?.length ?? 0) + (byDay.get(end)?.length ?? 0);
+  const readonly = visits?.find(visit => visitKey(visit) === details);
+  function renderDay(weekday: number) {
+    const day = shiftDate(start, weekday);
+    return <Day key={day} day={day} weekday={weekday} visits={byDay.get(day) ?? []}
+      layout={weekday < 5 ? layout : 'rows'} open={open} expanded={expanded.includes(day)}
+      toggle={() => setExpanded(old => old.includes(day) ? old.filter(d => d !== day) : [...old, day])} />;
+  }
+  return <section ref={region} class="mechanic-calendar">
+    <div class="mc-heading">
+      <h1 data-route-heading tabIndex={-1}>Календарь</h1>
+      {visits && <span class="mb-list-count" aria-label={orderCount(visits.length)}>{visits.length}</span>}
+      <div role="group" aria-label="Вид календаря" class="mc-switch" aria-busy={saving}>
+        <button type="button" disabled={!ready || saving} aria-pressed={layout === 'columns'} onClick={() => void choose('columns')}>
+          <Columns3 size={15} aria-hidden="true" />Столбцы
+        </button>
+        <button type="button" disabled={!ready || saving} aria-pressed={layout === 'rows'} onClick={() => void choose('rows')}>
+          <Rows3 size={15} aria-hidden="true" />Строки
         </button>
       </div>
     </div>
-    {visits === null ? <p role="alert">Не удалось загрузить календарь. <button class="button" onClick={() => setRetry(n => n + 1)}>Повторить</button></p>
-      : visits === undefined ? <p role="status">Загружаем расписание…</p> : null}
-    <div class="mechanic-calendar-scroll" role="region" aria-label="Расписание по дням" tabIndex={0} ref={scroller} onScroll={event => {
-      const element = event.currentTarget;
-      const week = element.firstElementChild as HTMLElement | null;
-      if (week && element.scrollWidth > element.clientWidth) {
-        visibleColumn.current = Math.round(element.scrollLeft * 7 / week.clientWidth);
-      }
-    }}>
-      <Week start={start} today={today} byDay={byDay} open={setOpen} />
-      <Week start={next} today={today} byDay={byDay} open={setOpen} />
+    <div class="mechanic-calendar-toolbar">
+      <IconButton icon={ChevronLeft} label="Предыдущая неделя" disabled={!previous} onClick={() => changeWeek(previous)} />
+      <strong class="mechanic-calendar-period" aria-live="polite">
+        {(start.slice(0, 7) === end.slice(0, 7) ? period : acrossMonths)
+          .formatRange(dateOf(start), dateOf(end)).replace(/\s*г\./gu, '')}
+      </strong>
+      <IconButton icon={ChevronRight} label="Следующая неделя" disabled={!next} onClick={() => changeWeek(next)} />
     </div>
-    {visits?.length === 0 && <p class="mechanic-calendar-message">Заказов на эти две недели пока нет.</p>}
-    {active && <CalendarDetail visit={active} close={() => setOpen(null)} />}
+    {warning && <p class="mb-feedback" role="alert">{warning} <button class="button" onClick={dismissWarning}>Закрыть</button></p>}
+    {submitted && <p role="status" class="mb-notice">Автомобиль передан владельцу. <a href={'#history/' + encodeURIComponent(submitted)}>Открыть в истории</a></p>}
+    {feedback}
+    {visits && <>
+      <div class="mc-legend" aria-label="Обозначения">
+        <span class="mc-mine"><UserRoundCheck size={15} aria-hidden="true" />Вы участвуете</span>
+        {(['work','planned','completed','review','returned','cancelled'] as const).map(status => {
+          if (['review','returned','cancelled'].includes(status) && !visits.some(v => v.status === status)) return null;
+          const Icon = stateIcons[status];
+          return <span key={status} class={'tone-' + status}><Icon size={14} aria-hidden="true" />
+            {status === 'completed' ? 'Готово' : calendarStates[status]}</span>;
+        })}
+      </div>
+      <div class={'mechanic-calendar-week mc-' + layout} role="region" aria-label="Расписание по дням">
+        {[0,1,2,3,4].map(renderDay)}
+      </div>
+      {!visits.length && <p class="mechanic-calendar-message">На эту неделю заказов пока нет.</p>}
+      <button class="mc-weekend" type="button" aria-expanded={weekend} onClick={() => setWeekend(v => !v)}>
+        <span>Выходные <span>{shortDate.formatRange(dateOf(sat), dateOf(end))}</span></span>
+        <span>{orderCount(weekendCount)}<ChevronDown size={17} aria-hidden="true" /></span>
+      </button>
+      {weekend && <div class="mc-rows mc-weekend-days" role="region" aria-label="Заказы в выходные">{[5,6].map(renderDay)}</div>}
+    </>}
+    {readonly && <CalendarDetail visit={readonly} close={() => setDetails('')} />}
   </section>;
 }

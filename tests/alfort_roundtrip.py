@@ -383,7 +383,9 @@ def browser_step(db, directory, chromium, step, oid=None):
                 expect(custom).not_to_contain_text('334455')
             elif step=='mechanic':
                 page.get_by_text('Завершён по таблице',exact=True).first.click()
-                expect(page.get_by_text('Готовность отмечена в GPT ALFORT.')).to_be_visible()
+                expect(page.locator('.mb-history-panel')).to_be_visible()
+                expect(page.locator('.mb-history-panel [data-alfort-column="I"]')).to_have_count(0)
+                expect(page.locator('.mb-history-panel')).not_to_contain_text('Готовность')
                 assert '887766' not in page.locator('body').inner_text()
                 page.goto(base+'/index.html#my-work')
                 card = page.locator(f'[data-vehicle-id="{oid}"]')

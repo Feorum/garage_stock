@@ -40,13 +40,13 @@ export function WorkspaceNavigation({ profile, active, views, signOut, online, e
       document.removeEventListener('focusin', hide);
     };
   }, []);
-  const workTitle = active === 'history' ? 'История' : 'Мои работы';
+  const workTitle = active === 'history' ? 'История' : active === 'calendar' ? 'Календарь' : 'Мои работы';
   const inMore = moreTools.some(item => item.id === active);
   return <header class="workspace-header">
     <a class="brand-home" href={owner ? '#today' : '#my-work'} aria-label="Garage"><Brand /></a>
     {owner && <OwnerQuickAccess views={views} />}
     {!owner && expanded && <>
-      <button type="button" class="mechanic-back" onClick={() => navigate(active)}>
+      <button type="button" class={'mechanic-back' + (active === 'calendar' ? ' calendar-back' : '')} onClick={() => navigate(active)}>
         <ChevronLeft size={20} aria-hidden="true" />{workTitle}
       </button>
       {active === 'history' && <span class="mechanic-search"><IconButton icon={Search} label="Найти автомобиль" onClick={() => {
@@ -60,6 +60,11 @@ export function WorkspaceNavigation({ profile, active, views, signOut, online, e
         const Icon = icons[item.icon];
         const menu = ['settings', 'finance', 'more'].includes(item.id);
         return <a key={item.id} class={'nav-link nav-' + item.id}
+          onClick={expanded && active === 'calendar' && item.id === active ? event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(active);
+          } : undefined}
           href={'#' + item.id} title={item.label} aria-label={item.id === 'shift' ? item.label : undefined}
           aria-haspopup={menu ? 'dialog' : undefined}
           aria-current={active === item.id || item.id === 'more' && inMore ? 'page' : undefined}

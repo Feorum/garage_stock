@@ -59,6 +59,12 @@ export function resolveRoute(role, hash = '') {
   const tool = finance || settings;
   const match = sections.find(item => item.id === (finance ? 'finance' : settings ? 'settings' : id));
   const section = match || sections[0];
+  // Calendar work links carry a week and an exact standard visit. An arbitrary
+  // calendar suffix must never fall back to a legacy task or custom order id.
+  if (role === 'mechanic' && match?.id === 'calendar') {
+    const visit = /^calendar\/(\d{4}-\d{2}-\d{2})\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+    return { section, id: section.id, record: visit?.[2], view: visit?.[1], query, label: section.label };
+  }
   const record = match && !['home', 'today', 'mechanics', 'more', 'calendar', 'my-pay'].includes(match.id) &&
     /^[A-Za-z0-9_-]{1,100}$/.test(rawRecord || '') ? rawRecord : undefined;
   return { section, id: tool ? id : section?.id, record, view, query, label: tool ? tool.label : section?.label };

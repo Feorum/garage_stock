@@ -5,6 +5,7 @@ import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
 import { installRussianValidation } from './locale.js';
 import { clearOtherHandoffDrafts } from './handoff-draft';
 import { MechanicBoard, type BoardSection } from './mechanic-board';
+import { useBoardChanges } from './mechanic-board-data';
 import { OwnerOrderDialog, OwnerWorkspace, TabWidgets } from './owner-workspace';
 import { isVisibleOrderView, orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
@@ -131,6 +132,16 @@ function OwnerTool({ client, profile, route, navigate, inMenu = false, covered =
   </div>;
 }
 
+function MechanicWorkspace({ client, profile, route, navigate }: {
+  client: Client; profile: Profile; route: ReturnType<typeof resolveRoute>; navigate: Navigate;
+}) {
+  const actions = useBoardChanges(client);
+  const props = { client, profile, actions, navigate, recordId: route.record };
+  if (route.id === 'my-pay') return <MyEarnings client={client} profileId={profile.id} />;
+  if (route.id === 'calendar') return <MechanicCalendar {...props} week={route.view} />;
+  return <MechanicBoard {...props} section={route.id as BoardSection} />;
+}
+
 function Workspace({ auth, client, profile }: { auth: Auth; client: Client; profile: Profile }) {
   const { hash, origin, positions, navigate, dismiss, menu, dismissMenu } = useWorkspaceRoute(profile.role);
   const [online, setOnline] = useState(navigator.onLine);
@@ -202,7 +213,7 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
   const owner = profile.role === 'admin';
   const props = { client, profile, navigate, section: visibleRoute.id, recordId: visibleRoute.record };
   const showTool = ['mechanics', 'ledger', 'sheets', 'order-results', 'cash-flow', 'act-payments', 'pay'].includes(visibleRoute.id);
-  const expanded = !owner && !!route.record && ['my-work', 'history'].includes(route.id);
+  const expanded = !owner && !!route.record && ['my-work', 'history', 'calendar'].includes(route.id);
   return (
     <div class={'workspace ' + (owner ? 'owner-space' : 'mechanic-space') + (expanded ? ' has-visit' : '')}>
       <WorkspaceNavigation profile={{ ...profile, name: displayName }} active={frontRoute.section.id} views={views}
@@ -214,11 +225,7 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
           {showTool
             ? <OwnerTool client={client} profile={profile} route={visibleRoute} navigate={navigate} covered={!!menu} />
             : <OwnerWorkspace {...props} online={online} title={view?.name} viewId={view?.id} query={visibleRoute.query} />}
-        </> : route.id === 'my-pay'
-          ? <MyEarnings client={client} profileId={profile.id} />
-          : route.id === 'calendar'
-            ? <MechanicCalendar client={client} profileId={profile.id} />
-            : <MechanicBoard {...props} section={route.id as BoardSection} />}
+        </> : <MechanicWorkspace client={client} profile={profile} route={route} navigate={navigate} />}
         </div>
         {owner && menu && <OwnerMenu entry={menu} dismiss={dismissMenu} views={views} profileId={profile.id} onNameSaved={setDisplayName}>
           <OwnerTool key={frontRoute.id} client={client} profile={profile} route={frontRoute} navigate={navigate} inMenu />

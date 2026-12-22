@@ -5,7 +5,7 @@ import { readRpc, uncertainWrite } from './workspace-rpc';
 import type { WrappingStage } from './shift-model';
 import type { Client } from './workspace-types';
 
-export function useBoardOrders(client: Client, profileId: string) {
+export function useBoardOrders(client: Client, profileId: string, week?: string, visitId?: string) {
   const [orders, setOrders] = useState<BoardOrder[] | null>(null);
   const latest = useRef<BoardOrder[] | null>(null);
   const [error, setError] = useState('');
@@ -22,7 +22,9 @@ export function useBoardOrders(client: Client, profileId: string) {
       do {
         repeat = false;
         try {
-          const data = await readRpc<BoardOrder[]>(client, 'garage_list_orders', {}, controller.signal);
+          const data = week
+            ? await readRpc<BoardOrder[]>(client, 'garage_mechanic_week_order', { p_start: week, p_order_id: visitId }, controller.signal)
+            : await readRpc<BoardOrder[]>(client, 'garage_list_orders', {}, controller.signal);
           if (controller.signal.aborted) return;
           if (!Array.isArray(data)) throw new Error();
           lastRead = Date.now();
@@ -79,12 +81,21 @@ export function useBoardOrders(client: Client, profileId: string) {
       window.removeEventListener('offline', onConnection);
       document.removeEventListener('visibilitychange', onSignal);
     };
-  }, [client, profileId]);
+  }, [client, profileId, week, visitId]);
   return { orders, error, online, refresh, latest };
 }
 
-export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
+export type BoardChanges = ReturnType<typeof useBoardChanges>;
+
+// Keep pending writes and their replay ids for the signed-in mechanic, even
+// while the calendar, another visit or the payout screen is in front.
+export function useBoardChanges(client: Client) {
   const [changes, setChanges] = useState<Record<string, ChangeState>>({});
+  const refresh = useRef<() => void | Promise<void>>();
+  const bindRefresh = useCallback((read: () => void | Promise<void>) => {
+    refresh.current = read;
+    return () => { if (refresh.current === read) refresh.current = undefined; };
+  }, []);
   const current = useRef(changes);
   const mounted = useRef(true);
   const savingTasks = useRef(new Map<string, { orderId: string; result: Promise<boolean> }>());
@@ -156,7 +167,7 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
         if (!confirmed) throw new Error('Unconfirmed work action');
       }
       accepted = true;
-      if (mounted.current) await refresh();
+      if (mounted.current) await refresh.current?.();
       update(key);
     } catch (cause) {
       const error = cause as { code?: string; message?: string; status?: number };
@@ -168,7 +179,7 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
       else if (/without financial information/i.test(error.message || ''))
         message = 'Укажите в комментарии только сведения о работе.';
       update(key, { change, status: unknown ? 'unknown' : 'rejected', message });
-      if (mounted.current) await refresh();
+      if (mounted.current) await refresh.current?.();
     }
     return accepted;
   }
@@ -190,6 +201,7 @@ export function useBoardChanges(client: Client, refresh: () => Promise<void>) {
 
   return {
     changes,
+    bindRefresh,
     check: (orderId: string, taskId: string) =>
       changeWork({ action: 'check', orderId, taskId, requestId: crypto.randomUUID() }),
     uncheck: (orderId: string, taskId: string, version: number) =>

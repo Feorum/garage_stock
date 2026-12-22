@@ -125,6 +125,21 @@ leaves the migrated database and audit history in place. Pause settlement
 editing until a compatible editor is available. Preserve outstanding input
 and check the latest saved revision before re-entering any unconfirmed change.
 
+## Mechanic calendar and work cards
+
+The weekly calendar needs `20261222034541_mechanic_week_preferences.sql` before
+the new Pages bundle. The migration keeps the earlier two-week RPC available
+to installed clients. The new reader returns a single week and the signed-in
+mechanic's saved view. The order entry point rechecks access, including the
+current ALFORT visit. New comments and photo uploads check current assignments.
+There is no sheet writeback, financial recalculation or Edge Function release
+in this update.
+
+Check `tests/mechanic-week.sql` and `tests/order-comments.sql` in the isolated
+database suite. The browser-backed run additionally exercises two devices
+and a profile change on the same phone in `tests/mechanic_week_sessions.py`.
+Keep saved views if a frontend rollback is needed.
+
 ## Cache and release identity
 
 The builder's `--release` option takes a full 40-character commit SHA. The workflow

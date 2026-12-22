@@ -198,13 +198,16 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
         for element in page.locator('[data-alfort-column]:visible').all():
             assert element.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
 
-    def details(page):
+    def details(page, mechanic=False):
         panel = page.locator('details[data-alfort-source]:visible').first
         expect(panel).to_be_visible()
         if panel.get_attribute('open') is None:
             panel.locator('summary').first.focus()
             page.keyboard.press('Enter')
         for column in 'ABCDEFGHIJKL':
+            if mechanic and column == 'I':
+                expect(panel.locator('[data-alfort-column="I"]')).to_have_count(0)
+                continue
             expect(panel.locator(f'[data-alfort-column="{column}"]').first).to_be_visible()
         fits(page)
         return panel
@@ -229,7 +232,8 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
                                 preview = page.locator(f'[data-vehicle-id="{oid}"] [data-alfort-preview]')
                                 expect(preview).to_contain_text('Альфорт')
                                 expect(preview).to_contain_text('Ожидаем приезда')
-                                expect(preview).to_contain_text('Не отмечено')
+                                expect(preview).not_to_contain_text('Готовность в таблице')
+                                expect(preview).not_to_contain_text('Не отмечено')
                             open_visit(page, oid)
                         else:
                             visit('orders/' + oid)
@@ -237,7 +241,7 @@ def browser(db, directory, chromium, oid, intake, historical, duplicate, closed=
                         expect(comment).to_contain_text(('Оплата 98123 BYN' if actor == OWNER else 'Скрыто')
                                                         if closed else 'Проверить кромку')
                         expect(comment).not_to_contain_text('Зона маникюра в подарок')
-                        panel = details(page)
+                        panel = details(page, actor == WORKER)
                         wrapping = panel.locator('[data-alfort-column="G"]').first
                         tint = panel.locator('[data-alfort-column="H"]').first
                         expect(wrapping.locator('mark')).to_have_text('в подарок')

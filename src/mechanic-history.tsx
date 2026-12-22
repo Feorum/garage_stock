@@ -197,8 +197,7 @@ export function MechanicHistoryCard({ order, client, ownId, visit, statementFail
           <SavedComments comments={order.mechanic_comments} />
         </details>}
         <Instructions order={order} />
-        {order.alfort_sheet_history ? <p class="mb-history-note">Готовность отмечена в GPT ALFORT.</p>
-          : <>
+        {!order.alfort_sheet_history && <>
             <OrderTimeline client={client} orderId={order.id} version={order.version} title="События заказа" localEntries={events} />
             <details class="mb-photos">
               <summary><Camera size={17} aria-hidden="true" />Фото</summary>
