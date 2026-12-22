@@ -1,5 +1,6 @@
 import type { Client } from './workspace-types';
 import type { CustomOrder } from './custom-order-model';
+import type { ResultTerms } from './owner-order-results-model';
 import type { Payroll } from './order-payroll-model';
 import type { PayItem } from './pay-model';
 import { readRpc } from './workspace-rpc';
@@ -13,6 +14,8 @@ export type Conflict = {
   next?: Draft;
   source?: VisitDetail['result']['reference'];
   withSource?: Draft;
+  terms?: { film: number | null; tint?: number | null; contractor?: string | null };
+  withFilmRate?: Draft;
 };
 
 // Refresh the same record using its authorized key. A repeat preview is an
@@ -83,7 +86,24 @@ export async function compareDraft(
   } else if (action === 'result_save') {
     const { result } = await fetchDetail<VisitDetail>(client, month, 'visit', signal, orderId, !!payload.custom);
     compare.current = result.saved || result.reference;
-    const updated = { ...payload, expected_version: result.saved?.version || 0, source_token: result.source_token };
+    const updated: Draft['payload'] = {
+      ...payload,
+      expected_version: result.saved?.version || 0,
+      source_token: result.source_token,
+    };
+    const newTint = !!fields?.tint_assigned && !result.saved?.tint_assigned;
+    if (payload.expected_terms_version != null || newTint) {
+      const terms = await readRpc<ResultTerms>(client, 'garage_order_result_terms', {}, signal);
+      if (terms.version !== payload.expected_terms_version) {
+        const film = payload.custom ? terms.custom_film_kopeks : terms.geely_film_kopeks;
+        compare.terms = { film, ...(newTint ? { tint: terms.tint_kopeks, contractor: terms.tint_payee } : {}) };
+        if (newTint && (terms.tint_kopeks == null || !terms.tint_payee)) return compare;
+        updated.expected_terms_version = terms.version;
+        if (film != null && film !== fields?.consumables_kopeks) {
+          compare.withFilmRate = { action, payload: { ...updated, result: { ...fields, consumables_kopeks: film } } };
+        }
+      }
+    }
     compare.next = { action, payload: updated };
     if (result.source_token !== payload.source_token) {
       compare.source = result.reference;

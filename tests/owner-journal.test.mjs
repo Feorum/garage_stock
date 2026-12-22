@@ -6,6 +6,35 @@ const { asCents, net, monthlyResult, subtotal, statementLabel, sourceDrift, vali
   await vite.ssrLoadModule('/src/owner-journal-model.ts');
 const { createJournalSubmission, conflictEntry } = await vite.ssrLoadModule('/src/owner-journal-data.ts');
 const { journalCsv } = await vite.ssrLoadModule('/src/owner-journal-export.tsx');
+const { compareDraft } = await vite.ssrLoadModule('/src/owner-journal-conflict.ts');
+
+test('a concurrent rate change permits explicit recheck and does not replace a handwritten cost by itself', async () => {
+  const client = {
+    rpc: async method => {
+      if (method === 'garage_report_detail') return { data: { result: { source_token: 't', saved: { version: 3 } } } };
+      assert.equal(method, 'garage_order_result_terms');
+      return { data: { version: 2, geely_film_kopeks: 14200, custom_film_kopeks: 0 } };
+    },
+  };
+  const draft = {
+    action: 'result_save',
+    payload: {
+      order_id: 'sample',
+      custom: false,
+      source_token: 't',
+      expected_version: 3,
+      result: { consumables_kopeks: 11000 },
+      expected_terms_version: 1,
+    },
+  };
+  const change = await compareDraft(client, '2024-12', draft, new AbortController().signal, null, null);
+  assert.equal(change.terms.film, 14200);
+  assert.equal(change.withFilmRate.payload.result.consumables_kopeks, 14200);
+  assert.equal(change.withFilmRate.payload.expected_terms_version, 2);
+  assert.equal(change.next.payload.expected_terms_version, 2);
+  assert.equal(change.next.payload.result.consumables_kopeks, 11000);
+  assert.equal(draft.payload.expected_terms_version, 1);
+});
 
 test('whole kopeks, zero, unknown and combined totals outside the JS number range', () => {
   for (const n of [undefined, null, '', '12.3', '1e3', NaN, 1.5, 2 ** 53]) assert.equal(asCents(n), null);

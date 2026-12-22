@@ -38,6 +38,10 @@ export function journalError(error: unknown) {
   if (err?.code === '55000' && err.message?.startsWith('Expense allocation'))
     return 'Проверьте месяц, статью и сумму распределённых долей по заказам.';
   if (err?.code === '55000') return 'Запись защищена. Сначала проверьте связанные платежи.';
+  if (err?.code === '22023' && err.message?.startsWith('Confirm actual mechanics'))
+    return 'У части работ не подтверждены исполнители. Проверьте состав кастомного заказа, включая подготовку и загрев.';
+  if (err?.code === '22023' && err.message?.startsWith('No change'))
+    return 'Суммы и источники совпадают с сохранёнными. Укажите изменение для повторной сверки.';
   if (err?.code === '22023' || err?.code === '22P02')
     return 'Проверьте сумму, дату и основание операции. Изменения не сохранены.';
   if (err?.code === 'PGRST202' || err?.code === '42883')

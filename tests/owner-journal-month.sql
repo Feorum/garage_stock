@@ -46,7 +46,13 @@ insert into garage_custom.orders(id,owner_id,vehicle,services,visit_date,status,
   values(pg_temp.j(5),'00000000-0000-4000-8000-000000000001','Atlas Pro','Оклейка','2024-12-14',
     'closed',45000,'[]','[]',jsonb_build_array(jsonb_build_object('id',pg_temp.j(25),'kind','work',
       'name','Оклейка','wrapping',true,'payments',jsonb_build_array(jsonb_build_object(
-        'mechanic_id',pg_temp.j(13),'name','Олег','kopeks',9000)))),'2024-12-14T12:15Z');
+        'mechanic_id',pg_temp.j(13),'name','Олег','kopeks',9000))),
+      jsonb_build_object('id','00000000-0000-4000-8000-000000000001','kind','preparation',
+        'name','Подготовка','wrapping',false,'payments',jsonb_build_array(jsonb_build_object(
+          'mechanic_id',pg_temp.j(13),'name','Олег','kopeks',0))),
+      jsonb_build_object('id','00000000-0000-4000-8000-000000000002','kind','heat',
+        'name','Загрев','wrapping',false,'payments',jsonb_build_array(jsonb_build_object(
+          'mechanic_id',pg_temp.j(13),'name','Олег','kopeks',0)))),'2024-12-14T12:15Z');
 alter table garage_custom.orders enable trigger garage_custom_stamp_close;
 
 set local role authenticated;

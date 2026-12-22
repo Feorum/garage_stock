@@ -15,6 +15,7 @@ select m.id, 'cash:'||m.id as event_key, m.moved_on, m.kind, m.method, m.amount_
 from garage_cash.movements m
 left join public.garage_orders o on not m.custom and o.id=m.order_id
 left join garage_act.documents d on not m.custom and d.order_id=o.id
+  and d.act_date<date_trunc('month',m.moved_on::timestamp)+interval '1 month'
 left join garage_custom.orders c on m.custom and c.id=m.order_id
 left join garage_journal.expense_payments p on m.id=p.movement_id
 left join garage_journal.expenses e on e.id=p.expense_id
@@ -158,6 +159,7 @@ language sql stable set search_path=pg_catalog as $$
   left join issued i using(order_id,custom,mechanic_id)
   left join public.profiles p on p.id=k.mechanic_id
   left join garage_act.documents d on not k.custom and d.order_id=k.order_id
+    and d.act_date<p_month+interval '1 month'
   where p_order is not null or p_mechanic is not null or e.closed_on>=p_month or i.monthly is not null or i.marked>=p_month
     or (e.order_id is not null and e.closed_on is null)
 $$;

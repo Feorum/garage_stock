@@ -189,6 +189,13 @@ begin
   if p_action='result_save' then
     select date_trunc('month',r.work_date::timestamp)::date into prior_month from garage_results.orders r
       where (case when (p_payload->>'custom')::boolean then r.custom_order_id else r.standard_order_id end)=(p_payload->>'order_id')::uuid;
+    if not found then
+      -- A first calculation also removes the unresolved visit from the
+      -- original close month, which can differ from the work month.
+      select date_trunc('month',v.closed_on::timestamp)::date into prior_month
+        from garage_journal.unpriced_visits v
+        where v.custom=(p_payload->>'custom')::boolean and v.order_id=(p_payload->>'order_id')::uuid;
+    end if;
     next_month:=date_trunc('month',(p_payload#>>'{result,work_date}')::date::timestamp)::date;
   elsif p_action in ('expense_save','expense_void') then
     select e.period_start into prior_month from garage_journal.expenses e where e.owner_id=auth.uid() and e.id=(p_payload->>'id')::uuid;

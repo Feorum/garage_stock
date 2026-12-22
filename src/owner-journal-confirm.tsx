@@ -182,6 +182,11 @@ export function Changes({ preview, action }: { preview: Preview; action: Draft['
           <Pair label="Итог месяца">
             {display(before.result_kopeks, 'Неполные данные')} → {display(after.result_kopeks, 'Неполные данные')}
           </Pair>
+          {(before.visit_count !== after.visit_count || before.known_count !== after.known_count) && (
+            <Pair label="Рассчитано визитов">
+              {before.known_count} из {before.visit_count} → {after.known_count} из {after.visit_count}
+            </Pair>
+          )}
           {after.result_kopeks === null && (
             <Pair label={'Известно по заказам · ' + after.known_count + ' из ' + after.visit_count}>
               {display(after.known_kopeks)}
@@ -352,6 +357,23 @@ export function ReviewChange({
             </p>
             <ChangeCard label="Текущая запись" entry={conflict.current} />
             <ChangeCard label="Ваш черновик" entry={conflict.proposed} />
+            {conflict.terms && (
+              <div class="jr-paper">
+                <h4>Ставки изменились</h4>
+                <Pair label={conflict.draft.payload.custom ? 'Плёнка для кастомного заказа' : 'Плёнка Geely'}>
+                  {display(conflict.terms.film, 'Ставка не задана')}
+                </Pair>
+                {'tint' in conflict.terms && (
+                  <Pair label={'Тонировка · ' + (conflict.terms.contractor || 'нет исполнителя')}>
+                    {display(conflict.terms.tint, 'Ставка не задана')}
+                  </Pair>
+                )}
+                <p class="jr-note">
+                  Можно оставить свою стоимость плёнки. При новом назначении тонировки используем актуальную ставку
+                  исполнителя.
+                </p>
+              </div>
+            )}
             {conflict.source && (
               <>
                 <ChangeCard label="Сейчас в источнике" entry={conflict.source} />
@@ -373,7 +395,7 @@ export function ReviewChange({
                   disabled={disabled}
                   onClick={() => void review(conflict.next!)}
                 >
-                  {conflict.source ? 'Сверить мои значения' : 'Сверить заново'}
+                  {conflict.source || conflict.terms ? 'Сверить мои значения' : 'Сверить заново'}
                 </button>
               )}
               {conflict.withSource && (
@@ -384,6 +406,16 @@ export function ReviewChange({
                   onClick={() => void review(conflict.withSource!)}
                 >
                   Подставить суммы источника
+                </button>
+              )}
+              {conflict.withFilmRate && (
+                <button
+                  type="button"
+                  class="button"
+                  disabled={disabled}
+                  onClick={() => void review(conflict.withFilmRate!)}
+                >
+                  Подставить новую ставку плёнки
                 </button>
               )}
             </div>

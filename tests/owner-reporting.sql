@@ -452,6 +452,11 @@ begin
     perform pg_temp.report_check(out_data#>'{impact,work_by_period,0,after}'=summary,
       'preview work impact matches saved month');
     if i=3 then
+      perform pg_temp.report_check(jsonb_array_length(out_data#>'{impact,work_by_period}')=2
+        and out_data#>>'{impact,work_by_period,1,after,period_start}'='2025-03-01'
+        and (out_data#>>'{impact,work_by_period,1,before,visit_count}')::int
+          =(out_data#>>'{impact,work_by_period,1,after,visit_count}')::int+1,
+        'the first result also clears a pending visit in its original close month');
       perform pg_temp.report_check(summary @> '{"allocated_kopeks":"15000","additional_kopeks":"15000","result_kopeks":"20000"}',
         'partial split charges only the remainder at month level');
       perform pg_temp.report_reject(format('select public.garage_save_order_result(%L,false,1,%L,gen_random_uuid())',
@@ -489,8 +494,10 @@ reset role;
 alter table garage_custom.orders disable trigger garage_custom_stamp_close;
 update garage_custom.orders set closed_at=null where id=pg_temp.report_id(7);
 alter table garage_custom.orders enable trigger garage_custom_stamp_close;
-update garage_act.documents set act_date='2025-04-05' where order_id=pg_temp.report_id(3);
+update garage_act.documents set act_date='2025-04-05' where order_id in (pg_temp.report_id(1),pg_temp.report_id(3));
 set local role authenticated;
+select pg_temp.report_check(pg_temp.report_pick(public.garage_report_detail('2025-03-01','worker',pg_temp.report_actor(2))->'visits',
+  'order_id',pg_temp.report_id(1)::text)->'act_number'='null','a later act is also hidden on the recipient view');
 select pg_temp.report_check(public.garage_report_detail('2025-03-01','visit',pg_temp.report_id(3))->'act'='null'
   and public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(3))->'act'->>'act_date'='2025-04-05',
   'an act issued after month end cannot appear in the earlier visit report');

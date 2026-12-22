@@ -221,6 +221,59 @@ def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False
         expect(journal.locator('.jr-selection')).to_contain_text('3,00')
         expect(journal.locator('.jr-totals')).to_contain_text('51,00')
 
+    def exercise_accruals(page):
+        journal = page.locator('.owner-journal')
+        drawer = page.locator('.jr-drawer')
+        panel = drawer.locator('.jr-content:visible')
+        for car, name, field, price in [('X70', 'Илья', 'payroll-amount', '177,65'),
+                                        ('Atlas Pro', 'Олег', 'custom-amount', '93,60')]:
+            journal.locator('button.jr-tx').filter(has_text=name).filter(has_text=car).click()
+            panel.locator('.jr-link').filter(has_text=car).click()
+            share = panel.locator('.jr-share').filter(has_text=name)
+            button(share, 'Исправить начисление').click()
+            panel.locator('[name=' + field + ']').fill(price)
+            button(panel, 'Проверить изменения').click()
+            expect(panel.locator('.jr-changes')).to_contain_text(price)
+            panel.get_by_label('Причина исправления').fill('Сверка начисления')
+            button(panel, 'Подтвердить').click()
+            expect(share).to_contain_text(price)
+            expect(panel).to_contain_text('Сверить с источником')
+            close(page)
+            expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
+
+    def exercise_film_terms(page):
+        drawer = page.locator('.jr-drawer')
+        panel = drawer.locator('.jr-content:visible')
+        button(page, 'Результат по заказам').click()
+        panel.locator('.jr-record').filter(has_text='X50+').click()
+        button(panel, 'Изменить результат').click()
+        details = panel.locator('details').filter(has_text='Сверить с данными заказа')
+        expect(details).to_be_visible()
+        if not details.evaluate('element=>element.open'):
+            details.locator('summary').click()
+        details.get_by_role('button', name=re.compile('Подставить ставку, если это Geely')).click()
+        expect(panel.locator('[name=consumables_kopeks]')).to_have_value('0,00')
+        button(panel, 'Проверить изменения').click()
+        panel.get_by_label('Причина исправления').fill('Новая ставка плёнки')
+        db.sql("""
+            begin;
+            set local role authenticated;
+            set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000001';
+            select public.garage_save_order_result_terms(
+              (t->>'version')::integer,(t-'version')||'{"geely_film_kopeks":5111}',gen_random_uuid())
+            from public.garage_order_result_terms() t;
+            commit;
+        """)
+        button(panel, 'Подтвердить').click()
+        expect(panel.locator('.jr-changes')).to_contain_text('Ставки изменились')
+        expect(panel.locator('.jr-changes')).to_contain_text('51,11')
+        button(panel, 'Подставить новую ставку плёнки').click()
+        expect(panel.locator('.jr-change').last).to_contain_text('51,11')
+        button(panel, 'Подтвердить').click()
+        expect(panel).to_contain_text('Результат по заказу · Сохранено')
+        expect(panel).to_contain_text('51,11')
+        close(page)
+
     try:
         with sync_playwright() as pw:
             browser = pw.webkit.launch() if webkit else pw.chromium.launch(executable_path=chromium, headless=True)
@@ -355,6 +408,8 @@ def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False
                 exercise_costs(peer)
                 exercise_bank(peer)
                 exercise_price_change(peer)
+                exercise_accruals(peer)
+                exercise_film_terms(peer)
                 exercise_pagination(peer)
                 assert all(not errors and not live for _, errors, live in sessions), [(e, l) for _, e, l in sessions]
                 print('Passed owner journal, visit balances, tax, multi-act receipt, separate results, atomic correction and lost receipt.')
