@@ -163,6 +163,9 @@ language sql stable security definer set search_path=pg_catalog as $$
     select public.garage_is_owner() as owner,auth.uid() as actor
   )
   select coalesce(jsonb_agg((v.item-'order_number')
+    -- Older owner tabs call localeCompare on this key for same-day visits.
+    -- Keep an empty string until those cached clients have been replaced.
+    || case when a.owner then '{"order_number":""}'::jsonb else '{}'::jsonb end
     || case when conflict.blocked then jsonb_build_object(
       'alfort_source',null,'alfort_source_ambiguous',true)
       when jsonb_typeof(v.item->'alfort_source')='object' then jsonb_build_object(
@@ -210,7 +213,8 @@ language plpgsql stable security definer set search_path=pg_catalog as $$
 begin
   if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
   return (
-    select coalesce(jsonb_agg(jsonb_build_object('task_id',i.task_id,'order_id',o.id,
+    -- The cached owner pay search calls toLocaleLowerCase on every field.
+    select coalesce(jsonb_agg(jsonb_build_object('task_id',i.task_id,'order_id',o.id,'order_number','',
       'vehicle',o.vehicle,'work_name',c.work_name,'options',t.options,'completed_at',c.completed_at)
       || garage_pay.price_fields(i.task_id,(f.net_amount*100)::bigint,f.vat_rate)
       || garage_pay.payout(i.task_id,(f.net_amount*100)::bigint)

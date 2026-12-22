@@ -93,6 +93,9 @@ do $$
 declare visit constant uuid:='bf000000-0000-4000-8000-000000000001'; v jsonb;
 begin
   select item into strict v from jsonb_array_elements(public.garage_list_orders()) item where item->>'id'=visit::text;
+  assert v->'order_number'='""'::jsonb, 'Cached owner tabs require a string but never the internal number.';
+  assert not exists(select from jsonb_array_elements(public.garage_pay_worklist()) work
+    where work->'order_number' is distinct from '""'::jsonb), 'Cached pay search requires a safe string.';
   assert v#>>'{vehicle_workflow,state}'='review' and v#>>'{vehicle_workflow,handoff_note}'='Готово к осмотру.';
   assert v#>>'{mechanic_comments,0,note}'='Проверить край.', 'Handoff preserves the independent comment.';
   assert v->>'manager_comment' like 'Ключи на стойке.%' and v->>'manager_comment' like '%750 BYN%';
