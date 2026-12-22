@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
-  Calendar, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Columns3,
+  Calendar, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Columns3,
   MapPin, Rows3, Undo2, UserRoundCheck, Wrench, X,
 } from 'lucide-preact';
 import { shiftDate } from './dashboard-model';
@@ -9,8 +9,7 @@ import { MechanicBoard } from './mechanic-board';
 import type { BoardChanges } from './mechanic-board-data';
 import { useMechanicWeek } from './mechanic-calendar-data';
 import {
-  adjacentMonday, calendarStart, calendarStates, dayPreview, visitKey, workVisit,
-  type CalendarLayout, type CalendarVisit,
+  adjacentMonday, calendarStart, calendarStates, visitKey, workVisit, type CalendarVisit,
 } from './mechanic-calendar-model';
 import { workshopDay, type Client, type Navigate, type Profile } from './workspace-types';
 import './mechanic-calendar.css';
@@ -65,11 +64,9 @@ function VisitCard({ visit, open }: { visit: CalendarVisit; open(visit: Calendar
   </button>;
 }
 
-function Day({ day, weekday, visits, layout, expanded, toggle, open }: {
-  day: string; weekday: number; visits: CalendarVisit[]; layout: CalendarLayout;
-  expanded: boolean; toggle(): void; open(visit: CalendarVisit): void;
+function Day({ day, weekday, visits, open }: {
+  day: string; weekday: number; visits: CalendarVisit[]; open(visit: CalendarVisit): void;
 }) {
-  const { visible, hidden, expandable } = dayPreview(visits.length, layout, expanded);
   const date = dateOf(day);
   const label = period.format(date);
   return <section class="mechanic-calendar-day" aria-labelledby={'calendar-day-' + day}>
@@ -79,13 +76,8 @@ function Day({ day, weekday, visits, layout, expanded, toggle, open }: {
       </time>
     </h2>
     <div class="mc-visits">
-      {visits.slice(0, visible).map(visit => <VisitCard key={visitKey(visit)} visit={visit} open={open} />)}
+      {visits.map(visit => <VisitCard key={visitKey(visit)} visit={visit} open={open} />)}
       {!visits.length && <span class="mc-empty" aria-label="Нет заказов">—</span>}
-      {expandable && <button class="mc-more" type="button" onClick={toggle} aria-expanded={expanded}
-        aria-label={(expanded ? 'Свернуть' : 'Показать ещё ' + orderCount(hidden)) + ', ' + label}>
-        {expanded ? 'Скрыть' : (layout === 'columns' ? '+' : 'Ещё ') + hidden}
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>}
     </div>
   </section>;
 }
@@ -102,8 +94,6 @@ interface CalendarProps {
 export function MechanicCalendar({ client, profile, actions, navigate, recordId, week }: CalendarProps) {
   const [picked, setPicked] = useState(() => calendarStart(week));
   const start = recordId ? calendarStart(week) : picked;
-  const [weekend, setWeekend] = useState(false);
-  const [expanded, setExpanded] = useState<string[]>([]);
   const [details, setDetails] = useState('');
   const [submitted, setSubmitted] = useState('');
   const opener = useRef<{ id: string; y: number } | null>(null);
@@ -141,8 +131,6 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
     if (!day) return;
     setDetails('');
     setSubmitted('');
-    setWeekend(false);
-    setExpanded([]);
     setPicked(day);
   }
   const feedback = visits === null
@@ -174,9 +162,7 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
   const readonly = visits?.find(visit => visitKey(visit) === details);
   function renderDay(weekday: number) {
     const day = shiftDate(start, weekday);
-    return <Day key={day} day={day} weekday={weekday} visits={byDay.get(day) ?? []}
-      layout={weekday < 5 ? layout : 'rows'} open={open} expanded={expanded.includes(day)}
-      toggle={() => setExpanded(old => old.includes(day) ? old.filter(d => d !== day) : [...old, day])} />;
+    return <Day key={day} day={day} weekday={weekday} visits={byDay.get(day) ?? []} open={open} />;
   }
   return <section ref={region} class="mechanic-calendar">
     <div class="mc-heading">
@@ -216,11 +202,13 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
         {[0,1,2,3,4].map(renderDay)}
       </div>
       {!visits.length && <p class="mechanic-calendar-message">На эту неделю заказов пока нет.</p>}
-      <button class="mc-weekend" type="button" aria-expanded={weekend} onClick={() => setWeekend(v => !v)}>
-        <span>Выходные <span>{shortDate.formatRange(dateOf(sat), dateOf(end))}</span></span>
-        <span>{orderCount(weekendCount)}<ChevronDown size={17} aria-hidden="true" /></span>
-      </button>
-      {weekend && <div class="mc-rows mc-weekend-days" role="region" aria-label="Заказы в выходные">{[5,6].map(renderDay)}</div>}
+      {weekendCount > 0 && <section class="mc-weekend-days mc-rows" aria-labelledby="weekend-title">
+        <h2 class="mc-weekend" id="weekend-title">
+          <span>Выходные <span>{shortDate.formatRange(dateOf(sat), dateOf(end))}</span></span>
+          <span>{orderCount(weekendCount)}</span>
+        </h2>
+        {[5,6].map(renderDay)}
+      </section>}
     </>}
     {readonly && <CalendarDetail visit={readonly} close={() => setDetails('')} />}
   </section>;
