@@ -96,7 +96,7 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
   const start = recordId ? calendarStart(week) : picked;
   const [details, setDetails] = useState('');
   const [submitted, setSubmitted] = useState('');
-  const opener = useRef<{ id: string; y: number } | null>(null);
+  const opener = useRef<{ id: string; y?: number } | null>(null);
   const region = useRef<HTMLElement>(null);
   const { layout, choose, ready, saving, visits, refresh, warning, dismissWarning } =
     useMechanicWeek(client, profile.id, start, !!recordId);
@@ -106,6 +106,9 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
 
   useLayoutEffect(() => {
     if (recordId) {
+      // Reloading a work card loses the scroll offset. Its standard visit
+      // still identifies the right button, even far down a busy week.
+      if (opener.current?.id !== recordId) opener.current = { id: recordId };
       if (start !== picked) setPicked(start);
       window.scrollTo(0, 0);
       return;
@@ -113,8 +116,10 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
     const position = opener.current;
     if (!position || !region.current) return;
     opener.current = null;
-    const el = region.current.querySelector<HTMLButtonElement>('[data-calendar-visit="' + CSS.escape(position.id) + '"]');
-    window.scrollTo(0, position.y);
+    const visit = visits?.find(v => !v.custom && v.id === position.id);
+    const el = visit && region.current.querySelector<HTMLButtonElement>('[data-calendar-visit="' + CSS.escape(visitKey(visit)) + '"]');
+    if (position.y !== undefined) window.scrollTo(0, position.y);
+    else el?.scrollIntoView({ block: 'center' });
     (el ?? region.current.querySelector('h1'))?.focus({ preventScroll: true });
   }, [recordId, start]);
 
@@ -124,7 +129,7 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
       return;
     }
     setSubmitted('');
-    opener.current = { id: visitKey(visit), y: window.scrollY };
+    opener.current = { id: visit.id, y: window.scrollY };
     navigate('calendar/' + start, visit.id);
   }
   function changeWeek(day: string) {

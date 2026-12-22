@@ -136,6 +136,7 @@ def check_section_reload(browser, server, base, new_page, cache_name):
             ('/index.html#calendar', '.mechanic-calendar-week'),
             ('/#my-work', '.mb-order-list'),
             ('/index.html#calendar/2026-12-28/v1-0', '[data-vehicle-id="v1-0"].mb-open'),
+            ('/#calendar/2026-12-28/v6-0', '[data-vehicle-id="v6-0"].mb-open'),
             ('/index.html#history', '.mb-history'),
             ('/index.html#my-pay', 'h1[data-route-heading]'),
         ]:
@@ -151,6 +152,11 @@ def check_section_reload(browser, server, base, new_page, cache_name):
             expect(page.locator(target).first).to_be_visible()
             expect(page).to_have_url(base + path)
             assert page.evaluate("__garageCalls.some(c=>c.method==='from' && c.table==='profiles')")
+            if '#calendar/' in path:
+                page.locator('.mechanic-back').click()
+                visit = page.locator('[data-calendar-visit="s-' + path.split('/')[-1] + '"]')
+                expect(visit).to_be_focused()
+                expect(visit).to_be_in_viewport(ratio=1)
 
         page.goto(base + '/#calendar')
         expect(page.locator('.mechanic-calendar-week')).to_be_visible()
