@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useSyncExternalStore } from 'preact/compat';
 import { ArrowRight, Check, History } from 'lucide-preact';
 import { paymentChannels, paymentStatuses } from './act-payment-model.js';
@@ -268,8 +268,16 @@ export function ReviewChange({
   const guard = useRef(false);
   const compared = useRef<string>();
   useEffect(() => () => abort.current?.abort(), []);
-  useEffect(() => {
-    if (checked || error || conflict || state?.status === 'rejected') focus.current?.focus();
+  useLayoutEffect(() => {
+    // Focus the comparison before paint. A deferred focus can interrupt the
+    // first keystroke in the reason field when switching windows on WebKit.
+    const target = focus.current;
+    if (
+      target &&
+      (checked || error || conflict || state?.status === 'rejected') &&
+      !target.contains(document.activeElement)
+    )
+      target.focus();
   }, [checked, error, conflict, state?.status]);
   useEffect(() => {
     if (

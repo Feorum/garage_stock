@@ -74,7 +74,11 @@ def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False
         drawer.locator('input[name=amount]').fill(value)
         button(drawer, 'Проверить изменения').click()
         expect(drawer.locator('.jr-changes')).to_contain_text(value)
-        drawer.get_by_label('Причина исправления').fill('Изменение по уточнённому уведомлению')
+        reason = drawer.get_by_label('Причина исправления')
+        reason.fill('Изменение по уточнённому уведомлению')
+        expect(reason).to_have_value('Изменение по уточнённому уведомлению')
+        expect(reason).to_be_focused()
+        expect(button(drawer, 'Подтвердить')).to_be_enabled()
         return drawer
 
     def exercise_costs(page):
