@@ -34,6 +34,22 @@ export function fieldsFrom(record: ActRecord): ActFields {
   };
 }
 
+export function issueSnapshotAmount(record: ActRecord | null): number | null {
+  const snapshot = record?.pricing_snapshot;
+  // Match the payment register's backfill rule. An older reprint could create the first snapshot.
+  if (!record?.number || !snapshot || (record.version !== 1 && record.act_format !== 'grouped')) return null;
+  const agreed = snapshot.agreed_total_kopeks;
+  if (agreed != null) return Number.isSafeInteger(agreed) && agreed >= 0 ? agreed : null;
+  const amounts = Object.values(snapshot.allocated);
+  if (!amounts.length) return null;
+  let total = 0;
+  for (const amount of amounts) {
+    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) return null;
+    total += amount;
+  }
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 export function actQuote(order: OwnerOrder, record: ActRecord | null, financials: Money | null): ActQuote | null {
   if (record?.pricing_snapshot) return record.pricing_snapshot;
   if (!financials) return null;

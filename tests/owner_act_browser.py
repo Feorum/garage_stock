@@ -26,6 +26,7 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
     records, writes = {}, []
     seq = 0
     fail = 'template'
+    issued_amounts = None  # The old test database has no payment register RPC.
 
     def rpc(name, args):
         nonlocal fail, seq, commercial
@@ -58,6 +59,12 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
                 'contract_number': 'D-17', 'contract_date': '2026-11-01', 'act_date': '2026-11-22',
                 'version': 0, 'vin': '' if order_id == order['id'] else second['vin'],
             })
+        elif name == 'garage_act_payments':
+            if issued_amounts is None:
+                return {'error': {'code': 'PGRST202', 'message': 'Synthetic old database'}, 'data': None}
+            value = [{'order_id': key, 'number': records[key]['number'], 'amount_kopeks': frozen,
+                      'version': 0, 'channel': 'unknown', 'status': 'unknown'}
+                     for key, frozen in issued_amounts.items()]
         elif name == 'garage_act_template':
             if fail == 'template':
                 fail = ''
@@ -79,14 +86,20 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
                 'allocated': expected,
                 'listed': {t['id']: p for t, p in zip(tasks, listed if commercial else prices)},
             }}
-            if (args['p_expected_amounts'] != expected or args['p_expected_order_version'] != current_order['version']):
+            fields = ('number', 'contract_number', 'contract_date', 'act_date', 'vin')
+            replay = recorded and all(recorded[field] == args['p_' + field] for field in fields)
+            if (args['p_expected_amounts'] != expected or args['p_expected_order_version'] != current_order['version']
+                    or (not replay and args['p_expected_version'] != recorded.get('version', 0))):
                 return {'error': {'code': '40001', 'message': 'Synthetic changed order or prices'}, 'data': None}
             if fail == 'number':
                 seq += 1
                 fail = ''
                 return {'error': {'code': '23505', 'message': 'Synthetic duplicate'}, 'data': None}
             if order_id in records:
-                assert records[order_id]['number'] == args['p_number']
+                assert recorded['number'] == args['p_number']
+                revised = {field: args['p_' + field] for field in ('contract_number', 'contract_date', 'act_date', 'vin')}
+                if any(recorded[field] != value for field, value in revised.items()):
+                    recorded.update(revised, version=recorded['version'] + 1)
             else:
                 seq = int(args['p_number'].split('/')[0])
                 value = {key[2:]: v for key, v in args.items() if key not in ('p_order_id', 'p_expected_version')}
@@ -216,18 +229,72 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         extra = make_task('W01', 'completed', 4)
         second['tasks'] = [*tasks, extra]
         second['version'] += 1
+        records[second['id']]['version'] = 2
         page.reload()
         documents.click()
         expect(preview).to_contain_text('300,00')
         expect(preview).not_to_contain_text(extra['work_name'])
         assert exported_text() == text
-        records[second['id']]['act_format'] = 'names'
+        records[second['id']].update(act_format='names', version=1)
         documents.click()
         legacy = exported_text()
         assert '750 (семьсот пятьдесят)' in legacy and 'BYN' not in legacy
+        # The snapshot of a non-grouped revision may have been created on a late reprint.
+        # The backfilled register truthfully returns a row with an unknown issue amount.
+        amount = form.locator('.act-preview-total strong')
+        records[second['id']]['version'] = 2
+        issued_amounts = {second['id']: None}
+        previous_writes = len(writes)
+        page.evaluate("""() => {
+            const rpc = window.__garageRpcFixture;
+            let release;
+            const gate = new Promise(resolve => { release = resolve; });
+            window.__garageRpcFixture = async (name, args) => {
+                if (name === 'garage_act_payments') await gate;
+                return rpc(name, args);
+            };
+            window.__releaseActRegister = release;
+        }""")
+        documents.click()
+        expect(amount).to_have_text('Проверяем…')
+        expect(submit).to_be_disabled()
+        page.evaluate('window.__releaseActRegister()')
+        expect(amount).to_have_text('Неизвестна')
+        expect(page.get_by_text('Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.')).to_be_visible()
+        expect(form.get_by_role('heading', name='Акт № 50/11')).to_be_visible()
+        form.evaluate('(element) => element.requestSubmit()')
+        assert len(writes) == previous_writes
+        form.get_by_role('button', name='Закрыть', exact=True).click()
+
+        issued_amounts = None
+        documents.click()
+        expect(amount).to_have_text('Недоступна')
+        expect(submit).to_be_disabled()
+        form.get_by_role('button', name='Закрыть', exact=True).click()
+
+        # With register evidence, the legacy snapshot is safe only when its total matches.
+        issued_amounts = {second['id']: 74000}
+        documents.click()
+        expect(amount).to_have_text('740,00 BYN')
+        expect(submit).to_be_disabled()
+        form.get_by_role('button', name='Закрыть', exact=True).click()
+
+        issued_amounts[second['id']] = 75000
+        documents.click()
+        expect(amount).to_have_text('750,00 BYN')
+        page.get_by_role('button', name='Реквизиты', exact=True).click()
+        expect(number).to_have_attribute('readonly', '')
+        page.get_by_label('Номер договора', exact=True).fill('D-18')
+        assert '750 (семьсот пятьдесят)' in exported_text()
+        assert writes[-1]['p_expected_version'] == 2 and records[second['id']]['contract_number'] == 'D-18'
+        assert records[second['id']]['number'] == '50/11'
+        assert records[second['id']]['pricing_snapshot']['agreed_total_kopeks'] == 75000
+
+        # Even a coincidentally matching live total is insufficient to reconstruct an old act.
         del records[second['id']]['pricing_snapshot']
         documents.click()
-        expect(page.get_by_text('Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.')).to_be_visible()
+        expect(amount).to_have_text('750,00 BYN')
+        expect(page.get_by_text('Не удалось сверить сохранённые цены с суммой при выдаче. Скачивание Word недоступно.')).to_be_visible()
         expect(submit).to_be_disabled()
         assert not errors and not requests, (errors, requests)
     finally:

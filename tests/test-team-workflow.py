@@ -37,6 +37,9 @@ RPC = {
     'garage_owner_order_note', 'garage_save_owner_order_note',
     'garage_order_payroll', 'garage_save_order_payroll', 'garage_mechanic_rates', 'garage_save_mechanic_rate',
     'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
+    'garage_report_month', 'garage_report_detail', 'garage_journal_preview', 'garage_journal_apply',
+    'garage_cash_entry_orders', 'garage_mechanic_accounts', 'garage_order_result_terms', 'garage_order_film',
+    'garage_order_result_choices', 'garage_order_results', 'garage_act_payments',
 }
 PARAM_TYPES = {
     'p_checked':'boolean', 'p_stage':'text', 'p_start':'date', 'p_layout':'text',
@@ -60,6 +63,9 @@ PARAM_TYPES = {
     'p_reserve_kopeks': 'bigint', 'p_additional_kopeks': 'bigint', 'p_effective_date': 'date',
     'p_rate_bp': 'integer', 'p_expected_rate_bp': 'integer',
     'p_acknowledge_missing': 'boolean',
+    'p_month': 'date', 'p_search': 'text', 'p_kind': 'text', 'p_voided': 'boolean',
+    'p_cursor': 'jsonb', 'p_snapshot': 'text', 'p_scope': 'text', 'p_before': 'timestamptz',
+    'p_before_id': 'uuid', 'p_token': 'text', 'p_payload': 'jsonb', 'p_query': 'text',
 }
 
 
@@ -184,8 +190,10 @@ class Database:
             match = re.search(r'ERROR:\s+([0-9A-Z]{5}): (.*)', error.stderr)
             if not match:
                 raise
+            detail = re.search(r'DETAIL:\s+(\{.*\})', error.stderr)
             return {'data': None, 'status': 500 if match.group(1) == '40001' else 400,
-                    'error': {'code': match.group(1), 'message': match.group(2)}}
+                    'error': {'code': match.group(1), 'message': match.group(2),
+                              'details': detail.group(1) if detail and match.group(1) == '40001' else None}}
 
 
 def create(db, vehicle):
@@ -710,5 +718,7 @@ if __name__ == '__main__':
             if not args.sql_only:
                 from mechanic_week_sessions import exercise_week_sessions
                 exercise_week_sessions(database, args.directory, args.chromium, OWNER, A, B)
+                from owner_journal_browser import exercise_journal
+                exercise_journal(database, args.directory, args.chromium, OWNER)
     except subprocess.CalledProcessError as failure:
         raise SystemExit(failure.stderr or str(failure)) from failure

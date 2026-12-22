@@ -1,6 +1,6 @@
 import type { Client } from './workspace-types';
 import { readRpc, uncertainWrite } from './workspace-rpc';
-import type { Draft, Preview, Cursor, Journal, Filter } from './owner-journal-model';
+import type { Draft, Preview, Cursor, Journal, Filter, HistoricData } from './owner-journal-model';
 import { validatePage } from './owner-journal-model';
 
 interface Parameters {
@@ -17,12 +17,22 @@ interface Submission {
   error?: string;
   code?: string;
   id?: string;
+  current?: HistoricData;
+}
+export function conflictEntry(error: unknown): HistoricData {
+  const details=(error as {details?:unknown})?.details;
+  if(typeof details!=='string')return null;
+  try {
+    const current=JSON.parse(details)?.current;
+    return current && typeof current==='object' && !Array.isArray(current)?current:null;
+  } catch { return null; }
 }
 export function journalError(error: unknown) {
   const err = error as { code?: string; message?: string };
   if (err?.code === '42501' || err?.code?.startsWith('PGRST30')) return 'Доступ к записи закрыт. Проверьте учётную запись.';
   if (err?.code === '40001') return 'Данные изменились в другом окне. Сверьте черновик с текущей записью.';
   if (err?.code === '23505') return 'Операция по этому заказу уже зарегистрирована. Обновите журнал.';
+  if (err?.code === '55000' && err.message?.startsWith('Expense allocation')) return 'Проверьте месяц, статью и сумму распределённых долей по заказам.';
   if (err?.code === '55000') return 'Запись защищена. Сначала проверьте связанные платежи.';
   if (err?.code === '22023' || err?.code === '22P02') return 'Проверьте сумму, дату и основание операции. Изменения не сохранены.';
   if (err?.code === 'PGRST202' || err?.code === '42883') return 'Новый журнал пока недоступен. Требуется обновление базы данных.';
@@ -51,7 +61,7 @@ export async function inspectChange(client: Client, draft: Draft, signal: AbortS
 
 // One pending command per authenticated workspace. Never derive a second key
 // from a form that lost the first response, even after closing the drawer.
-export function createJournalSubmission(client: Client, signal: AbortSignal, changed: () => void) {
+export function createJournalSubmission(client: Client, signal: AbortSignal, changed: (denied?: boolean) => void) {
   const listeners = new Set<() => void>();
   let current: Submission | null = null;
   const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -82,10 +92,11 @@ export function createJournalSubmission(client: Client, signal: AbortSignal, cha
       const err = (reason || {}) as {code?:string;status?:number};
       if (err.code === '42501' || err.code?.startsWith('PGRST30')) {
         publish(null);
-        changed();
+        changed(true);
         return;
       }
-      publish({input,preview,status:uncertainWrite(err)?'unknown':'rejected',error:journalError(reason),code:err.code});
+      publish({input,preview,status:uncertainWrite(err)?'unknown':'rejected',error:journalError(reason),code:err.code,
+        current:err.code==='40001'?conflictEntry(reason):null});
     }
   }
   return {

@@ -100,6 +100,7 @@ function BankFields({ctrl,editor:{row},preview}:Fields<'bank'>){
   const eligible=data.acts.filter(a=>a.amount_kopeks!=null&&a.amount_kopeks>0&&
     (row&&a.receipt_id===row.id||!a.receipt_id&&a.status!=='paid'&&['unknown','bank_byn'].includes(a.channel)));
   const chosen=eligible.filter(a=>selected.has(a.order_id));
+  const unavailable=row?.lines?.filter(l=>!eligible.some(a=>a.order_id===l.order_id))||[];
   const total=chosen.reduce((n,a)=>n+BigInt(a.amount_kopeks!),0n);
   const cents=hundredths(entered);
   const valid=!!cents&&cents>0&&BigInt(cents)===total&&!!selected.size&&chosen.length===selected.size&&!!day&&day<=today&&confirmed;
@@ -110,6 +111,14 @@ function BankFields({ctrl,editor:{row},preview}:Fields<'bank'>){
       confirm_alfort:true,lines:chosen.map(a=>({order_id:a.order_id,expected_version:a.version,amount_kopeks:a.amount_kopeks}))}});
   }}>
     {row&&<p class="jr-warning">При замене обновляется весь платёж. Отметки исключённых актов восстановятся.</p>}
+    {unavailable.map(line=><div key={line.order_id} class="jr-warning">
+      <p>Акт № {line.number} · {line.vehicle} · {display(line.amount_kopeks)}. Для нового платежа недоступен. Исходная строка останется в истории.</p>
+      <label class="jr-check"><input type="checkbox" checked={!selected.has(line.order_id)} onChange={event=>{
+        const next=new Set(selected);
+        if(event.currentTarget.checked)next.delete(line.order_id);else next.add(line.order_id);
+        setSelected(next);setConfirmed(false);
+      }}/>Исключить из замены</label>
+    </div>)}
     <div class="jr-fields">
       <label>Дата поступления<input name="received_on" type="date" min="0001-01-01" max={today} required value={day}
         onInput={e=>{setDay(e.currentTarget.value);setConfirmed(false)}}/></label>

@@ -10,7 +10,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-:is(.owner-journal, .jr-drawer) button:not(.button, .icon-action) {
+:where(.owner-journal, .jr-drawer) :where(button:not(.button, .icon-action)) {
   background: transparent;
   border: 0;
   padding: 0;
@@ -34,7 +34,7 @@
   border-radius: .5rem;
 }
 .jr-controls .icon-action, .jr-filter > .icon-action { flex: none; width: 44px; height: 44px; }
-.jr-month { gap: 0; }
+.jr-month { gap: 0; justify-content: space-between; }
 .jr-month .icon-action { width: 40px; height: 42px; }
 .jr-month label { position: relative; color: var(--ink); font-size: .835rem; font-weight: 690; min-width: 7.8rem; text-align: center; }
 .jr-month label span { display: block; text-transform: capitalize; }
@@ -92,11 +92,14 @@
   display: block; color: var(--muted); font-size: .78rem; font-weight: 555; line-height: 1.45; margin-top: .2rem;
 }
 .jr-tx time, .jr-tx .jr-method { font-size: .775rem; color: var(--muted); }
+.jr-tx time { white-space: nowrap; }
+.jr-tx strong { overflow-wrap: normal; }
 .jr-tx .jr-symbol { width: 2.1rem; height: 2.1rem; border-radius: .58rem; }
 .jr-log .jr-tx.jr-label, .jr-box .jr-label, .jr-drawer .jr-label { font-size: .78rem; color: var(--muted); min-height: 2.4rem; font-weight: 655; }
 .jr-log .jr-tx.jr-label { background: #f4f6f7; padding-block: .56rem; }
 .jr-tx > svg, .jr-person > svg, .jr-link > svg:last-child, .jr-record > svg { justify-self: end; color: var(--muted); }
-.jr-log-end { padding: .8rem 1.25rem; border-top: 1px solid var(--line); }
+.jr-log-end { padding: .8rem 1.25rem; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.jr-log-end .jr-error { flex-basis: 100%; }
 .jr-log-end label { display: flex; align-items: center; gap: .5rem; color: var(--body-ink); font-size: .805rem; }
 .jr-box { padding: 1rem 1.22rem; }
 .jr-box h2 { font-size: 1.07rem; }

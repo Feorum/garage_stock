@@ -36,7 +36,7 @@ function LoadingError({ message, retry }: { message: string; retry(): void }) {
   return <p role="alert">{message} <button type="button" class="button" onClick={retry}>Повторить</button></p>;
 }
 
-function TermsEditor({ client, terms, refresh, saved }: {
+export function TermsEditor({ client, terms, refresh, saved }: {
   client: Client; terms: ResultTerms; refresh(): void; saved(value: ResultTerms): void;
 }) {
   const [draft, setDraft] = useState<TermsDraft | null>(null);

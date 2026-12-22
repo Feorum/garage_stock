@@ -446,7 +446,7 @@ def menu_navigation(browser, base):
     # Going back two entries from a tool opened on itself has identical
     # hashes. It still has to remove the modal and allow another navigation.
     for tool, title in [('mechanics', 'Настройки'), ('pay', 'Финансы'), ('cash-flow', 'Финансы')]:
-        with session(browser, base, as_owner(car), '#' + tool, 1440) as page:
+        with session(browser, base, {**as_owner(car), 'legacyFinance': tool == 'cash-flow'}, '#' + tool, 1440) as page:
             menu = page.locator('.workspace-menu')
             opener = report_tools_link(page) if title == 'Финансы' else page.get_by_role(
                 'navigation', name='Кабинет владельца').get_by_role('link', name=title, exact=True)

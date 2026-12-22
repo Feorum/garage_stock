@@ -155,6 +155,15 @@ begin
   row_data:=pg_temp.report_pick(visit->'visits','mechanic_id',pg_temp.report_actor(2)::text);
   perform pg_temp.report_check(row_data @> '{"closed_on":"2025-03-31","accrued_kopeks":18000,"paid_kopeks":null,"balance_kopeks":null}'
     and visit->'movements'='[]','visit accrual is known, future or unrecorded payout does not become zero or debt');
+  perform pg_temp.report_check(visit->'act' @> '{"status":"unknown","receipt_id":null,"received_on":null,"payment_after_period":true}'
+    and pg_temp.report_pick(march->'acts','order_id',pg_temp.report_id(2)::text)
+      @> '{"status":"unpaid","transfer_kopeks":null,"payment_after_period":true}',
+    'March preserves each prior act mark, before the April receipt');
+  perform pg_temp.report_check(public.garage_journal_preview('cash_replace',jsonb_build_object(
+    'id',pg_temp.report_id(33),'kind','mechanic','moved_on','2025-04-03','amount_kopeks',1500,
+    'method','cash','order_id',pg_temp.report_id(7),'custom',true,'mechanic_id',pg_temp.report_actor(2),
+    'confirmed_from_source',false))#>'{impact,balances,0}'
+    @> '{"period_start":"2025-04-01","prior":"4000","next":"3500"}','April preview excludes May disbursement');
   visit:=public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(1));
   row_data:=pg_temp.report_pick(visit->'visits','mechanic_id',pg_temp.report_actor(2)::text);
   perform pg_temp.report_check(row_data @> '{"accrued_kopeks":18000,"month_accrual":false,
@@ -257,12 +266,12 @@ begin
   perform pg_temp.report_reject(format('select public.garage_journal_apply(%L,%L,%L,%L,%L)',
     'cash_replace',draft,preview->>'token','Изменённая причина',request),'22023');
   history:=public.garage_report_detail('2025-04-01','history',request)->'changes';
-  perform pg_temp.report_check(jsonb_array_length(history)=1 and history->0
+  perform pg_temp.report_check(jsonb_array_length(history)=2 and history->1->>'action'='cash_add' and history->0
     @> jsonb_build_object('action','cash_replace','source_id',pg_temp.report_id(32),'replacement_id',request,
       'reason','Уточнили по квитанции','before_data',jsonb_build_object('amount_kopeks',12000),
       'after_data',jsonb_build_object('amount_kopeks',15000))
     and history->0->>'actor' is not null and history->0->>'occurred_at' is not null,
-    'owner can follow both versions by replacement ID with actor, timestamp and reason');
+    'owner can follow both versions and creation by replacement ID with actor, timestamp and reason');
   person:=pg_temp.report_pick(public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(1))->'visits',
     'mechanic_id',pg_temp.report_actor(2)::text);
   perform pg_temp.report_check(person @> '{"balance_kopeks":"3000","accrued_kopeks":18000,"paid_kopeks":"15000"}'
@@ -275,7 +284,26 @@ begin
   perform pg_temp.report_check(pg_temp.report_pick(point_in_time,'order_id',pg_temp.report_id(7)::text)
     @> '{"paid_kopeks":"3000","month_paid_kopeks":"2000","balance_kopeks":"2000"}',
     'May visit lifetime uses both months of payouts without pulling money from other visits');
+  perform pg_temp.report_check(public.garage_report_detail('2025-06-01','workers')->'workers'
+    @> jsonb_build_array(jsonb_build_object('mechanic_id',pg_temp.report_actor(2))),
+    'a recipient with no payment or closure in June is still reachable by identity');
 end $$;
+
+savepoint history_chain;
+do $$
+declare draft jsonb; history jsonb;
+begin
+  draft:=jsonb_build_object('id',pg_temp.report_id(56),'kind','mechanic','moved_on','2025-04-02',
+    'amount_kopeks',14000,'method','cash','order_id',pg_temp.report_id(1),'custom',false,
+    'mechanic_id',pg_temp.report_actor(2),'confirmed_from_source',false);
+  perform pg_temp.report_post('cash_replace',draft,pg_temp.report_id(57),'Вторая сверка');
+  history:=public.garage_report_detail('2025-04-01','history',pg_temp.report_id(57))->'changes';
+  perform pg_temp.report_check(jsonb_array_length(history)=3 and history->0->>'reason'='Вторая сверка'
+    and history->1->>'reason'='Уточнили по квитанции' and history#>>'{2,after_data,amount_kopeks}'='12000'
+    and public.garage_report_detail('2025-04-01','history',pg_temp.report_id(32))->'changes'=history,
+    'all replacement IDs open the complete chain in reverse chronological order');
+end $$;
+rollback to savepoint history_chain;
 
 do $$
 declare
@@ -387,6 +415,70 @@ begin
       {"action":"result_save","reason":"Подтвердили нулевой расход"},{"action":"payroll_save","reason":"Точная сумма начисления"}]',
     'owner history records all domain corrections through the same audit path');
 end $$;
+
+savepoint shared_cost;
+do $$
+declare
+  charge uuid:=pg_temp.report_id(72);
+  visit uuid;
+  basis jsonb;
+  draft jsonb; out_data jsonb; summary jsonb;
+  saved jsonb:='{"work_date":"2024-10-02","revenue_kopeks":50000,"consumables_kopeks":0,
+    "labor_kopeks":0,"rent_kopeks":15000,"other_kopeks":0,"tint_assigned":false}';
+  expense jsonb:='{"period_start":"2024-10-01","category":"rent","title":"Общая аренда",
+    "source":"Учебный договор","expected_version":0,"amount_kopeks":30000}';
+begin
+  perform pg_temp.report_post('expense_save',expense,charge);
+  for i in 3..7 loop
+    visit:=pg_temp.report_id(i);
+    basis:=public.garage_report_detail('2024-10-01','visit',visit,i=7)->'result';
+    draft:=jsonb_build_object('order_id',visit,'custom',i=7,'expected_version',0,
+      'source_token',basis->>'source_token','result',saved,'rent_id',charge);
+    if i=3 then
+      perform pg_temp.report_reject(format('select public.garage_journal_preview(%L,%L)','result_save',
+        jsonb_set(draft,'{result,work_date}','"2024-11-02"')),'55000');
+    end if;
+    if i>4 then
+      perform pg_temp.report_reject(format('select public.garage_journal_preview(%L,%L)','result_save',draft),'55000');
+      draft:=jsonb_set(draft-'rent_id','{result,rent_kopeks}','0');
+    end if;
+    if i=7 then draft:=jsonb_set(draft,'{result,consumables_kopeks}','null'); end if;
+    out_data:=pg_temp.report_post('result_save',draft,pg_temp.report_id(73+i));
+    summary:=public.garage_report_month('2024-10-01')->'work_summary';
+    perform pg_temp.report_check(out_data#>'{impact,work_by_period,0,after}'=summary,
+      'preview work impact matches saved month');
+    if i=3 then
+      perform pg_temp.report_check(summary @> '{"allocated_kopeks":"15000","additional_kopeks":"15000","result_kopeks":"20000"}',
+        'partial split charges only the remainder at month level');
+      perform pg_temp.report_reject(format('select public.garage_save_order_result(%L,false,1,%L,gen_random_uuid())',
+        visit,saved||'{"rent_kopeks":15001}'),'55000');
+    elsif i=4 then
+      perform pg_temp.report_check(summary @> '{"allocated_kopeks":"30000","additional_kopeks":"0","result_kopeks":"70000"}',
+        'one shared 300 split across two vehicles reduces the work result by 300, not 600');
+    end if;
+  end loop;
+  perform pg_temp.report_check(summary @> '{"visit_count":5,"known_count":4,"result_kopeks":null,"known_kopeks":"170000"}',
+    'one missing material value yields a known subtotal of four visits, not a complete result');
+  perform pg_temp.report_check(jsonb_array_length(public.garage_report_detail('2024-10-01','expense',charge)->'allocations')=2,
+    'every component of a distributed cost is reachable from the charge');
+  perform pg_temp.report_reject(format('select public.garage_journal_preview(%L,%L)','expense_save',
+    expense||jsonb_build_object('id',charge,'expected_version',1,'amount_kopeks',29999)),'55000');
+  perform pg_temp.report_reject(format('select public.garage_journal_preview(%L,%L)','expense_void',
+    jsonb_build_object('id',charge,'expected_version',1)),'55000');
+  draft:=jsonb_set(draft||'{"expected_version":1}','{result,consumables_kopeks}','0');
+  out_data:=pg_temp.report_post('result_save',draft,pg_temp.report_id(83),'Подтвердили ноль');
+  perform pg_temp.report_check(out_data#>>'{impact,work_by_period,0,after,result_kopeks}'='220000',
+    'confirmed zero completes the result without a duplicate charge');
+  visit:=pg_temp.report_id(3);
+  basis:=public.garage_report_detail('2024-10-01','visit',visit)->'result';
+  draft:=jsonb_build_object('order_id',visit,'custom',false,'expected_version',1,
+    'source_token',basis->>'source_token','result',saved,'rent_id',null);
+  out_data:=pg_temp.report_post('result_save',draft,pg_temp.report_id(84),'Это отдельная аренда');
+  perform pg_temp.report_check(out_data#>>'{after,version}'='2'
+    and out_data#>>'{impact,work_by_period,0,after,result_kopeks}'='205000',
+    'a standalone cost with the same numeric amount has its own version and is deducted separately');
+end $$;
+rollback to savepoint shared_cost;
 
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000004';
 select pg_temp.report_reject($q$select public.garage_report_detail('2025-04-01','visit',pg_temp.report_id(7),true)$q$,'42501');

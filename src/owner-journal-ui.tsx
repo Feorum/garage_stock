@@ -50,7 +50,7 @@ export function visitLink(key: Key) {
   return '#orders/' + (key.custom ? 'custom-' : '') + encodeURIComponent(key.order_id);
 }
 
-export function useRead<T>(client: Client, rpc: string, args: Record<string, unknown>, skip = false) {
+export function useRead<T>(client: Client, rpc: string, args: Record<string, unknown>, skip = false, revision = 0) {
   const identity = rpc + JSON.stringify(args);
   const [state,setState] = useState<{ key: string; data?: T; error?: string }>();
   const [retry, setRetry] = useState(0);
@@ -65,7 +65,7 @@ export function useRead<T>(client: Client, rpc: string, args: Record<string, unk
       if (!controller.signal.aborted) setState({key:identity,error:journalError(error)});
     });
     return () => controller.abort();
-  }, [client, identity, skip, retry]);
+  }, [client, identity, skip, retry, revision]);
   const current = !skip && state?.key === identity ? state : null;
   return { data: current?.data, pending: skip?null:current?.error
     ? <p role="alert">{current.error} <button type="button" class="button button-small" onClick={()=>setRetry(x=>x+1)}>Повторить</button></p>
@@ -87,7 +87,9 @@ export function LinkRow({children,value,action,icon:Icon}: {
   </button>;
 }
 export function DateLabel({day}: {day:string}) {
-  return <time dateTime={day} title={formatOrderDay(day)}>{day.slice(8,10)}.{day.slice(5,7)}.{day.slice(2,4)}</time>;
+  return <time dateTime={day} aria-label={formatOrderDay(day)} title={formatOrderDay(day)}>
+    {day.slice(8,10)}.{day.slice(5,7)}
+  </time>;
 }
 export function Empty({children}: {children:ComponentChildren}) {
   return <p class="jr-empty">{children}</p>;

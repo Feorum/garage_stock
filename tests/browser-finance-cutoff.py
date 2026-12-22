@@ -58,7 +58,7 @@ if __name__ == '__main__':
     server, base = smoke.serve(args.directory.resolve())
     try:
         with sync_playwright() as playwright, playwright.chromium.launch(executable_path=args.chromium) as browser:
-            context, page, errors, live = smoke.new_page(browser, {})
+            context, page, errors, live = smoke.new_page(browser, {'legacyFinance': True})
             # Use only the local server; any unexpected external request fails the test.
             def local_only(route):
                 if route.request.url.startswith(base + '/'):
@@ -137,7 +137,7 @@ if __name__ == '__main__':
             # Close the nested tool before commit. The first re-read can only
             # see the old period. Revalidate it again after late confirmation.
             for origin in ['cash-flow', 'act-payments']:
-                context, page, errors, live = smoke.new_page(browser, {})
+                context, page, errors, live = smoke.new_page(browser, {'legacyFinance': True})
                 context.route('**/*', local_only)
                 context.add_init_script(fixture + """
                     globalThis.__garageLateSave = true;
@@ -185,7 +185,7 @@ if __name__ == '__main__':
                 context.close()
 
             # A committed receipt can lose both its reply and the immediately following report read.
-            context, page, errors, live = smoke.new_page(browser, {})
+            context, page, errors, live = smoke.new_page(browser, {'legacyFinance': True})
             context.route('**/*', local_only)
             context.add_init_script(fixture + """
                 const original = globalThis.__garageRpcFixture;

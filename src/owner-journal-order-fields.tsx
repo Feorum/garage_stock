@@ -7,7 +7,7 @@ import {
   amounts, enterAmount, prepareResult, resultDraft, type Amount, type ResultTerms,
 } from './owner-order-results-model';
 import { equalAmounts, hundredths, initialAmounts, title, type PayItem } from './pay-model';
-import { display, sourceDrift, visitKey, type Draft, type Key, type VisitDetail } from './owner-journal-model';
+import { asCents, display, sourceDrift, visitKey, type Draft, type Key, type VisitDetail, type Expense } from './owner-journal-model';
 import { Empty, Pair, useDetail, useRead, type Controls, type Editor } from './owner-journal-ui';
 
 type OrderEditor = Extract<Editor, { type: 'result' | 'film' | 'payroll' | 'custom' | 'legacy' }>;
@@ -76,12 +76,29 @@ function ResultSource({ label, saved, current, action, copy }: {
   </div>;
 }
 
-function ResultForm({ data, terms, preview }: { data: VisitDetail; terms: ResultTerms; preview: Preview }) {
+function ResultForm({ data, terms, preview, charges }: {
+  data: VisitDetail; terms: ResultTerms; preview: Preview; charges: Expense[];
+}) {
   const { order, result } = data;
   const { saved, reference } = result;
   const [draft, setDraft] = useState(() => resultDraft(result));
   const [alternateLabor, setAlternateLabor] = useState('');
   const [filmTermsVersion, setFilmTermsVersion] = useState<number | null>(null);
+  const [links,setLinks] = useState({rent:result.rent_id || '',other:result.other_id || ''});
+  const allocations = (['rent','other'] as const).map(kind=>{
+    const key = kind === 'rent' ? 'rent_kopeks' : 'other_kopeks';
+    const prior = kind === 'rent' ? result.rent_id : result.other_id;
+    const value = hundredths(draft[key]);
+    const options = charges.filter(e=>e.category===kind && e.period_start.slice(0,7)===draft.work_date.slice(0,7)
+      && !e.voided_at && e.amount_kopeks!=null);
+    const selected = options.find(e=>e.id===links[kind]);
+    const available = selected ? BigInt(selected.amount_kopeks!) - (asCents(selected.allocated_kopeks) ?? 0n) +
+      (prior===selected.id ? BigInt(saved?.[key] ?? 0) : 0n) : null;
+    const error = value && options.length && !links[kind] ? 'Уточните, как учитывать расход по заказу.'
+      : links[kind] && links[kind]!=='separate' && !selected ? 'Проверьте месяц общей затраты или выберите отдельный расход.'
+      : selected && (!value || BigInt(value)>available!) ? 'Доля должна быть больше нуля и не превышать доступную сумму.' : '';
+    return {kind, options, value, selected, available, error};
+  });
   const presetFilm = order.custom ? terms.custom_film_kopeks : terms.geely_film_kopeks;
   const tint = saved?.tint_assigned ? saved : terms;
   const drift = sourceDrift(result);
@@ -93,9 +110,11 @@ function ResultForm({ data, terms, preview }: { data: VisitDetail; terms: Result
   function prepare(): Prepared {
     const prepared = prepareResult(draft, saved, terms, filmTermsVersion);
     if ('error' in prepared) return prepared;
+    for (const entry of allocations) if(entry.error) return {error:entry.error};
     return { action: 'result_save', payload: {
       order_id: order.order_id, custom: order.custom, expected_version: prepared.version,
       expected_terms_version: prepared.expectedTerms, source_token: result.source_token, result: prepared.values,
+      rent_id:allocations[0].selected?.id||null,other_id:allocations[1].selected?.id||null,
     } };
   }
   return <JournalForm label="Результат по заказу" preview={preview} prepare={prepare}>
@@ -115,6 +134,19 @@ function ResultForm({ data, terms, preview }: { data: VisitDetail; terms: Result
           setDraft(current => ({ ...current, [key]: value }));
         }} />)}
     </div>
+    {allocations.map(({kind,options,value,available,error})=>(
+      (links[kind] || (value && options.length)) ? <div key={kind}>
+        <label>{kind==='rent'?'Как учитывать аренду':'Как учитывать прочие расходы'}
+          <select name={kind+'_id'} value={links[kind]} onChange={event=>setLinks({...links,[kind]:event.currentTarget.value})}>
+            <option value="">Выберите основание</option>
+            <option value="separate">Отдельный расход по этому заказу</option>
+            {options.map(item=><option key={item.id} value={item.id}>Доля · {item.title} · {display(item.amount_kopeks)}</option>)}
+          </select>
+        </label>
+        {available!=null&&<p class="jr-note">Доступно {display(available)}. Эта доля уже входит в общую затрату за месяц.</p>}
+        {error&&links[kind]&&<p class="jr-warning">{error}</p>}
+      </div> : null
+    ))}
     {tint.tint_kopeks != null && <div>
       <label>
         <input type="checkbox" name="tint_assigned" checked={draft.tint_assigned}
@@ -158,8 +190,9 @@ function ResultForm({ data, terms, preview }: { data: VisitDetail; terms: Result
 function ResultFields({ ctrl, visit, preview }: { ctrl: Controls; visit: Key; preview: Preview }) {
   const detail = useDetail<VisitDetail>(ctrl, 'visit', visit.order_id, visit.custom);
   const terms = useRead<ResultTerms>(ctrl.client, 'garage_order_result_terms', {});
-  if (!detail.data || !terms.data) return <>{detail.pending || terms.pending}</>;
-  return <ResultForm data={detail.data} terms={terms.data} preview={preview} />;
+  const charges = useDetail<{expenses:Expense[]}>(ctrl,'charges');
+  if (!detail.data || !terms.data || !charges.data) return <>{detail.pending || terms.pending || charges.pending}</>;
+  return <ResultForm data={detail.data} terms={terms.data} charges={charges.data.expenses} preview={preview} />;
 }
 
 type FilmMode = 'order' | 'works';

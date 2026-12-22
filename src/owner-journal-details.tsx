@@ -125,6 +125,29 @@ function AmountDue({share:s}: {share:Share}) {
   const balance=asCents(s.balance_kopeks);
   return <span class="jr-balance">{statementLabel(s)}{balance!=null&&balance!==0n&&<> · {money(balance<0n?-balance:balance)}</>}</span>;
 }
+function WorkerDirectory({ctrl,data}: {ctrl:Controls;data:Journal}) {
+  const [query,setQuery]=useState('');
+  const {pending,data:roster}=useDetail<{workers:Pick<Worker,'name'|'mechanic_id'>[]}>(ctrl,'workers');
+  const period=new Map(data.staff.map(w=>[w.mechanic_id,w]));
+  const matches=(w:Worker)=>w.name.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'));
+  const other=(roster?.workers||[]).filter(w=>!period.has(w.mechanic_id)).map(w=>({...w,
+    accrued_kopeks:null,paid_kopeks:null,missing:0,undated:0,accrual_count:0})).filter(matches);
+  return <>
+    <input type="search" aria-label="Найти механика" placeholder="Имя механика" value={query} onInput={e=>setQuery(e.currentTarget.value)}/>
+    <h3>{monthLabel(ctrl.month)} · BYN</h3>
+    <WorkerList staff={data.staff.filter(matches)} open={ctrl.open}/>
+    <p class="jr-note">Месяц начисления определяется датой закрытия, месяц выплаты — датой выдачи. Откройте имя, чтобы проверить остаток конкретного визита.</p>
+    {pending}
+    {!!other.length&&<>
+      <h3>Без операций за месяц</h3>
+      <p class="jr-note">Остатки за прежние визиты доступны в расчёте каждого механика.</p>
+      {other.map(worker=><LinkRow key={worker.mechanic_id} action={()=>ctrl.open({kind:'worker',worker})}>
+        <ExecutorMarker name={worker.name} id={worker.mechanic_id}/>
+      </LinkRow>)}
+    </>}
+    <a href="#pay" class="jr-action" onClick={ctrl.close}>Распределение оплаты <ArrowUpRight size={15}/></a>
+  </>;
+}
 function WorkerDetails({ctrl,worker}: {ctrl:Controls;worker:Worker}) {
   const {data,pending}=useDetail<Detail>(ctrl,'worker',worker.mechanic_id);
   if(!data)return <>{pending}</>;
@@ -200,7 +223,8 @@ function VisitPanel({ctrl,visit}: {ctrl:Controls;visit:Key}) {
       <Pair label={formatOrderDay(act.act_date)}>{display(act.amount_kopeks,'Сумма неизвестна')}</Pair>
       <p class="jr-note"><LockKeyhole size={13} aria-hidden="true"/> Сумма зафиксирована при выдаче.</p>
       <Pair label="Способ">{paymentChannels[act.channel]}</Pair>
-      {act.receipt_id?<><p>Поступление ALFORT · {display(act.transfer_kopeks)} · {formatOrderDay(act.received_on)}</p>
+      {act.payment_after_period?<p class="jr-note">Показана отметка на конец месяца. Позже поступил связанный платёж. Для сверки откройте месяц поступления.</p>
+        :act.receipt_id?<><p>Поступление ALFORT · {display(act.transfer_kopeks)} · {formatOrderDay(act.received_on)}</p>
         <small>Доля акта · {display(act.amount_kopeks)}. Для изменения откройте весь платёж.</small></>
         :<button type="button" class="jr-action" disabled={!ctrl.online} onClick={()=>ctrl.edit({type:'act',act})}>Изменить отметку</button>}
     </div>}
@@ -287,9 +311,15 @@ function ExpenseDetail({ctrl,id}: {ctrl:Controls;id:string}) {
     <p class="jr-note">{e.source}</p>
     <div class="jr-paper">
       <Pair label="Начислено">{display(e.amount_kopeks,'Не указано')}</Pair>
+      {data.allocations.length>0&&<Pair label="Из них учтено в заказах">{display(e.allocated_kopeks)}</Pair>}
       <Pair label={'Уплачено по '+formatOrderDay(ctrl.report?.as_of)}>{display(e.paid_kopeks,'Нет платежей')}</Pair>
       <Pair label={balance!==null&&balance<0n?'Переплата':'Остаток'} strong>{balance==null?'Требует сверки':money(balance<0n?-balance:balance)}</Pair>
     </div>
+    {data.allocations.length>0&&<>
+      <h3>Распределено по заказам</h3>
+      {data.allocations.map(item=><LinkRow key={visitKey(item)} action={()=>ctrl.open({kind:'visit',visit:item})}
+        value={display(item.amount_kopeks)}>{item.vehicle} · {formatOrderDay(item.work_date)}</LinkRow>)}
+    </>}
     {e.voided_at?<p class="notice">Начисление отменено.</p>:<>
       {!e.payments_complete&&<p class="jr-note">Для расчёта остатка откройте начисление и подтвердите полноту привязанных платежей.</p>}
       <div class="jr-buttons">
@@ -300,7 +330,8 @@ function ExpenseDetail({ctrl,id}: {ctrl:Controls;id:string}) {
     </>}
     <h3>Платежи</h3><FlowList rows={data.movements} open={ctrl.open}/>
     <RecordHistory id={id} open={ctrl.open}/>
-    {!e.voided_at&&(hasPayments?<p class="jr-note">Чтобы отменить начисление, сначала проверьте и отмените или перенесите его платежи.</p>
+    {!e.voided_at&&(data.allocations.length>0?<p class="jr-note">Для отмены сначала снимите распределение в расчётах заказов.</p>
+      :hasPayments?<p class="jr-note">Чтобы отменить начисление, сначала проверьте и отмените или перенесите его платежи.</p>
       :<button class="button jr-danger" type="button" disabled={!ctrl.online} onClick={()=>ctrl.edit({type:'void',row:e})}>Отменить начисление</button>)}
   </>;
 }
@@ -338,12 +369,7 @@ export function JournalDetails({panel,...ctrl}: Controls & {panel:Panel}) {
   if(panel.kind==='acts')return <Acts ctrl={ctrl} initial={panel.status}/>;
   if(!ctrl.report)return <p role="status">Обновляем сводку…</p>;
   switch(panel.kind){
-    case 'workers':return <>
-      <h3>{monthLabel(ctrl.month)} · BYN</h3>
-      <WorkerList staff={ctrl.report.staff} open={ctrl.open}/>
-      <p class="jr-note">Начисления сгруппированы по дате закрытия, выплаты по дате выдачи. Откройте имя, чтобы проверить остаток конкретного визита.</p>
-      <a href="#pay" class="jr-action" onClick={ctrl.close}>Распределение оплаты <ArrowUpRight size={15}/></a>
-    </>;
+    case 'workers':return <WorkerDirectory ctrl={ctrl} data={ctrl.report}/>;
     case 'create':return <Create edit={ctrl.edit}/>;
     case 'results':return <JournalResults ctrl={ctrl} data={ctrl.report}/>;
     case 'expenses':return <Expenses ctrl={ctrl} data={ctrl.report} category={panel.category}/>;

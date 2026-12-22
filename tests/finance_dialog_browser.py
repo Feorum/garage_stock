@@ -19,7 +19,7 @@ def report_tools_link(page):
 
 def exercise_parallel_drafts(browser, base, smoke, fixture):
     for tool, reject in [('act-payments', False), ('act-payments', True), ('cash-flow', False)]:
-        context, page, errors, live = smoke.new_page(browser, {})
+        context, page, errors, live = smoke.new_page(browser, {'legacyFinance': True})
         try:
             page.set_default_timeout(6000)
             page.route('**/*', lambda route: route.fallback() if route.request.url.startswith(base + '/') else route.abort())

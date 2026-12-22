@@ -276,6 +276,9 @@ export function createClient() {
       }
     }
     if (!session && !(fixture.allowLateRpcResponse && authenticatedAtRequest)) return errorResult('Sign in to continue.', '42501');
+    if (name==='garage_report_month' && fixture.legacyFinance) {
+      return errorResult('Pre-journal schema', 'PGRST202');
+    }
     if (globalThis.__garageRpcFixture) return globalThis.__garageRpcFixture(name, args);
     if (name === 'garage_submit_work' && fixture.invalidHandoffReplies?.length) {
       return { data: fixture.invalidHandoffReplies.shift(), error: null };

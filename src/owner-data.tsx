@@ -199,15 +199,19 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   // A financial dialog can close while its RPC is still pending. Notify just
   // the visible book in this workspace, without sharing any amounts or IDs.
   const financeChanges = new EventTarget();
+  // Keep the entry point fixed for the lifetime of this authorized profile.
+  // An old open client can finish its pending request across a schema upgrade.
+  const journalMode: { current?: 'legacy' | 'journal' } = {};
   const cashSubmission = createCashSubmission(client, signal);
   const receiptSubmission = createReceiptSubmission(client, signal, () => financeChanges.dispatchEvent(new Event('receipts')));
-  const journalSubmission = createJournalSubmission(client, signal, () => {
+  const journalSubmission = createJournalSubmission(client, signal, denied => {
+    if(denied)financeChanges.dispatchEvent(new Event('journal-denied'));
     financeChanges.dispatchEvent(new Event('journal'));
     financeChanges.dispatchEvent(new Event('receipts'));
     financeChanges.dispatchEvent(new Event('payment'));
     orderChanged();
   });
-  return { cashSubmission, receiptSubmission, journalSubmission, financeChanges, orders, intakes, mirror, watchMirror,
+  return { cashSubmission, receiptSubmission, journalSubmission, journalMode, financeChanges, orders, intakes, mirror, watchMirror,
     custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, latestLedgerRevision, invalidateLedgerBook, preload,
     refreshTools, refreshBoard, orderChanged };
 }

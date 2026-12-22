@@ -6,7 +6,8 @@ import { paymentChannels, paymentStatuses } from './act-payment-model.js';
 import { useOwnerData } from './owner-data';
 import { date, money } from './pay-model';
 import { formatOrderDay } from './order-calendar';
-import { fetchDetail, inspectChange, journalError } from './owner-journal-data';
+import { conflictEntry, fetchDetail, inspectChange, journalError } from './owner-journal-data';
+import { compareDraft, type Conflict } from './owner-journal-conflict';
 import { actionLabels, asCents, display, journalKinds, monthLabel, type Audit, type Change, type Draft,
   type HistoricData, type Preview } from './owner-journal-model';
 import { Empty, Pair, methods, type Controls } from './owner-journal-ui';
@@ -33,6 +34,7 @@ function recordText(row: HistoricData) {
     row.method&&badge(row.method),row.channel&&paymentChannels[row.channel as keyof typeof paymentChannels],
     row.status&&paymentStatuses[row.status as keyof typeof paymentStatuses],
     row.note,row.tint_payee,row.field&&badge(row.field),
+    row.rent_title?'Доля аренды · '+row.rent_title:null,row.other_title?'Доля расхода · '+row.other_title:null,
   ].filter(x=>typeof x==='string'&&x).map(String);
   for(const [key,title] of Object.entries(values)){
     if(key in row&&!(key==='amount_kopeks'&&row.kind==='mechanic_unpaid')){
@@ -41,7 +43,7 @@ function recordText(row: HistoricData) {
   }
   if('payments_complete' in row)lines.push(row.payments_complete?'Платежи сверены':'Нужна сверка платежей');
   if(Array.isArray(row.lines))for(const item of row.lines) {
-    if(item.number)lines.push('№ '+item.number+' · '+display(item.amount_kopeks));
+    if(item.number)lines.push('№ '+item.number+' · '+display(item.amount_kopeks)+(item.status?' · '+badge(item.status):''));
     else if(row.mode==='works')lines.push(item.name+' · '+display(item.amount_kopeks,'Не указано'));
   }
   if(Array.isArray(row.shares))for(const share of row.shares)lines.push(share.name+' · '+display(share.kopeks));
@@ -67,7 +69,7 @@ export function Changes({preview,action}: {preview: Preview;action:Draft['action
         <Pair label="Изменение денег">{display(m.net_before_kopeks)} → {display(m.net_after_kopeks)}</Pair>
       </div>)}
       {effect.balances?.map((b,i)=><div class="jr-effect" key={i}>
-        <b>{b.name} · {b.vehicle}</b>
+        <b>{b.name} · {b.vehicle} · {monthLabel(b.period_start)}</b>
         <Pair label="Начислено">{display(b.accrued)}</Pair>
         <Pair label="Остаток">{balance(b.prior)} → {balance(b.next)}</Pair>
       </div>)}
@@ -78,6 +80,14 @@ export function Changes({preview,action}: {preview: Preview;action:Draft['action
     {effect.expenses.map((e,i)=><Pair key={i} label={String(e.after?.title || e.before?.title)}>
       {display(e.before?.paid_kopeks)} → {display(e.after?.paid_kopeks)}
     </Pair>)}
+    {effect.work_by_period?.map(({before,after})=><div class="jr-paper" key={after.period_start}>
+      <h4>Результат работ · {monthLabel(after.period_start)}</h4>
+      <Pair label="Итог месяца">{display(before.result_kopeks,'Неполные данные')} → {display(after.result_kopeks,'Неполные данные')}</Pair>
+      {after.result_kopeks===null&&<Pair label={'Известно по заказам · '+after.known_count+' из '+after.visit_count}>
+        {display(after.known_kopeks)}</Pair>}
+      {(after.allocated_kopeks!=='0'||before.allocated_kopeks!=='0')&&
+        <Pair label="Из общих затрат уже в заказах">{display(before.allocated_kopeks)} → {display(after.allocated_kopeks)}</Pair>}
+    </div>)}
     {action==='act_mark'&&<p class="jr-note">Отметка не создаёт поступления. Сумма выданного акта не меняется.</p>}
     {action.startsWith('expense_')&&<p class="jr-note">Изменится начисление за период. Платежи сохраняются.</p>}
     {['payroll_save','legacy_pay','custom_pay','film_save'].includes(action)&&
@@ -112,44 +122,70 @@ export function ReviewChange({ctrl,children}: {
   const [checking,setChecking]=useState(false);
   const [checked,setChecked]=useState<{draft:Draft;view:Preview}>();
   const [error,setError]=useState('');
-  const [conflict,setConflict]=useState('');
+  const [conflict,setConflict]=useState<Conflict>();
   const abort=useRef<AbortController>();
   const focus=useRef<HTMLElement>(null);
   const guard=useRef(false);
+  const compared=useRef<string>();
   useEffect(()=>()=>abort.current?.abort(),[]);
   useEffect(()=>{
-    if(checked||error||state?.status==='rejected')focus.current?.focus();
-  },[checked,error,state?.status]);
+    if(checked||error||conflict||state?.status==='rejected')focus.current?.focus();
+  },[checked,error,conflict,state?.status]);
+  useEffect(()=>{
+    if(state?.status!=='rejected'||state.code!=='40001'||state.input.p_request_id===compared.current||!checked)return;
+    compared.current=state.input.p_request_id;
+    cmd.clear();
+    void compare(checked.draft,state.current||null,checked.view.after);
+  },[state,checked]);
+  async function compare(draft:Draft,latest:HistoricData,proposed:HistoricData){
+    const ctl=new AbortController();abort.current=ctl;
+    setChecking(true);setError('');setChecked(undefined);
+    ctrl.refresh();
+    try {
+      const current=await compareDraft(ctrl.client,ctrl.month,draft,ctl.signal,latest,proposed);
+      if(!ctl.signal.aborted)setConflict(current);
+    }catch(error){
+      if(ctl.signal.aborted)return;
+      if((error as {code?:string})?.code==='42501') {ctrl.close();ctrl.refresh();return;}
+      setConflict({draft,current:latest,proposed:proposed||draft.payload});
+      setError(journalError(error));
+    }finally{if(!ctl.signal.aborted)setChecking(false);}
+  }
   async function review(draft:Draft) {
     if (!ctrl.online||guard.current||cmd.get())return;
-    setError('');setConflict('');guard.current=true;setChecking(true);
+    setError('');setConflict(undefined);guard.current=true;setChecking(true);
     const ctl=new AbortController();abort.current=ctl;
     try {
       const view=await inspectChange(ctrl.client,draft,ctl.signal);
       if(!ctl.signal.aborted)setChecked({draft,view});
     } catch (reason) {
       if(ctl.signal.aborted)return;
-      setError(journalError(reason));
-      const failure=reason as {code?:string;details?:string};
-      if(failure.code==='40001'){
-        try {
-          const latest=JSON.parse(failure.details||'{}').current;
-          if(latest)setConflict(recordText(latest));
-        } catch { /* The server can return a plain-text domain conflict. */ }
-        ctrl.refresh();
-      }
+      const code=(reason as {code?:string}).code;
+      if(code==='40001')await compare(draft,conflictEntry(reason),null);
+      else if(code==='42501'){ctrl.close();ctrl.refresh();}
+      else setError(journalError(reason));
     } finally { if(!ctl.signal.aborted){guard.current=false;setChecking(false)} }
   }
-  function reset() {setChecked(undefined);setError('');setConflict('');}
+  function reset() {setChecked(undefined);setError('');setConflict(undefined);}
   const disabled=!!state||!ctrl.online||checking;
   return <>
-    <fieldset hidden={!!checked} disabled={disabled||!!checked} class="jr-edit-fields">
+    <fieldset hidden={!!checked||!!conflict} disabled={disabled||!!checked||!!conflict} class="jr-edit-fields">
       {children(draft=>void review(draft))}
     </fieldset>
     {checking&&<p role="status">Проверяем данные…</p>}
     <section ref={focus} tabIndex={-1} class="jr-checkpoint">
       {error&&<p role="alert" class="jr-error">{error}</p>}
-      {conflict&&<p class="jr-paper">Сейчас · {conflict}</p>}
+      {conflict&&<div class="jr-changes">
+        <p role="alert" class="jr-warning">Данные изменились в другом окне. Ваш черновик сохранён в этой форме.</p>
+        <ChangeCard label="Текущая запись" entry={conflict.current}/>
+        <ChangeCard label="Ваш черновик" entry={conflict.proposed}/>
+        {!conflict.next&&<p>Проверьте основание и участников. Для другого состава откройте запись заново.</p>}
+        <div class="jr-buttons">
+          <button type="button" class="button" onClick={reset}>К черновику</button>
+          {conflict.next&&<button type="button" class="button button-primary" disabled={disabled}
+            onClick={()=>void review(conflict.next!)}>Сверить заново</button>}
+        </div>
+      </div>}
       <SubmissionNotice reset={reset}/>
       {checked&&<>
         <Changes preview={checked.view} action={checked.draft.action}/>

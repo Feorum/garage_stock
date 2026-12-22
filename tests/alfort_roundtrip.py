@@ -169,11 +169,15 @@ def exercise_roundtrip(db, directory=None, chromium=None):
               insert into garage_act.template_parts(part_index,data_base64) values(0,:'template')
               on conflict(part_index) do update set data_base64=excluded.data_base64;''', {'template':encoded})
     meta = db.rpc(owner,'garage_act_get',p_order_id=removed_id)
+    # The current issue operation freezes both the task prices and the register's original total.
+    frozen_quote = {'agreed_total_kopeks': None, 'listed': {priced:15000}, 'allocated': {priced:15000}}
     issued = db.rpc(owner,'garage_act_save',p_order_id=removed_id,p_number=meta['suggested_number'],
                     p_contract_number=meta['contract_number'],p_contract_date=meta['contract_date'],
                     p_act_date=meta['act_date'],p_vin=old[4],p_expected_version=0,
-                    p_expected_order_version=order(owner,removed_id)['version'],p_expected_amounts={priced:15000})
-    assert issued['number']
+                    p_expected_order_version=order(owner,removed_id)['version'],
+                    p_expected_amounts={'mode':'grouped','quote':frozen_quote})
+    assert issued['number'] and issued['pricing_snapshot']==frozen_quote
+    assert next(row for row in db.rpc(owner,'garage_act_payments') if row['order_id']==removed_id)['amount_kopeks']==15000
     assert int(db.sql("select count(*) from garage_payroll.revisions where order_id=:'oid'",{'oid':removed_id}))>0
     def financial_history():
         return [db.sql(f"select md5(coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text)::text,'')) from {table} t")
@@ -197,6 +201,12 @@ def exercise_roundtrip(db, directory=None, chromium=None):
     assert read(20)['alfort_commands']==[]
     assert db.rpc(owner,'garage_act_get',p_order_id=removed_id)['number']==issued['number']
     if directory:
+        rates = db.rpc(owner,'garage_order_financials',p_order_id=removed_id)
+        current_price = next(task for task in rates['tasks'] if task['task_id']==priced)
+        db.rpc(owner,'garage_save_task_pricing',p_task_id=priced,p_expected_version=current_price['private_version'],
+               p_override_kopeks=19000,p_private_comment='synthetic price after issue',p_request_id=str(uuid4()))
+        rates = db.rpc(owner,'garage_order_financials',p_order_id=removed_id)
+        assert next(task for task in rates['tasks'] if task['task_id']==priced)['effective_kopeks']==19000
         browser_step(db,directory,chromium,'download',removed_id)
         browser_step(db,directory,chromium,'delete',removed_id)
     else:
@@ -206,6 +216,7 @@ def exercise_roundtrip(db, directory=None, chromium=None):
     read(22)
     assert financial_history()==prior
     assert db.sql("select number from garage_act.documents where order_id=:'oid'",{'oid':removed_id})==issued['number']
+    assert db.sql("select amount_kopeks from garage_act.issued_amounts where order_id=:'oid'",{'oid':removed_id})=='15000'
     assert sum(x['state']=='removed' for x in mirror())==1
     assert db.sql("select count(*) from garage_task_completions where order_id=:'oid'",{'oid':removed_id})=='3'
     db.rpc(owner,'garage_rollback_alfort_cutover',p_source_id=source)
@@ -399,6 +410,7 @@ def browser_step(db, directory, chromium, step, oid=None):
                 expect(card.locator(f'[data-task-id] [data-mechanic-id="{team.B}"]')).to_be_visible()
             elif step=='close':
                 review=db.rpc(actor,'garage_review_snapshot',p_order_id=oid)
+                page.get_by_role('button',name='Сверить и закрыть',exact=True).click()
                 if review['requires_acknowledgement']:
                     page.get_by_label('Закрыть заказ с неуказанными').check()
                 close=page.get_by_role('button',name='Закрыть заказ',exact=True)
@@ -408,14 +420,17 @@ def browser_step(db, directory, chromium, step, oid=None):
             elif step=='download':
                 number = db.rpc(actor,'garage_act_get',p_order_id=oid)['number']
                 page.get_by_role('button',name='Документы',exact=True).click()
+                expect(page.locator('.act-preview-total strong')).to_have_text('150,00 BYN')
                 with page.expect_download() as download:
                     page.get_by_role('button',name='Скачать Word',exact=True).click()
                 with ZipFile(download.value.path()) as doc:
                     text = ''.join(ET.fromstring(doc.read('word/document.xml')).itertext())
                     assert number in text and 'TEST0000000000004' in text
+                    assert '150,00 BYN' in text and '190,00 BYN' not in text
                     assert 'Подготовка' not in text and 'Загрев' not in text
             elif step=='delete':
                 page.once('dialog',lambda dialog:dialog.accept())
+                page.get_by_text('Другие действия',exact=True).click()
                 page.get_by_role('button',name='Удалить заказ',exact=True).click()
                 expect(page.locator('[data-alfort-state="removed"]')).to_have_count(1)
             elif step=='removed':

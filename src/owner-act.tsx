@@ -10,7 +10,7 @@ import { read, type Money, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
 import { actVehicleName } from './vehicle-models';
 import type { GarageClient } from './shift-model';
-import { actPreview, actQuote, downloadAct, fieldsFrom, templateBytes, type ActRecord, type ActFields } from './owner-act-model';
+import { actPreview, actQuote, downloadAct, fieldsFrom, issueSnapshotAmount, templateBytes, type ActRecord, type ActFields } from './owner-act-model';
 import './owner-act.css';
 
 interface Props {
@@ -22,6 +22,10 @@ interface Props {
   close(message?: string): void;
 }
 
+type ActRegister =
+  | { state: 'loading' | 'unavailable' | 'failed' }
+  | { state: 'ready'; payment: ActPayment };
+
 export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, close }: Props) {
   const [record, setRecord] = useState<ActRecord | null>(null);
   const [fields, setFields] = useState<ActFields | null>(null);
@@ -29,8 +33,7 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
   const [message, setMessage] = useState('');
   const [retryReason, setRetryReason] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [payment, setPayment] = useState<ActPayment | null>(null);
-  const [paymentFailed, setPaymentFailed] = useState(false);
+  const [register, setRegister] = useState<ActRegister>({ state: 'loading' });
   const { financeChanges } = useOwnerData();
   const issued = !!record?.number;
   useEffect(() => {
@@ -42,11 +45,12 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
       try {
         const rows = await read<ActPayment[]>(client, 'garage_act_payments');
         if (active && current === generation) {
-          setPayment(rows.find(row => row.order_id === order.id && row.number === record?.number) || null);
-          setPaymentFailed(false);
+          const payment = rows.find(row => row.order_id === order.id && row.number === record?.number);
+          setRegister(payment ? { state: 'ready', payment } : { state: 'unavailable' });
         }
       } catch {
-        if (active && current === generation) { setPayment(null); setPaymentFailed(true); }
+        if (active && current === generation) setRegister(previous => previous.state === 'ready'
+          ? previous : { state: 'failed' });
       }
     }
     financeChanges.addEventListener('payment', update);
@@ -106,14 +110,15 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     if (!issued || detailsOpen) firstField.current?.focus({ preventScroll: true });
   }, [record, issued, detailsOpen]);
 
-  const { quote, layout, agreed, jobs, groups, unpriced, totalKopeks, inconsistent } = actPreview(order, record, price);
+  const { quote, layout, agreed, jobs, groups, unpriced, totalKopeks, inconsistent } = actPreview(order, record, issued ? null : price);
+  const payment = register.state === 'ready' ? register.payment : null;
+  const frozenKopeks = register.state === 'loading' ? null : payment ? payment.amount_kopeks : issueSnapshotAmount(record);
+  const verifiedIssuedTotal = issued && frozenKopeks !== null && frozenKopeks === totalKopeks;
   const month = fields?.actDate.slice(5, 7) || '';
   const serial = fields?.number.split('/')[0] ?? '';
   const mismatch = Boolean(record?.number && record.number.split('/')[1] !== month);
-  const verifiedIssuedTotal = !issued || (payment?.amount_kopeks == null
-    ? !!record?.pricing_snapshot
-    : payment.amount_kopeks === totalKopeks);
-  const canDownload = Boolean(price && quote && totalKopeks !== null && !inconsistent && !mismatch && verifiedIssuedTotal);
+  const canDownload = Boolean(quote && totalKopeks !== null && !inconsistent && !mismatch &&
+    (issued ? verifiedIssuedTotal : price));
 
   function field(key: keyof ActFields, value: string) {
     setFields(current => current && { ...current, [key]: value });
@@ -128,15 +133,14 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
     setMessage('');
     let phase: 'prices' | 'document' | 'save' = 'prices';
     try {
-      const latest = await refreshPrice();
+      const latest = issued ? null : await refreshPrice();
       if (!alive.current) return;
       const freshQuote = actQuote(order, record, latest);
       if (!freshQuote || orderVersion.current !== order.version || JSON.stringify(quote) !== JSON.stringify(freshQuote)) {
         setMessage('Состав работ или цены изменились. Проверьте заказ и скачайте акт ещё раз.');
         return;
       }
-      const expectedAmounts = layout === 'grouped' || latest.commercial || record.pricing_snapshot
-        ? { mode: layout, quote: freshQuote } : freshQuote.allocated;
+      const expectedAmounts = { mode: layout, quote: freshQuote };
       const data = { ...fields, number: record.number || serial + '/' + month,
         contractNumber: fields.contractNumber.trim(), vin: fields.vin.trim(), vehicle: actVehicleName(order.vehicle, order.vehicle_group_code),
         jobs, mode: layout, agreedTotal: agreed };
@@ -210,16 +214,16 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
         </div>}
         {jobs.length > 0 && <ul class="act-work-list" aria-label="Работы в акте" role="list">
           {groups.map(group => <li key={group.label}><span>{group.label}</span>
-            {(layout === 'grouped' || layout === 'weighted') && group.kopeks != null && (!issued || record.pricing_snapshot)
+            {(layout === 'grouped' || layout === 'weighted') && group.kopeks != null && (!issued || verifiedIssuedTotal)
               && <strong>{money(group.kopeks)}</strong>}
           </li>)}
         </ul>}
         {mismatch && <p role="alert">Месяц даты должен совпадать с месяцем сохранённого номера акта.</p>}
-        {unpriced.length > 0 && <p role="alert">В разделе «Цены» укажите цену для клиента: {unpriced.map(job => job.name).join(', ')}.</p>}
-        {inconsistent && <p role="alert">Суммы выполненных работ не совпадают с итогом заказа. Проверьте цены в разделе «Цены».</p>}
-        {!jobs.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
-        {issued ? <p class="act-preview-total">Сумма при выдаче <strong>{payment?.amount_kopeks != null
-          ? money(payment.amount_kopeks) : record.pricing_snapshot && totalKopeks !== null ? money(totalKopeks) : 'Неизвестна'}</strong></p>
+        {!issued && unpriced.length > 0 && <p role="alert">В разделе «Цены» укажите цену для клиента: {unpriced.map(job => job.name).join(', ')}.</p>}
+        {!issued && inconsistent && <p role="alert">Суммы выполненных работ не совпадают с итогом заказа. Проверьте цены в разделе «Цены».</p>}
+        {!issued && !jobs.length && <p role="status">{price ? 'В заказе нет выполненных работ.' : 'Ожидаем цены работ.'}</p>}
+        {issued ? <p class="act-preview-total">Сумма при выдаче <strong>{register.state === 'loading' ? 'Проверяем…'
+          : frozenKopeks !== null ? money(frozenKopeks) : payment ? 'Неизвестна' : 'Недоступна'}</strong></p>
           : totalKopeks !== null && <p class="act-preview-total">Итого по акту <strong>{money(totalKopeks)}</strong></p>}
       </fieldset>
     </>}
@@ -242,13 +246,15 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
         <div><dt>Отметка</dt><dd><Status tone={payment.status === 'paid' ? 'ready' : 'neutral'}
           icon={payment.status === 'paid' ? CircleCheck : undefined}>{paymentStatuses[payment.status]}</Status></dd></div>
         <div><dt>Способ</dt><dd>{paymentChannels[payment.channel]}</dd></div>
-      </dl> : <p>{paymentFailed ? 'Не удалось загрузить отметку об оплате.' : 'Отметка об оплате недоступна.'}</p>}
+      </dl> : <p>{register.state === 'loading' ? 'Загружаем отметку об оплате…'
+        : register.state === 'failed' ? 'Не удалось загрузить отметку об оплате.' : 'Отметка об оплате недоступна.'}</p>}
       <a class="visit-text-action" href={scopedReport(order.id)}>Показать в отчёте <ArrowUpRight size={15} aria-hidden="true" /></a>
     </section>}
-    {issued && <p class="act-frozen-note">
+    {issued && register.state !== 'loading' && <p class="act-frozen-note">
       <LockKeyhole size={17} aria-hidden="true" />{verifiedIssuedTotal
         ? 'Номер и сумма акта сохранены при выдаче. Исправление реквизитов их не меняет.'
-        : 'Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.'}
+        : frozenKopeks === null ? 'Не удалось подтвердить сумму при выдаче. Скачивание Word недоступно.'
+        : 'Не удалось сверить сохранённые цены с суммой при выдаче. Скачивание Word недоступно.'}
     </p>}
   </aside>
   </div>;

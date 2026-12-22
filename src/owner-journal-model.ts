@@ -20,7 +20,7 @@ export type Entry = Omit<CashMovement,'kind'> & Cursor & {
   expense_title: string | null; mechanic_id: string | null; act_number: string | null;
   vin_suffix: string | null; confirmed_from_source: boolean; lines: BankLine[] | null;
 };
-export type Act = ActPayment & { vin_suffix: string | null; receipt_id: string | null; received_on: string | null; transfer_kopeks: number | null };
+export type Act = ActPayment & { vin_suffix: string | null; receipt_id: string | null; received_on: string | null; transfer_kopeks: number | null; payment_after_period?: boolean };
 export type Worker = {
   mechanic_id: string; name: string; accrual_count: number; missing: number; undated: number;
   accrued_kopeks: string | null; paid_kopeks: string | null;
@@ -35,21 +35,30 @@ export type Expense = {
   id: string; period_start: string; category: Category; title: string; source: string;
   amount_kopeks: number | null; paid_kopeks: string | null; month_paid_kopeks: string | null;
   balance_kopeks: string | null; payments_complete: boolean; version: number; voided_at: string | null;
+  allocated_kopeks: string;
 };
 export type Visit = Key & { vehicle: string; vin_suffix: string | null; closed_on: string | null };
 export type Detail = { visits: Share[]; movements: Entry[] };
 export type VisitDetail = Detail & {
   order: Visit & { status: string; archived: boolean; standalone?: NamedAmount[]; allocations?: NamedAmount[] };
   act: Act | null;
-  result: ResultDetail & { source_token: string };
+  result: ResultDetail & { source_token: string; confirmed_reference?: ResultDetail['reference'];
+    rent_id?: string | null; other_id?: string | null };
 };
 export type NamedAmount = { name: string; kopeks: number };
-export type ChargeDetail = { expense: Expense; movements: Entry[] };
+export type ChargeDetail = { expense: Expense; movements: Entry[];
+  allocations: (Key & { vehicle: string; amount_kopeks: number; work_date: string })[] };
+export type WorkSummary = {
+  period_start: string; known_count: number; visit_count: number; missing_charges: number;
+  known_kopeks: string | null; charges_kopeks: string; allocated_kopeks: string;
+  additional_kopeks: string; result_kopeks: string | null;
+};
 export type Totals = { received: string; spent: string; count: number };
 export type Journal = {
   snapshot: string; month: string; as_of: string; next: Cursor | null;
   rows: Entry[]; totals: Totals; selection: Totals; staff: Worker[]; acts: Act[];
   results: (MonthRow & { vin_suffix: string | null })[]; expenses: Expense[]; pending: Visit[];
+  work_summary?: WorkSummary;
 };
 export type HistoricData = Record<string, unknown> | null;
 export type Change = {
@@ -74,7 +83,8 @@ export interface Preview {
     recipients: { mechanic_id?: string; payee: string; order_id: string; custom: boolean; kind: string; delta_kopeks: number; period_start: string }[];
     act_changes: { before: HistoricData; after: HistoricData }[];
     expenses: { before: HistoricData; after: HistoricData }[];
-    balances?: {name:string;vehicle:string;accrued:string|null;prior:string|null;next:string|null}[];
+    balances?: {name:string;vehicle:string;period_start:string;accrued:string|null;prior:string|null;next:string|null}[];
+    work_by_period?: {before:WorkSummary; after:WorkSummary}[];
   };
 }
 
@@ -117,9 +127,13 @@ export function subtotal(items: unknown[]) {
 }
 export function monthlyResult(report: Pick<Journal,'results'|'expenses'|'pending'>) {
   const entries = subtotal(report.results.map(x => x.result_kopeks));
-  const overhead = subtotal(report.expenses.filter(x=>!x.voided_at).map(x=>x.amount_kopeks));
-  const complete = entries.complete !== null && overhead.complete !== null && report.pending.length === 0;
-  return { entries, overhead, complete, result: complete ? entries.value - overhead.value : null };
+  const expenses = report.expenses.filter(x=>!x.voided_at);
+  const overhead = subtotal(expenses.map(x=>x.amount_kopeks));
+  const assigned = subtotal(expenses.map(x=>x.allocated_kopeks));
+  const complete = entries.complete !== null && overhead.complete !== null && report.pending.length === 0 &&
+    assigned.complete !== null && assigned.value <= overhead.value;
+  const additional = overhead.value - assigned.value;
+  return { entries, overhead, assigned, additional, complete, result: complete ? entries.value - additional : null };
 }
 export function statementLabel(s: Share) {
   const balance = asCents(s.balance_kopeks);
@@ -127,19 +141,31 @@ export function statementLabel(s: Share) {
   if (balance == null) return 'Сумма уточняется';
   return balance < 0n ? 'Переплата' : balance === 0n ? 'Выплачено' : 'Остаток';
 }
-export function sourceDrift(detail: ResultDetail) {
-  const { saved, reference } = detail;
+export function sourceDrift(detail: ResultDetail & { confirmed_reference?: ResultDetail['reference'] }) {
+  const { saved, reference, confirmed_reference: confirmed } = detail;
   if (!saved) return [];
   const changed: string[] = [];
-  if (reference.issued_act && reference.revenue_kopeks !== saved.revenue_kopeks) changed.push('сумма акта');
-  if (reference.film_kopeks != null && reference.film_kopeks !== saved.consumables_kopeks) changed.push('плёнка');
-  if (reference.labor_kopeks != null && reference.labor_kopeks !== saved.labor_kopeks) changed.push('начисления');
-  if (reference.separate_custom_amounts) changed.push('отдельные суммы');
+  if (reference.revenue_kopeks !== (confirmed ? confirmed.revenue_kopeks : saved.revenue_kopeks) ||
+      (confirmed && reference.issued_act !== confirmed.issued_act)) {
+    changed.push(reference.issued_act ? 'сумма акта' : 'цена для клиента');
+  }
+  if (reference.film_kopeks !== (confirmed ? confirmed.film_kopeks : saved.consumables_kopeks)) changed.push('плёнка');
+  if (reference.labor_kopeks !== (confirmed ? confirmed.labor_kopeks : saved.labor_kopeks)) changed.push('начисления');
+  if (reference.separate_custom_amounts !== (confirmed?.separate_custom_amounts ?? false)) changed.push('отдельные суммы');
   return changed;
 }
 export function validatePage(data: Journal) {
   if (!data || !data.snapshot || ![data.rows,data.acts,data.staff,data.expenses,data.results,data.pending].every(Array.isArray) ||
     ![data.totals,data.selection].every(s => s && Number.isSafeInteger(s.count) &&
       asCents(s.received) !== null && asCents(s.spent) !== null)) throw new Error('Invalid journal data');
+  if(data.work_summary) {
+    const result = monthlyResult(data);
+    if(result.result !== asCents(data.work_summary.result_kopeks) ||
+       result.assigned.value !== asCents(data.work_summary.allocated_kopeks) ||
+       result.entries.known !== data.work_summary.known_count ||
+       result.entries.count+data.pending.length !== data.work_summary.visit_count) {
+      throw new Error('Journal summary is inconsistent');
+    }
+  }
   return data;
 }

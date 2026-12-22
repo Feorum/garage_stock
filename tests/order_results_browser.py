@@ -37,7 +37,7 @@ def exercise_order_results(browser, base, smoke):
             data = []
         return {'data': data, 'error': None}
 
-    context, page, errors, live = smoke.new_page(browser, {}, viewport={'width': 390, 'height': 850})
+    context, page, errors, live = smoke.new_page(browser, {'legacyFinance': True}, viewport={'width': 390, 'height': 850})
     try:
         page.expose_function('__garageRpcFixture', rpc)
         page.goto(base + '/index.html#order-results')

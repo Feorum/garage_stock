@@ -52,6 +52,20 @@ left join lateral (
   order by r.received_on desc,r.id limit 1
 ) b on true;
 
+-- A manual mark has no receipt date. A dated transfer made after the cut-off
+-- must not mark the act paid in an earlier report. Its prior state is frozen
+-- on the allocation line. Editing always checks the live register separately.
+create function garage_journal.act_at(a garage_journal.acts, until_day date)
+returns jsonb language sql stable set search_path=pg_catalog as $$
+  select case when a.received_on>=until_day then
+    to_jsonb(a)||jsonb_build_object('channel',l.prior_channel,'status',l.prior_status,
+      'receipt_id',null,'received_on',null,'transfer_kopeks',null,'payment_after_period',true)
+  else to_jsonb(a) end
+  from (select 1) root left join garage_act.alfort_receipt_lines l
+    on l.receipt_id=a.receipt_id and l.order_id=a.order_id
+$$;
+revoke all on function garage_journal.act_at(garage_journal.acts,date) from public,anon,authenticated,service_role;
+
 -- One source of earned amounts per closed visit, mirroring garage_pay.my_statement
 -- for all recipients, without impersonating a mechanic or joining payments into shares.
 create view garage_journal.earnings as
@@ -152,6 +166,7 @@ create function garage_journal.period_charges(p_month date,p_id uuid default nul
 returns setof jsonb language sql stable set search_path=pg_catalog as $$
   select to_jsonb(e)-'owner_id'||jsonb_build_object(
     'paid_kopeks',m.paid::text,'month_paid_kopeks',m.current_paid::text,
+    'allocated_kopeks',coalesce((select sum(amount_kopeks) from garage_journal.cost_parts p where p.expense_id=e.id),0)::text,
     'balance_kopeks',case when e.payments_complete then (e.amount_kopeks-coalesce(m.paid,0))::text end)
   from garage_journal.expenses e
   cross join lateral (
@@ -212,7 +227,7 @@ begin
     from garage_journal.flow f where f.moved_on>=p_month and f.moved_on<month_end
   ), matches as materialized (
     select * from flow f where (p_voided or f.voided_at is null)
-      and (p_kind='all' or p_kind=displayed_kind or p_kind='in' and income
+      and (p_kind='all' and f.kind<>'mechanic_unpaid' or p_kind=displayed_kind or p_kind='in' and income
         or p_kind='out' and not income and f.kind<>'mechanic_unpaid')
       and (needle='' or strpos(lower(f.haystack collate pg_catalog."und-x-icu"),needle)>0)
   ), windowed as materialized (
@@ -227,23 +242,12 @@ begin
       sum(v.month_paid_kopeks)::text as paid_kopeks
     from garage_journal.staff_visits(p_month) v group by v.mechanic_id
   ), monthly as (
-    select coalesce(jsonb_agg((r-array['vin','order_number'])||jsonb_build_object('vin_suffix',right(nullif(btrim(r->>'vin'),''),4))
+    select coalesce(jsonb_agg((r-array['vin','order_number'])||jsonb_build_object('vin_suffix',right(nullif(btrim(o.vin),''),4))
         order by r->>'work_date' desc, r->>'order_id', r->>'custom'),'[]') as items
     from jsonb_array_elements(garage_results.month(p_month)) r
+    left join public.garage_orders o on r->>'custom'='false' and o.id=(r->>'order_id')::uuid
   ), pending as (
-    select o.id as order_id,false as custom,o.vehicle,right(nullif(btrim(o.vin),''),4) as vin_suffix,
-      (o.closed_at at time zone 'Europe/Minsk')::date as closed_on
-    from public.garage_orders o
-    where o.status='closed' and o.deleted_at is null and (o.closed_at at time zone 'Europe/Minsk')::date>=p_month
-      and (o.closed_at at time zone 'Europe/Minsk')::date<month_end
-      and not exists(select from garage_results.orders r where r.standard_order_id=o.id)
-    union all
-    select c.id,true,c.vehicle,null,(coalesce(c.closed_at,h.closed_at) at time zone 'Europe/Minsk')::date
-    from garage_custom.orders c left join garage_pay.custom_close_evidence h on h.order_id=c.id
-    where c.owner_id=auth.uid() and c.status='closed' and c.deleted_at is null
-      and (coalesce(c.closed_at,h.closed_at) at time zone 'Europe/Minsk')::date>=p_month
-      and (coalesce(c.closed_at,h.closed_at) at time zone 'Europe/Minsk')::date<month_end
-      and not exists(select from garage_results.orders r where r.custom_order_id=c.id)
+    select * from garage_journal.unpriced_visits where closed_on>=p_month and closed_on<month_end
   )
   select jsonb_build_object(
     'month',p_month,'as_of',least(month_end-1,(statement_timestamp() at time zone 'Europe/Minsk')::date),
@@ -253,11 +257,12 @@ begin
     'selection',(select jsonb_build_object('received',coalesce(sum(amount_kopeks) filter(where counted and income),0)::text,
       'spent',coalesce(sum(amount_kopeks) filter(where counted and not income),0)::text,'count',count(*)) from matches),
     'staff',coalesce((select jsonb_agg(to_jsonb(w) order by w.name,w.mechanic_id) from workers w),'[]'),
-    'acts',coalesce((select jsonb_agg(to_jsonb(a) order by a.act_date desc,a.number,a.order_id)
+    'acts',coalesce((select jsonb_agg(garage_journal.act_at(a,month_end) order by a.act_date desc,a.number,a.order_id)
       from garage_journal.acts a where a.act_date>=p_month and a.act_date<month_end),'[]'),
     'expenses',coalesce((select jsonb_agg(e order by e->>'category',e->>'title',e->>'id')
       from garage_journal.period_charges(p_month) e),'[]'),
     'results',(select items from monthly),
+    'work_summary',garage_journal.work_summary(p_month),
     'pending',coalesce((select jsonb_agg(to_jsonb(p) order by p.closed_on desc,p.custom,p.order_id) from pending p),'[]'),
     'rows',coalesce((select jsonb_agg(to_jsonb(p)-array['haystack','income','counted','displayed_kind']
         order by p.moved_on desc,p.event_key desc)
@@ -288,9 +293,14 @@ $$;
 -- saved amount or its deliberate blank. Whole-order film and work mode are exclusive.
 create function garage_journal.reference(p_order_id uuid,p_custom boolean) returns jsonb
 language plpgsql stable set search_path=pg_catalog as $$
-declare data jsonb:=garage_results.read_order(p_order_id,p_custom); film jsonb; calc jsonb;
+declare data jsonb:=garage_results.read_order(p_order_id,p_custom); film jsonb; calc jsonb; linked jsonb;
 begin
   if not p_custom then
+    if data#>>'{reference,issued_act}'='false'
+      and exists(select from public.garage_orders where id=p_order_id and deleted_at is null) then
+      data:=jsonb_set(data,'{reference,revenue_kopeks}',
+        coalesce(public.garage_order_financials(p_order_id)->'effective_total_kopeks','null'));
+    end if;
     if exists(select from garage_pay.film_revisions where order_id=p_order_id) then
       film:=garage_pay.order_film(p_order_id);
       data:=jsonb_set(data,'{reference,film_kopeks}',coalesce(to_jsonb(garage_journal.film_amount(film)),'null'));
@@ -315,7 +325,11 @@ begin
       data:=jsonb_set(data,'{reference,labor_kopeks}',coalesce(calc,'null'));
     end if;
   end if;
-  return data;
+  select jsonb_build_object('confirmed_reference',s.basis,'rent_id',s.rent_id,'other_id',s.other_id) into linked
+  from garage_journal.result_sources s
+  where s.owner_id=auth.uid() and s.result_version=(data#>>'{saved,version}')::integer and
+    (case when p_custom then s.custom_order_id else s.standard_order_id end)=p_order_id;
+  return data||coalesce(linked,'{}'::jsonb);
 end $$;
 
 revoke all on function garage_journal.reference(uuid,boolean), garage_journal.film_amount(jsonb) from public,anon,authenticated,service_role;
@@ -333,12 +347,24 @@ begin
   if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
   if p_month is null or not isfinite(p_month) or p_month not between date '0001-01-01' and date '9999-12-01'
       or extract(day from p_month)<>1 or p_custom is null or p_scope is null
-      or p_scope not in ('worker','visit','cash','bank','history','expense','charges','acts','contractors','stock','cash_order')
-      or (p_id is null and p_scope not in ('history','charges','acts','contractors','stock')) then
+      or p_scope not in ('workers','worker','visit','cash','bank','history','expense','charges','acts','contractors','stock','cash_order')
+      or (p_id is null and p_scope not in ('workers','history','charges','acts','contractors','stock')) then
     raise exception using errcode='22023',message='Choose a detail and a month.';
   end if;
   month_end:=(p_month+interval '1 month')::date;
-  if p_scope='worker' or p_scope='visit' then
+  if p_scope='workers' then
+    with recipients as (
+      select mechanic_id,person from garage_journal.earnings where closed_on<month_end or closed_on is null
+      union all select mechanic_id,payee from garage_journal.flow
+        where mechanic_id is not null and moved_on<month_end and voided_at is null
+    ), roster as (
+      select r.mechanic_id,coalesce(max(p.name),max(r.person),'Бывший сотрудник') as name
+      from recipients r left join public.profiles p on p.id=r.mechanic_id
+      where r.mechanic_id is not null group by r.mechanic_id
+    )
+    select jsonb_build_object('workers',coalesce(jsonb_agg(to_jsonb(w) order by w.name,w.mechanic_id),'[]'))
+      into item from roster w;
+  elsif p_scope='worker' or p_scope='visit' then
     select coalesce(jsonb_agg(to_jsonb(v)||jsonb_build_object(
       'month_paid_kopeks',v.month_paid_kopeks::text,'paid_kopeks',v.paid_kopeks::text,
       'balance_kopeks',v.balance_kopeks::text)
@@ -362,7 +388,7 @@ begin
         'vin_suffix',right(nullif(btrim(o.vin),''),4),'status',o.status,
         'archived',o.deleted_at is not null,'closed_on',(o.closed_at at time zone 'Europe/Minsk')::date)
         into info from public.garage_orders o where o.id=p_id;
-      select to_jsonb(a) into act from garage_journal.acts a where a.order_id=p_id;
+      select garage_journal.act_at(a,month_end) into act from garage_journal.acts a where a.order_id=p_id;
     end if;
     if info is null then raise exception using errcode='42501',message='Visit unavailable.'; end if;
     result:=garage_journal.reference(p_id,p_custom);
@@ -389,11 +415,17 @@ begin
     end if;
   elsif p_scope='history' then
     if (p_before is null)<>(p_before_id is null) then raise exception using errcode='22023',message='Invalid cursor.'; end if;
-    with changes as (
+    with recursive chain(id) as (
+      select p_id where p_id is not null
+      union
+      select case when a.source_id=c.id then a.replacement_id else a.source_id end
+      from chain c join garage_journal.audit a on c.id in (a.source_id,a.replacement_id)
+      where a.actor_id=auth.uid() and a.replacement_id is not null and a.action in ('cash_replace','bank_replace')
+    ), changes as (
       select a.id,a.action,a.source_id,a.replacement_id,a.occurred_at,p.name as actor,a.reason,
         a.before_data-'order_number' as before_data,a.after_data-'order_number' as after_data
       from garage_journal.audit a left join public.profiles p on p.id=a.actor_id
-      where a.actor_id=auth.uid() and (p_id is null or p_id in (a.source_id,a.replacement_id))
+      where a.actor_id=auth.uid() and (p_id is null or a.source_id in (select id from chain))
         and (p_before is null or (a.occurred_at,a.id)<(p_before,p_before_id))
       order by a.occurred_at desc,a.id desc limit 51
     )
@@ -403,12 +435,17 @@ begin
   elsif p_scope='expense' then
     select e into info from garage_journal.period_charges(p_month,p_id) e;
     if info is not null then
-      select jsonb_build_object('expense',info,'movements',coalesce(jsonb_agg(to_jsonb(f)
+      select jsonb_build_object('expense',info,'allocations',(select coalesce(jsonb_agg(
+          to_jsonb(p)-array['owner_id','expense_id'] order by p.work_date,p.order_id,p.custom),'[]')
+        from garage_journal.cost_parts p where p.expense_id=p_id and p.owner_id=auth.uid()),
+        'movements',coalesce(jsonb_agg(to_jsonb(f)
         order by f.moved_on desc,f.event_key desc),'[]')) into item
         from garage_journal.flow f where f.expense_id=p_id and f.moved_on<month_end;
     end if;
   elsif p_scope='charges' then
-    select jsonb_build_object('expenses',coalesce(jsonb_agg(to_jsonb(e)-'owner_id' order by e.period_start desc,e.title,e.id),'[]'))
+    select jsonb_build_object('expenses',coalesce(jsonb_agg((to_jsonb(e)-'owner_id')||jsonb_build_object(
+      'allocated_kopeks',coalesce((select sum(p.amount_kopeks) from garage_journal.cost_parts p where p.expense_id=e.id),0)::text)
+      order by e.period_start desc,e.title,e.id),'[]'))
       into item from garage_journal.expenses e where e.owner_id=auth.uid() and e.voided_at is null;
   elsif p_scope='acts' then
     select jsonb_build_object('acts',coalesce(jsonb_agg(to_jsonb(a) order by a.act_date desc,a.number,a.order_id),'[]'))

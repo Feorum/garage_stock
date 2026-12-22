@@ -30,7 +30,7 @@ def exercise_recipient_reload(browser, base, new_page, kind):
         return {'data': {'garage_cash_entry_orders': [order], 'garage_owner_preferences': {}}.get(name, []),
                 'error': None}
 
-    context, page, errors, live = new_page(browser, {}, {'width': 390, 'height': 844})
+    context, page, errors, live = new_page(browser, {'legacyFinance': True}, {'width': 390, 'height': 844})
     try:
         page.expose_function('__garageRpcFixture', rpc)
         page.goto(base + '/index.html#cash-flow')
@@ -97,7 +97,7 @@ def exercise_rejected_order_reload(browser, base, new_page):
             return {'data': args['p_request_id'], 'error': None}
         return {'data': {} if name == 'garage_owner_preferences' else [], 'error': None}
 
-    context, page, errors, live = new_page(browser, {}, {'width': 390, 'height': 844})
+    context, page, errors, live = new_page(browser, {'legacyFinance': True}, {'width': 390, 'height': 844})
     try:
         page.expose_function('__garageRpcFixture', rpc)
         page.goto(base + '/index.html#cash-flow')
@@ -167,7 +167,7 @@ def exercise_mechanic_payout(browser, base, new_page):
                    'garage_owner_preferences': {}}
         return {'data': replies.get(name, []), 'error': None}
 
-    context, page, errors, live = new_page(browser, {'rpcDelays': {'garage_add_cash_movement': 550}})
+    context, page, errors, live = new_page(browser, {'legacyFinance': True, 'rpcDelays': {'garage_add_cash_movement': 550}})
     try:
         page.expose_function('__garageRpcFixture', owner_rpc)
         page.goto(base + '/index.html#orders')

@@ -9,7 +9,8 @@ import { useBoardChanges } from './mechanic-board-data';
 import { OwnerOrderDialog, OwnerWorkspace, TabWidgets } from './owner-workspace';
 import { isVisibleOrderView, orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
-import { OwnerData } from './owner-data';
+import { OwnerData, useOwnerData } from './owner-data';
+import { fetchMonth, journalError } from './owner-journal-data';
 import { OwnerMenu, WorkspaceNavigation } from './workspace-navigation';
 import { Brand } from './interface';
 import { useWorkspaceRoute } from './workspace-route';
@@ -23,7 +24,7 @@ import { OwnerCashFlow } from './owner-cash-flow';
 import { OwnerActPayments } from './owner-act-payments';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
-import type { Client, Navigate, Profile } from './workspace-types';
+import { workshopDay, type Client, type Navigate, type Profile } from './workspace-types';
 
 type Auth = ReturnType<typeof createAuthController>;
 type State =
@@ -109,6 +110,45 @@ function SignIn({ auth, client, message }: { auth: Auth; client: Client; message
   );
 }
 
+const journalRoutes: Record<string,string> = {
+  'cash-flow':'reports', 'act-payments':'reports?panel=acts', 'order-results':'reports?panel=results',
+};
+
+function FinancialBookmark({client,route,covered}: {client:Client;route:string;covered:boolean}) {
+  const {journalMode,journalSubmission}=useOwnerData();
+  const [legacy,setLegacy]=useState(journalMode.current==='legacy');
+  const [attempt,setAttempt]=useState(0);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    if(legacy||covered)return;
+    const controller=new AbortController();
+    const open=()=>{
+      if(controller.signal.aborted || location.hash.split(/[?/]/)[0]!=='#'+route)return;
+      journalMode.current='journal';
+      location.replace('#'+journalRoutes[route]);
+    };
+    if(journalMode.current==='journal'||journalSubmission.get()) {open();return;}
+    setError('');
+    void fetchMonth(client,workshopDay().slice(0,7),'','all',false,controller.signal).then(open,problem=>{
+      if(controller.signal.aborted)return;
+      // Only a missing RPC identifies a pre-upgrade backend. Never fall back
+      // to another write path on a connection problem or a permission error.
+      if(['PGRST202','42883'].includes(problem?.code)&&!journalMode.current&&!journalSubmission.get()){
+        journalMode.current='legacy';
+        setLegacy(true);
+      }else setError(journalError(problem));
+    });
+    return ()=>controller.abort();
+  },[client,route,attempt,legacy,covered,journalMode,journalSubmission]);
+  if(legacy){
+    if(route==='order-results')return <OwnerOrderResults client={client}/>;
+    if(route==='cash-flow')return <OwnerCashFlow client={client} covered={covered}/>;
+    return <OwnerActPayments client={client} covered={covered}/>;
+  }
+  return error?<p role="alert">{error} <button type="button" class="button" onClick={()=>setAttempt(n=>n+1)}>Повторить</button></p>
+    :<p role="status">Открываем отчёты…</p>;
+}
+
 function OwnerTool({ client, profile, route, navigate, inMenu = false, covered = false }: {
   client: Client; profile: Profile; route: ReturnType<typeof resolveRoute>; navigate: Navigate; inMenu?: boolean; covered?: boolean;
 }) {
@@ -118,9 +158,8 @@ function OwnerTool({ client, profile, route, navigate, inMenu = false, covered =
     case 'mechanics': content = <MechanicSettings client={client} />; break;
     case 'ledger': content = <LedgerView client={client} />; break;
     case 'sheets': content = <SheetsView client={client} navigate={navigate} />; break;
-    case 'order-results': content = <OwnerOrderResults client={client} />; break;
-    case 'cash-flow': content = <OwnerCashFlow client={client} covered={covered} />; break;
-    case 'act-payments': content = <OwnerActPayments client={client} covered={covered} />; break;
+    case 'order-results': case 'cash-flow': case 'act-payments':
+      content=<FinancialBookmark route={route.id} client={client} covered={covered}/>; break;
     case 'pay': content = <PayView client={client} profile={profile} recordId={route.record} />; break;
     default: return null;
   }

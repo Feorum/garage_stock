@@ -14,11 +14,15 @@ import { Empty, LinkRow, Movement, WorkerList, type Controls, type Panel } from 
 import { JournalDetails, panelLabel } from './owner-journal-details';
 import { JournalEditor } from './owner-journal-editor';
 import { SubmissionNotice } from './owner-journal-confirm';
+import { JournalExport } from './owner-journal-export';
 import './owner-journal.css';
 
 type Frame = {panel: Panel; opener: HTMLElement | null; scroll: number};
 function visitFromQuery(query: string): Panel | undefined {
-  const key = new URLSearchParams(query).get('visit') || '';
+  const params=new URLSearchParams(query);
+  const tab=params.get('panel');
+  if(tab==='acts'||tab==='results')return {kind:tab};
+  const key = params.get('visit') || '';
   if (!/^(custom-)?[a-z0-9_-]{1,100}$/i.test(key)) return;
   return {kind:'visit',visit:{order_id:key.replace(/^custom-/,''),custom:key.startsWith('custom-')}};
 }
@@ -67,7 +71,7 @@ function Summary({data,open}: {data:Journal;open:Controls['open']}) {
 }
 
 export function OwnerJournal({client,online,query}: {client:Client;online:boolean;query:string}) {
-  const {financeChanges,journalSubmission:command} = useOwnerData();
+  const {financeChanges,journalSubmission:command,journalMode} = useOwnerData();
   const submission = useSyncExternalStore(command.subscribe,command.get);
   const [month, setMonth] = useState(workshopDay().slice(0,7));
   const [search, setSearch] = useState('');
@@ -79,17 +83,21 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
   const [frames,setFrames] = useState<Frame[]>([]);
-  const [anchor,setAnchor] = useState('');
   const [limit,setLimit] = useState(1);
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLElement>(null);
-  const pending = useRef<AbortController>();
+  const previousPage = useRef<{key:string;rev:number;limit:number;data:Journal}>();
   const top = frames.at(-1)?.panel;
   const refresh = useCallback(()=>setRev(n=>n+1),[]);
   const previous = monthShift(month,-1), next = monthShift(month,1);
 
   useEffect(()=>{
     const update=()=>{ if (navigator.onLine && !document.hidden) refresh(); };
+    const denied=()=>{
+      previousPage.current=undefined;
+      setFrames([]);setData(null);setSearch('');setNotice(journalError({code:'42501'}));
+    };
+    financeChanges.addEventListener('journal-denied',denied);
     financeChanges.addEventListener('journal',refresh);
     financeChanges.addEventListener('receipts',update);
     financeChanges.addEventListener('payment',update);
@@ -98,6 +106,7 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
     window.addEventListener('focus',update);
     window.addEventListener('online',update);
     return ()=>{
+      financeChanges.removeEventListener('journal-denied',denied);
       financeChanges.removeEventListener('journal',refresh);
       financeChanges.removeEventListener('receipts',update);
       financeChanges.removeEventListener('payment',update);
@@ -109,25 +118,43 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
   },[financeChanges,refresh]);
   useEffect(()=>{
     const ctl=new AbortController();
-    pending.current=ctl;
+    const key=JSON.stringify([month,search.trim(),filter,voided]);
+    const prior=previousPage.current?.key===key?previousPage.current:null;
+    const append=prior && prior.rev===rev && prior.limit+1===limit && prior.data.next;
     setLoading(true);setError('');
     const timer=window.setTimeout(async()=>{
       try {
-        let snapshot=await fetchMonth(client,month,search,filter,voided,ctl.signal);
-        for(let i=1;i<limit && snapshot.next && !ctl.signal.aborted;i++){
+        let snapshot=append ? prior!.data : await fetchMonth(client,month,search,filter,voided,ctl.signal);
+        const samePage=!!prior && prior.data.snapshot===snapshot.snapshot && prior.limit===limit;
+        if(samePage) snapshot=prior!.data;
+        const loaded=append ? prior!.limit : samePage ? limit : 1;
+        for(let i=loaded;i<limit && snapshot.next && !ctl.signal.aborted;i++){
           const more=await fetchMonth(client,month,search,filter,voided,ctl.signal,snapshot.next,snapshot.snapshot);
+          if(more.snapshot!==snapshot.snapshot)throw {code:'40001'};
           snapshot={...snapshot,rows:[...snapshot.rows,...more.rows],next:more.next};
         }
-        if(!ctl.signal.aborted) setData(snapshot);
+        if(!ctl.signal.aborted) {
+          if(journalMode.current==='legacy')throw {code:'PGRST202'};
+          journalMode.current='journal';
+          previousPage.current={key,rev,limit,data:snapshot};
+          setData(snapshot);
+          if(append)requestAnimationFrame(()=>{
+            const first=grid.current?.querySelectorAll<HTMLButtonElement>('[data-journal-key]')[prior!.data.rows.length];
+            first?.focus({preventScroll:true});
+          });
+        }
       } catch(failure) {
         if(ctl.signal.aborted) return;
+        previousPage.current=undefined;
+        const code=(failure as {code?:string})?.code;
+        if(code==='42501'||code?.startsWith('PGRST30'))setFrames([]);
         setData(null);
         if ((failure as {code?:string})?.code==='40001' && limit>1) {
           setNotice('Данные обновились. Показаны первые 50 операций.');
           setLimit(1);
         } else setError(journalError(failure));
       } finally { if(!ctl.signal.aborted)setLoading(false); }
-    },search?220:0);
+    },search&&!append?220:0);
     return ()=>{window.clearTimeout(timer);ctl.abort();};
   },[client,month,filter,voided,search,rev,limit]);
 
@@ -167,7 +194,17 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
     if(submission?.status!=='saved'||handleSaved.current===submission.input.p_request_id)return;
     handleSaved.current=submission.input.p_request_id;
     setNotice(actionLabels[submission.input.p_action]+' · Сохранено');
-    setFrames(stack=>stack.at(-1)?.panel.kind==='edit'?stack.slice(0,-1):stack);
+    setFrames(stack=>{
+      if(stack.at(-1)?.panel.kind!=='edit')return stack;
+      const next=stack.slice(0,-1);
+      const current=next.at(-1);
+      if(current?.panel.kind==='movement' && submission.id && ['cash_replace','bank_replace'].includes(submission.input.p_action)){
+        const row={...current.panel.row,id:submission.id};
+        next[next.length-1]={...current,panel:{kind:'movement',row}};
+      }
+      if(current?.panel.kind==='create')return [];
+      return next;
+    });
     command.clear();refresh();
   },[submission,command,refresh]);
   const scope=data?.month===month+'-01'?data:null;
@@ -230,7 +267,9 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
           {loading && <p role="status" class="jr-note">Обновляем журнал…</p>}
           <div class="jr-log-end">
             <label><input type="checkbox" checked={voided} onChange={e=>{setVoided(e.currentTarget.checked);setLimit(1)}}/>Показывать отменённые</label>
-            {scope.next&&<button type="button" class="button button-small" disabled={loading} onClick={()=>{setAnchor(scope.rows.at(-1)?.event_key||'');setLimit(n=>n+1)}}>Показать ещё</button>}
+            <JournalExport client={client} month={month} filter={filter} search={search} voided={voided}
+              report={scope} disabled={!online||loading}/>
+            {scope.next&&<button type="button" class="button button-small" disabled={loading} onClick={()=>setLimit(n=>n+1)}>Показать ещё</button>}
           </div>
         </section>
         <Summary data={scope} open={open}/>
@@ -240,9 +279,10 @@ export function OwnerJournal({client,online,query}: {client:Client;online:boolea
       <div class="jr-cap"><h2 data-panel-start tabIndex={-1}>{panelLabel(top)}</h2>
         <PanelActions back={frames.length>1?{label:'Назад',run:back}:undefined} close={close} closeLabel="Закрыть сведения"/>
       </div>
-      <div class="jr-content" key={frames.length}>
-        {top.kind==='edit'?<JournalEditor {...ctrl} editor={top.editor}/>:<JournalDetails {...ctrl} key={rev} panel={top}/>}
-      </div>
+      {frames.map(({panel},depth)=><div class="jr-content" key={depth} hidden={depth!==frames.length-1}>
+        {notice&&panel===top&&top.kind!=='edit'&&<p role="status" class="jr-notice">{notice}</p>}
+        {panel.kind==='edit'?<JournalEditor {...ctrl} editor={panel.editor}/>:<JournalDetails {...ctrl} key={rev} panel={panel}/>}
+      </div>)}
     </Modal>}
   </section>;
 }

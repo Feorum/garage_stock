@@ -17,13 +17,15 @@ declare
   allowed text[];
   part integer; line integer;
   slot text[]; target_key text;
+  rent_id uuid:=(p_payload->>'rent_id')::uuid;
+  other_id uuid:=(p_payload->>'other_id')::uuid;
   task uuid;
   -- Each nested routine gets a private idempotency key. Only the outer receipt
   -- can acknowledge a journal command, and old form submissions cannot alias it.
   internal_id uuid:=gen_random_uuid();
 begin
   allowed:=case p_action
-    when 'result_save' then array['order_id','custom','expected_version','expected_terms_version','result','source_token']
+    when 'result_save' then array['order_id','custom','expected_version','expected_terms_version','result','source_token','rent_id','other_id']
     when 'film_save' then array['order_id','custom','expected_version','price_token','mode','amount_kopeks','works']
     when 'payroll_save' then array['order_id','custom','expected_token','mechanic_id','amount_kopeks','zero_confirmed']
     when 'custom_pay' then array['order_id','custom','expected_version','work_id','mechanic_id','amount_kopeks','zero_confirmed','field','line']
@@ -52,12 +54,46 @@ begin
     when 'result_save' then
       current_row:=garage_journal.reference(visit,custom);
       if p_payload->>'source_token' is distinct from md5((current_row->'reference')::text) then
-        raise exception using errcode='40001',message='Source amounts changed.';
+        raise exception using errcode='40001',message='Source amounts changed.',
+          detail=jsonb_build_object('current',current_row->'reference')::text;
       end if;
       saved:=nullif(current_row->'saved','null');
+      perform garage_journal.assert_version(saved,expected,p_payload);
+      if exists(select from garage_journal.result_sources s
+        where (case when custom then s.custom_order_id else s.standard_order_id end)=visit
+          and s.owner_id<>auth.uid() and (s.rent_id is not null or s.other_id is not null)) then
+        raise exception using errcode='42501',message='This result has private allocations.';
+      end if;
+      if (current_row->>'rent_id' is not null and not p_payload?'rent_id')
+         or (current_row->>'other_id' is not null and not p_payload?'other_id') then
+        raise exception using errcode='40001',message='Check linked expenses.';
+      end if;
+      delete from garage_journal.result_sources s
+        where (case when custom then s.custom_order_id else s.standard_order_id end)=visit;
       output:=garage_results.save_order(visit,custom,expected,p_payload->'result',internal_id,
         (p_payload->>'expected_terms_version')::integer);
-      if saved is not null and saved=output then raise exception using errcode='22023',message='No change.'; end if;
+      if saved is not null and saved=output then
+        if (current_row->>'rent_id')::uuid is not distinct from rent_id
+          and (current_row->>'other_id')::uuid is not distinct from other_id
+          and current_row->'confirmed_reference' is not distinct from current_row->'reference' then
+          raise exception using errcode='22023',message='No change.';
+        end if;
+        -- Reassigning an unchanged monetary amount is still a new version.
+        update garage_results.orders r set version=version+1,updated_at=clock_timestamp(),updated_by=auth.uid()
+          where (case when custom then r.custom_order_id else r.standard_order_id end)=visit
+          returning garage_results.order_value(r) into output;
+      end if;
+      insert into garage_journal.result_sources(standard_order_id,custom_order_id,owner_id,result_version,basis,rent_id,other_id)
+        values(case when not custom then visit end,case when custom then visit end,
+          auth.uid(),(output->>'version')::integer,current_row->'reference',rent_id,other_id);
+      perform garage_journal.check_cost_split(rent_id);
+      perform garage_journal.check_cost_split(other_id);
+      saved:=saved||jsonb_build_object('rent_id',current_row->'rent_id','other_id',current_row->'other_id',
+        'rent_title',(select title from garage_journal.expenses where id=(current_row->>'rent_id')::uuid),
+        'other_title',(select title from garage_journal.expenses where id=(current_row->>'other_id')::uuid));
+      output:=output||jsonb_build_object('rent_id',rent_id,'other_id',other_id,
+        'rent_title',(select title from garage_journal.expenses where id=rent_id),
+        'other_title',(select title from garage_journal.expenses where id=other_id));
       base:=base||jsonb_build_object('reference',current_row->'reference');
     when 'film_save' then
       if not (p_payload?&array['amount_kopeks','mode','price_token','works']) then
@@ -145,31 +181,55 @@ end $$;
 
 create function garage_journal.run(p_action text,p_payload jsonb,p_reason text,p_id uuid) returns jsonb
 language plpgsql set search_path=pg_catalog as $$
-declare change jsonb; balances jsonb;
+declare change jsonb; balances jsonb; prior_month date; next_month date; before_work jsonb; effect jsonb;
 begin
-  if p_action in ('result_save','film_save','payroll_save','legacy_pay','custom_pay') then
-    return garage_journal.change_order_value(p_action,p_payload,p_reason,p_id);
+  if p_action='result_save' then
+    select date_trunc('month',r.work_date::timestamp)::date into prior_month from garage_results.orders r
+      where (case when (p_payload->>'custom')::boolean then r.custom_order_id else r.standard_order_id end)=(p_payload->>'order_id')::uuid;
+    next_month:=date_trunc('month',(p_payload#>>'{result,work_date}')::date::timestamp)::date;
+  elsif p_action in ('expense_save','expense_void') then
+    select e.period_start into prior_month from garage_journal.expenses e where e.owner_id=auth.uid() and e.id=(p_payload->>'id')::uuid;
+    next_month:=(p_payload->>'period_start')::date;
   end if;
-  change:=garage_journal.run_posting(p_action,p_payload,p_reason,p_id);
+  if prior_month is not null or next_month is not null then
+    select jsonb_agg(garage_journal.work_summary(m) order by m) into before_work
+      from (select prior_month m union select next_month) d where m is not null;
+  end if;
+  if p_action in ('result_save','film_save','payroll_save','legacy_pay','custom_pay') then
+    change:=garage_journal.change_order_value(p_action,p_payload,p_reason,p_id);
+  else
+    change:=garage_journal.run_posting(p_action,p_payload,p_reason,p_id);
+  end if;
+  if before_work is not null then
+    select jsonb_agg(jsonb_build_object('before',w,'after',garage_journal.work_summary((w->>'period_start')::date))
+      order by w->>'period_start') into effect from jsonb_array_elements(before_work) w;
+    change:=jsonb_set(change,'{impact,work_by_period}',effect);
+  end if;
   if p_action like 'cash_%' and change#>'{impact,recipients}'<>'[]'::jsonb then
-    -- Calculate the actual lifetime balance from the post-change rows. A
-    -- removed payout with no others left means unknown, not an unpaid debt.
-    with recipients as (
+    -- One lifetime balance at each affected month end, including earlier
+    -- payouts, excluding later ones. Moving a disbursement can affect two dates.
+    with events as (
       select (r->>'order_id')::uuid as oid,(r->>'custom')::boolean as custom,
-        (r->>'mechanic_id')::uuid as person,max(r->>'payee') as name,sum((r->>'delta_kopeks')::numeric) as delta,
-        sum((r->>'sign')::int) as count_delta
-      from jsonb_array_elements(change#>'{impact,recipients}') r
-      where r->>'kind'='mechanic' group by 1,2,3
+        (r->>'mechanic_id')::uuid as person,r->>'payee' as name,(r->>'delta_kopeks')::numeric as delta,
+        (r->>'sign')::int as count_delta,(r->>'period_start')::date as first_day
+      from jsonb_array_elements(change#>'{impact,recipients}') r where r->>'kind'='mechanic'
+    ), recipients as (
+      select e.oid,e.custom,e.person,max(e.name) as name,period.first_day,
+        sum(e.delta) as delta,sum(e.count_delta) as count_delta
+      from events e join (select distinct first_day from events) period on e.first_day<=period.first_day
+      group by e.oid,e.custom,e.person,period.first_day
     )
     select coalesce(jsonb_agg(jsonb_build_object('name',k.name,'vehicle',coalesce(a.vehicle,m.vehicle,
         change#>>'{before,vehicle}',change#>>'{after,vehicle}'),
+      'period_start',k.first_day,
       'accrued',a.accrued_kopeks::text,
       'prior',case when m.cnt-k.count_delta>0 then (a.accrued_kopeks-coalesce(m.paid,0)+k.delta)::text end,
-      'next',(a.accrued_kopeks-m.paid)::text) order by k.person,k.custom,k.oid),'[]') into balances
+      'next',(a.accrued_kopeks-m.paid)::text) order by k.first_day,k.person,k.custom,k.oid),'[]') into balances
     from recipients k left join garage_journal.earnings a on a.order_id=k.oid and a.custom=k.custom and a.mechanic_id=k.person
+      and a.closed_on<k.first_day+interval '1 month'
     cross join lateral (select sum(f.amount_kopeks) as paid,count(*) as cnt,max(f.vehicle) as vehicle
       from garage_journal.flow f where f.order_id=k.oid and f.custom=k.custom and f.mechanic_id=k.person
-        and f.kind='mechanic' and f.voided_at is null) m;
+        and f.kind='mechanic' and f.voided_at is null and f.moved_on<k.first_day+interval '1 month') m;
     change:=jsonb_set(change,'{impact,balances}',balances);
   end if;
   return change;
