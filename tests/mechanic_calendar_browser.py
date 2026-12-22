@@ -11,7 +11,7 @@ MONDAY = date(2026, 12, 28)
 
 def fixture():
     visits = []
-    for day, size in enumerate([3, 8, 2, 4, 2, 1, 1]):
+    for day, size in enumerate([3, 8, 2, 4, 2, 5, 1]):
         for n in range(size):
             visits.append({
                 'id': f'v{day}-{n}', 'day': (MONDAY + timedelta(days=day)).isoformat(),
@@ -25,7 +25,10 @@ def fixture():
     visits[1].update(status='review', vehicle='Geely Coolray')
     visits[2].update(custom=True, id='v1-0', vehicle='Кастомный', works=['Стекло'], status='completed')
     visits[4].update(status='cancelled', place='Парковка')
-    visits.append({**visits[0], 'id': 'outside', 'vehicle': 'Новая неделя', 'day': '2027-01-04'})
+    for day in range(5):
+        for n in range(3):
+            visits.append({**visits[3], 'id': f'next-{day}-{n}', 'day': f'2027-01-0{day+4}',
+                           'vehicle': 'Новая неделя' if not day and not n else 'EX5'})
     orders = [{
         'id': row['id'], 'vehicle': 'EX5', 'planned_date': row['day'], 'status': 'published',
         'source': 'manager', 'version': 1, 'vin': 'TEST0000000000052', 'colour': 'Синий',
@@ -52,41 +55,49 @@ def exercise_calendar(browser, base, new_page):
         expect(page.locator('.mechanic-calendar-period')).to_contain_text(re.compile('2026.*2027'))
         expect(grid.locator('.mechanic-calendar-day')).to_have_count(5)
         expect(grid.locator('[aria-current=date] time')).to_have_attribute('datetime', '2026-12-28')
-        expect(page.locator('.mc-heading .mb-list-count')).to_have_text('21')
-        expect(page.locator('.mc-weekend')).to_contain_text('2 заказа')
+        expect(page.locator('.mc-heading .mb-list-count')).to_have_text('25')
+        weekend = page.get_by_role('region', name=re.compile('Выходные'))
+        expect(weekend.get_by_role('heading', name=re.compile('Выходные'))).to_contain_text('6 заказов')
         for state in ('Возвращён', 'На проверке', 'Выполнен', 'Отменён'):
             expect(grid.get_by_role('button', name=re.compile(state)).first).to_be_visible()
         rows = page.get_by_role('button', name='Строки', exact=True)
         columns = page.get_by_role('button', name='Столбцы', exact=True)
         expect(rows).to_have_attribute('aria-pressed', 'true')
         tue = grid.locator('.mechanic-calendar-day').nth(1)
-        thu = grid.locator('.mechanic-calendar-day').nth(3)
         primary = page.locator('[data-calendar-visit="s-v1-0"]')
         repeat = page.locator('[data-calendar-visit="s-v4-0"]')
         expect(primary).to_contain_text('Пост 2')
         expect(primary).to_contain_text('VIN …0052')
         expect(primary).not_to_contain_text(re.compile(r'Капот|29 дек|2026|29\.12'))
-        for widget, counts, more8, more4 in (
-            (rows, [3, 2, 2, 2, 2], 'Ещё 6', 'Ещё 2'),
-            (columns, [3, 3, 2, 3, 2], '+5', '+1'),
-        ):
+        for widget in (rows, columns):
             widget.click()
             expect(widget).to_have_attribute('aria-pressed', 'true')
             expect(widget).to_be_enabled()
-            expect(tue.locator('.mc-more')).to_have_text(more8)
-            expect(thu.locator('.mc-more')).to_have_text(more4)
-            assert grid.locator('.mc-visits').evaluate_all(
-                "days=>days.map(d=>d.querySelectorAll('.mechanic-calendar-card').length)") == counts
+            expect(page.locator('.mechanic-calendar [aria-expanded],.mc-more')).to_have_count(0)
+            expect(page.locator('.mechanic-calendar')).not_to_contain_text(re.compile(r'Ещё \d|Скрыть|\+\d'))
+            assert page.locator('.mechanic-calendar .mc-visits').evaluate_all(
+                "days=>days.map(d=>d.querySelectorAll('.mechanic-calendar-card').length)") == [3,8,2,4,2,5,1]
             for width, height in [(320, 568), (390, 844), (430, 932), (568, 320), (844, 390), (932, 430), (1280, 960)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
                 assert grid.evaluate('el => el.scrollWidth === el.clientWidth')
                 assert page.locator('.mechanic-calendar button').evaluate_all(
                     'els=>els.every(b=>b.offsetWidth>=44 && b.offsetHeight>=44)')
-                if width <= 980:
-                    assert grid.evaluate('el => el.getBoundingClientRect().bottom <= '
-                                         'document.querySelector(".workspace-nav").getBoundingClientRect().top + 1'), (width, height)
+                expect(page.locator('[data-calendar-visit]:visible')).to_have_count(25)
+                for key in ('s-v1-7', 's-v5-4', 's-v6-0'):
+                    last = page.locator(f'[data-calendar-visit="{key}"]')
+                    last.evaluate("el=>el.scrollIntoView({block:'center'})")
+                    assert last.evaluate("""el => {
+                      const r=el.getBoundingClientRect();
+                      return r.top >= 0 && r.bottom <= innerHeight && el.contains(
+                        document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+                    }"""), (key, width, height)
+                page.evaluate('window.scrollTo(0,0)')
             page.set_viewport_size({'width': 390, 'height': 844})
+            page.locator('[data-calendar-visit="s-v1-7"]').click()
+            expect(page.get_by_role('dialog')).to_contain_text('0017')
+            page.keyboard.press('Escape')
+            expect(page.locator('[data-calendar-visit="s-v1-7"]')).to_be_focused()
 
         assert page.evaluate("__garageCalls.filter(c=>c.name==='garage_save_mechanic_calendar').length") == 1
         for key in ('c-v1-0', 's-v0-0'):
@@ -100,13 +111,10 @@ def exercise_calendar(browser, base, new_page):
             expect(limited).to_be_focused()
         assert not page.evaluate("__garageCalls.some(c=>c.name==='garage_list_orders')")
 
-        tue.locator('.mc-more').click()
-        expect(tue.locator('.mechanic-calendar-card')).to_have_count(8)
-        page.locator('.mc-weekend').click()
         rows.click()
         expect(rows).to_be_enabled()
         expect(tue.locator('.mechanic-calendar-card')).to_have_count(8)
-        expect(page.locator('.mc-weekend')).to_have_attribute('aria-expanded', 'true')
+        expect(weekend.locator('.mechanic-calendar-card')).to_have_count(6)
         primary.click()
         card = page.locator('[data-vehicle-id="v1-0"]')
         expect(card).to_be_visible()
@@ -150,14 +158,23 @@ def exercise_calendar(browser, base, new_page):
         expect(sunday).to_be_focused()
         expect(sunday).to_have_class(re.compile('is-personal'))
         assert abs(page.evaluate('window.scrollY') - offset) <= 2
-        expect(page.locator('.mc-weekend')).to_have_attribute('aria-expanded', 'true')
+        expect(weekend.locator('.mechanic-calendar-card')).to_have_count(6)
         expect(tue.locator('.mechanic-calendar-card')).to_have_count(8)
 
         page.get_by_role('button', name='Следующая неделя').click()
         expect(grid).to_contain_text('Новая неделя')
-        expect(grid.locator('.mechanic-calendar-card')).to_have_count(1)
-        columns.click()
-        expect(columns).to_be_enabled()
+        expect(grid.locator('.mechanic-calendar-card')).to_have_count(15)
+        expect(weekend).to_have_count(0)
+        # With up to three visits a day all five weekdays still fit at once.
+        for widget in (rows, columns):
+            widget.click()
+            expect(widget).to_be_enabled()
+            for width, height in [(320, 568), (390, 844), (430, 932), (568, 320), (844, 390), (932, 430)]:
+                page.set_viewport_size({'width': width, 'height': height})
+                page.evaluate('window.scrollTo(0,0)')
+                assert grid.evaluate('el => el.getBoundingClientRect().bottom <= '
+                                     'document.querySelector(".workspace-nav").getBoundingClientRect().top + 1'), (width, height)
+        page.set_viewport_size({'width': 320, 'height': 640})
         expect(grid).to_contain_text('Новая неделя')
         for _ in range(2):
             page.get_by_role('button', name='Следующая неделя').click()

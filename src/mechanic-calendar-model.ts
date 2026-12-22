@@ -42,12 +42,6 @@ export function adjacentMonday(week: string, direction: -1 | 1) {
   return next >= '0001-01-01' && next <= '9999-12-17' ? next : '';
 }
 
-export function dayPreview(count: number, layout: CalendarLayout, expanded: boolean) {
-  const limit = layout === 'columns' ? 3 : 2;
-  const visible = expanded || count <= 3 ? count : limit;
-  return { visible, hidden: count - visible, expandable: count > 3 };
-}
-
 export function workVisit(visit: CalendarVisit) {
   return visit.custom === false && visit.can_work === true;
 }

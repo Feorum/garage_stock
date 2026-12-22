@@ -282,10 +282,26 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
 
 function App() {
   const [state, setState] = useState<State>({ status: 'loading' });
+  const [waitingForNetwork, setWaitingForNetwork] = useState(() => !navigator.onLine);
   const auth = useRef<Auth | null>(null);
   const client = useRef<Client | null>(null);
   useEffect(() => {
+    // On an offline section reload only the public shell is available. Keep
+    // the route and start the normal session/profile checks on reconnect.
+    if (waitingForNetwork) {
+      const resume = () => setWaitingForNetwork(false);
+      window.addEventListener('online', resume);
+      if (navigator.onLine) resume();
+      return () => window.removeEventListener('online', resume);
+    }
     let mounted = true;
+    // A brief reconnection can end before the profile arrives. Discard
+    // that attempt, but leave an already open workspace and its drafts alone.
+    const pauseStartup = () => {
+      mounted = false;
+      setWaitingForNetwork(true);
+    };
+    window.addEventListener('offline', pauseStartup);
     async function start() {
       try {
         const { sb } = await import('./supabase.js');
@@ -294,6 +310,8 @@ function App() {
         auth.current = createAuthController(sb, {
           onChange: (next: State) => {
             if (!mounted) return;
+            if (next.status === 'ready' || next.status === 'signed_out')
+              window.removeEventListener('offline', pauseStartup);
             if (next.status === 'ready') clearOtherHandoffDrafts(next.profile);
             if (next.status === 'signed_out') clearOtherHandoffDrafts();
             setState(next);
@@ -304,12 +322,20 @@ function App() {
         if (mounted) setState({ status: 'error', message: 'Проверьте подключение и повторите попытку.' });
       }
     }
-    void start();
+    if (navigator.onLine) void start();
+    else pauseStartup();
     return () => {
       mounted = false;
+      window.removeEventListener('offline', pauseStartup);
       auth.current?.destroy();
     };
-  }, []);
+  }, [waitingForNetwork]);
+  if (waitingForNetwork) return <main id="main-content" tabIndex={-1} class="startup">
+    {brand}
+    <h1>Нет подключения к интернету</h1>
+    <p role="status">Когда связь восстановится, Garage проверит доступ и снова откроет раздел.</p>
+    <button class="button" type="button" onClick={() => location.reload()}>Повторить</button>
+  </main>;
   if (state.status === 'ready' && auth.current && client.current) {
     const key = state.profile.id + state.profile.role;
     const workspace = <Workspace key={key} profile={state.profile} auth={auth.current} client={client.current} />;

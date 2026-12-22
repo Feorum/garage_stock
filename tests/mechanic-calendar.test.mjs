@@ -2,19 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { vite } from './app-modules.mjs';
 
-const { dayPreview, calendarStart, adjacentMonday, workVisit, visitKey, validPreference } =
+const { calendarStart, adjacentMonday, workVisit, visitKey, validPreference } =
   await vite.ssrLoadModule('/src/mechanic-calendar-model.ts');
 const { workshopDay } = await vite.ssrLoadModule('/src/workspace-types.ts');
 const { mondayOf } = await vite.ssrLoadModule('/src/dashboard-model.ts');
-
-test('both week layouts account for every car, including at the boundary of three', () => {
-  for (const [count, rows, columns] of [[0,0,0], [2,2,2], [3,3,3], [4,2,3], [8,2,3]]) {
-    for (const [layout, visible] of [['rows',rows], ['columns',columns]]) {
-      assert.deepEqual(dayPreview(count, layout, false), {visible, hidden: count - visible, expandable: count > 3});
-      assert.deepEqual(dayPreview(count, layout, true), {visible: count, hidden: 0, expandable: count > 3});
-    }
-  }
-});
 
 test('one local week starts Monday in Minsk including around New Year', () => {
   assert.equal(mondayOf(workshopDay('2027-01-03T20:59:59Z')), '2026-12-28');

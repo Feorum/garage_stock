@@ -378,6 +378,8 @@ def run(args):
             passed.append('real bundled SDK starts with an empty session and no external requests')
             CACHE_CHECK.check_cache_upgrade(browser, server, base, new_page, cache_name)
             passed.append('production v8 upgrade and rollback, offline shell, sibling-cache preservation and account exclusions')
+            CACHE_CHECK.check_section_reload(browser, server, base, new_page, cache_name)
+            passed.append('offline section reload, protected calendar visits and profile revalidation on reconnect')
         finally:
             browser.close()
             server.shutdown()
