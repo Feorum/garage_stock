@@ -25,7 +25,6 @@ export interface PayItem extends Payout, PrivatePricing {
   task_id: string;
   version: number;
   order_id?: string;
-  order_number: string;
   vehicle: string;
   work_name: string;
   options: { tint_percent?: number };

@@ -161,7 +161,7 @@ function MovementForm({ client, receipt, onClose }: {
         <option value="bank_byn">{methods.bank_byn}</option>
       </select></label>}
       {needsOrder && <>
-        <label>Поиск заказа<input type="search" maxLength={120} value={query} placeholder="Машина, номер заказа или VIN"
+        <label>Поиск заказа<input type="search" maxLength={120} value={query} placeholder="Автомобиль или VIN"
           onInput={event => { setQuery(event.currentTarget.value); setOrders(null); selectOrder(null); }} /></label>
         <label>Заказ<select required value={order ? orderKey(order) : ''} disabled={orders === null}
           onChange={event => {
@@ -170,7 +170,7 @@ function MovementForm({ client, receipt, onClose }: {
           }}>
           <option value="">{orders === null ? 'Загрузка заказов…' : 'Выберите заказ'}</option>
           {orders?.map(option => <option key={orderKey(option)} value={orderKey(option)}>{option.vehicle}
-            {' · '}{option.number || 'Кастомный заказ'}{' · '}{formatOrderDay(option.order_day)}
+            {option.custom && ' · Кастомный заказ'}{option.vin && ' · ' + option.vin}{' · '}{formatOrderDay(option.order_day)}
           </option>)}
         </select></label>
         {ordersFailed && <p role="alert">Заказы не загрузились.{' '}
@@ -219,7 +219,6 @@ function ManualRow({ client, row }: { client: Client; row: CashMovement }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const guard = useRef(false);
-  const orderLabel = [row.vehicle, row.order_number].filter(Boolean).join(' · ');
   const href = '#orders/' + (row.custom ? 'custom-' : '') + row.order_id;
 
   async function cancel(event: SubmitEvent) {
@@ -248,7 +247,7 @@ function ManualRow({ client, row }: { client: Client; row: CashMovement }) {
     <div>
       <strong>{kinds[row.kind]}</strong>
       <div>{movementDay(row.moved_on)}{' · '}{methods[row.method]}</div>
-      {row.vehicle && <div>{row.order_available ? <a href={href}>{orderLabel}</a> : <span>{orderLabel}</span>}</div>}
+      {row.vehicle && <div>{row.order_available ? <a href={href}>{row.vehicle}</a> : <span>{row.vehicle}</span>}</div>}
       {row.payee && <div>{row.payee}</div>}
       {row.note && <div>{row.note}</div>}
       {row.voided_at && <div>Запись отменена. {row.void_reason}</div>}

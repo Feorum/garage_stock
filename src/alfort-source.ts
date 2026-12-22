@@ -37,8 +37,8 @@ export function matchingAlfortFields(source?: AlfortSource) {
 export function alfortCompletion(value: AlfortSource['completion']) {
   const raw = sourceText(value);
   switch (raw.trim().toUpperCase()) {
-    case 'TRUE': return 'Отмечено (TRUE)';
-    case 'FALSE': return 'Не отмечено (FALSE)';
+    case 'TRUE': return 'Отмечено';
+    case 'FALSE': return 'Не отмечено';
     default: return raw;
   }
 }

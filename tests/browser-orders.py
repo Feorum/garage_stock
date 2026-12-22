@@ -33,7 +33,7 @@ def task(number, work='W01', assigned=ME, status='pending', worker=None):
 def order(number, source='owner', tasks=None):
     return {
         'id': f'aaaaaaaa-aaaa-4aaa-8aaa-{number:012d}',
-        'order_number': f'SYNTHETIC-{number:03d}',
+        'order_number': f'G-{number:06d}',
         'vehicle': f'Synthetic vehicle {number}', 'vin': '', 'colour': 'Grey',
         'vehicle_group_code': 'VG02', 'vehicle_group_name': 'e7 new / S50',
         'source': source, 'status': 'published', 'instructions': 'Synthetic operational instructions',
@@ -67,7 +67,7 @@ def finish_context(context, errors, live):
 
 
 def check_quick_access(browser, base):
-    archived = {**order(82), 'status': 'closed', 'closed_at': '2026-10-28T11:00:00Z'}
+    archived = {**order(82), 'vin': 'TEST0000000000082', 'status': 'closed', 'closed_at': '2026-10-28T11:00:00Z'}
     custom = {'id': 'cccccccc-cccc-4ccc-8ccc-000000000082', 'vehicle': 'Кастомный седан', 'visit_date': '2026-10-30',
               'status': 'open', 'version': 1, 'services': 'Полировка', 'payments': [], 'allocations': []}
     for width in (320, 1440):
@@ -83,6 +83,8 @@ def check_quick_access(browser, base):
         field.fill('автомобиля с таким именем нет')
         expect(panel.get_by_role('status')).to_have_text('Заказы не найдены.')
         field.fill(archived['order_number'])
+        expect(panel.get_by_role('status')).to_have_text('Заказы не найдены.')
+        field.fill(archived['vin'])
         field.press('Enter')
         card = page.get_by_role('dialog', name='Карточка заказа')
         expect(card).to_contain_text(archived['vehicle'])
@@ -111,7 +113,7 @@ def check_quick_access(browser, base):
         draft_vehicle = page.get_by_label('Автомобиль', exact=True)
         draft_vehicle.fill('Несохранённый заказ')
         launch.click()
-        field.fill(archived['order_number'])
+        field.fill(archived['vehicle'])
         panel.get_by_role('link', name=archived['vehicle'], exact=False).click()
         expect(card).to_contain_text(archived['vehicle'])
         page.keyboard.press('Escape')

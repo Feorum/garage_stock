@@ -138,7 +138,8 @@ begin
   versions:=public.garage_list_orders();
   assert not exists(select from jsonb_array_elements(versions) x where x->>'id'=old_order::text);
   assert exists(select from jsonb_array_elements(versions) x where x->>'alfort_sheet_history'='true'
-    and x->>'vehicle'='Historical vehicle' and x->'tasks'='[]'::jsonb);
+    and x->>'vehicle'='Historical vehicle' and x->'tasks'='[]'::jsonb and x->>'colour'='Синий'
+    and x#>>'{alfort_source,wrapping}'='W01' and x->>'alfort_source_ambiguous'='false');
   assert versions::text not like '%750 BYN%';
   begin
     perform public.garage_alfort_mirror();

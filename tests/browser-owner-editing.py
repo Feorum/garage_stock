@@ -112,7 +112,7 @@ def run(args):
                 first = page.locator('.od-order').first
                 expect(first.locator('time')).to_have_attribute('datetime', '2026-11-14')
                 expect(first.locator('.visit-status')).to_have_text('В плане')
-                expect(first).to_contain_text(early['order_number'])
+                expect(first).not_to_contain_text(early['order_number'])
                 expect(page.locator('.owner-order-pane')).to_have_count(0)
                 expect(page.get_by_role('link', name='Утверждённые работы', exact=True)).to_have_count(0)
                 measurement = page.locator('.od-row').first.evaluate('(node) => ({height:node.getBoundingClientRect().height,width:node.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth})')
@@ -182,7 +182,7 @@ def run(args):
             card = expand(page, '[data-order-id]')
             expect(card.get_by_text('Текст таблицы изменился после проверки владельцем. Выбранные работы сохранены.', exact=True)).to_be_visible()
             detail = card.locator('.owner-order-detail')
-            expect(detail).to_contain_text(existing['order_number'])
+            expect(detail).not_to_contain_text(existing['order_number'])
             expect(detail.locator('.owner-board-phase')).to_have_text('В работе')
             expect(detail.get_by_text('Исходная заявка менеджера', exact=False)).to_have_count(0)
             expect(detail.get_by_role('button', name='К списку заказов', exact=True)).to_have_count(0)
@@ -294,7 +294,7 @@ def run(args):
             card.get_by_text('Исходная заявка менеджера · только владельцу',exact=True).click()
             for text in ['Original first occurrence','Original second occurrence','Latest first occurrence','Latest second occurrence']:
                 expect(card.get_by_text(text,exact=True)).to_be_visible()
-            expect(card.get_by_text('Не отмечено как выполненное (нет)',exact=True)).to_have_count(4)
+            expect(card.get_by_text('Не отмечено',exact=True)).to_have_count(4)
             passed.append('all duplicate source observations remain visible in the Owner-only original and latest reference')
             finish(context, errors, live)
 
@@ -370,15 +370,13 @@ def run(args):
                 smoke.ready(page, 'Test Owner' if role == 'admin' else 'Test Mechanic')
                 card = (expand(page, f'[data-order-id="{current["id"]}"]') if role == 'admin'
                         else open_visit(page, current['id']))
-                if role == 'mechanic':
-                    card.get_by_text('Указания и заметки', exact=True).click()
-                else:
-                    expect(card.get_by_role('region', name='Комментарий менеджера')).to_be_visible()
-                expect(card.get_by_text(current['manager_comment'], exact=True)).to_be_visible()
+                expect(card.get_by_role('region', name='Комментарий к Заказу')).to_contain_text(current['manager_comment'])
                 assert card.locator('b').filter(has_text='Plain text').count() == 0
                 page.evaluate("__garageOrderState.orders[0].manager_comment = 'New Manager detail after Owner review'; __garageOrderState.orders[0].manager_comment_updated_at = '2026-11-15T12:15:00Z'")
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(card.get_by_text('New Manager detail after Owner review', exact=True)).to_be_visible()
+                if role == 'mechanic':
+                    card.get_by_text('Указания и заметки', exact=True).click()
                 expect(card.get_by_text('Указания по работе' if role == 'admin' else 'Keep recorded instruction', exact=True)).to_be_visible()
                 page.screenshot(path=str(args.output / f'{role}-manager-comment-mobile.png'), full_page=True)
                 if role == 'mechanic':
@@ -396,12 +394,11 @@ def run(args):
             page.goto(base + '/index.html#manager-orders')
             smoke.ready(page, 'Test Mechanic')
             card = open_visit(page, current['id'])
-            card.get_by_text('Указания и заметки', exact=True).click()
-            expect(card.get_by_text('Current Manager text', exact=True)).to_be_visible()
+            expect(card.get_by_role('region', name='Комментарий к Заказу')).to_contain_text('Current Manager text')
             expect(card.get_by_text('Outdated automatic Manager text', exact=True)).to_have_count(0)
             page.evaluate("__garageOrderState.orders[0].manager_comment = ''; __garageOrderState.orders[0].manager_comment_updated_at = '2026-11-15T12:15:00Z'")
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(card.get_by_label('Комментарий менеджера', exact=True)).to_have_count(0)
+            expect(card.get_by_role('region', name='Комментарий к Заказу')).to_have_text('Комментарий к Заказу - Нет.')
             expect(card.get_by_text('Outdated automatic Manager text', exact=True)).to_have_count(0)
             passed.append('replaced or deleted Manager comments do not resurrect earlier automatic instructions')
             finish(context, errors, live)

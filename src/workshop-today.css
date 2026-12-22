@@ -146,3 +146,7 @@
   .work-visit .today-names { max-width: 6.5rem; }
   .today-group-title a { gap: 3px; font-size: .75rem; }
 }
+
+.today-comment-visit { padding: .65rem var(--gap-card); border-top: 1px solid var(--line); }
+.today-comment-visit > a { display: inline-block; font-weight: 650; margin-bottom: .35rem; }
+.today-comment-visit .owner-mechanic-comments { padding: .55rem .65rem; border: 0; border-radius: var(--radius); }

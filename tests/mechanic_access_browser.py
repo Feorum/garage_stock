@@ -1,6 +1,8 @@
 """Keyboard, identity and rate settings through the normal browser entry points."""
 from playwright.sync_api import expect
 
+from mechanic_calendar_browser import exercise_calendar
+
 
 def exercise_accounts(browser, base, new_page):
     profile = {'id': 'a2331903-73ce-47ca-aac2-92ee4fd60921', 'name': 'Тестовый Механик', 'role': 'mechanic', 'active': True}
@@ -28,11 +30,12 @@ def exercise_accounts(browser, base, new_page):
         password.fill(fixture['namePassword'])
         page.get_by_role('button', name='Войти', exact=True).click()
         nav = page.get_by_role('navigation', name='Кабинет механика')
-        expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'История', 'Мои выплаты'])
+        expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'Календарь', 'История', 'Мои выплаты'])
         expect(nav.get_by_role('link', name='Мои работы')).to_have_attribute('aria-current', 'page')
         expect(page.get_by_role('link', name='Механики', exact=True)).to_have_count(0)
         expect(page.get_by_text('Сводка', exact=False)).to_have_count(0)
-        expect(page.get_by_label('Дата заказа', exact=True)).to_be_visible()
+        expect(page.get_by_label('Дата заказа', exact=True)).to_have_count(0)
+        expect(page.get_by_role('searchbox')).to_have_count(0)
         assert page.evaluate("__garageCalls.filter(c => c.method === 'setSession').length") == 1
         assert page.evaluate("__garageCalls.filter(c => c.method === 'invoke' && c.action !== 'register').every(c => c.action === 'login')")
         assert not errors and not live, (errors, live)
@@ -112,6 +115,8 @@ def exercise_accounts(browser, base, new_page):
         assert not errors and not live, (errors, live)
     finally:
         ctx.close()
-    return ['name sign-in verifies the mechanic session and keeps owner settings private',
+    exercise_calendar(browser, base, new_page)
+    return ['read-only mechanic calendar shows two weeks on mobile across both orientations',
+            'name sign-in verifies the mechanic session and keeps owner settings private',
             'the account menu opens personal name, email and password settings',
             'owner approves a request, creates a mechanic without email, sets access and rates, and removes a profile']

@@ -81,10 +81,16 @@ export function settlementResultLabel(row, column, result, original = false) {
   if (row.source_row == null && isSettlementMoney(column) && result.status !== 'error') return settlementMoneyLabel(result.value);
   return resultLabel(result, (original ? source : current)?.type);
 }
+// Earlier prefill versions wrote the backend order reference on its own line.
+// Strip it for presentation only, including for the original workbook snapshot.
+export function visibleSettlementNote(note) {
+  if (typeof note !== 'string') return undefined;
+  return note.replace(/^Заказ G-[0-9]{6,}[ \t]*(?:\r?\n|$)/gm, '').replace(/\bG-[0-9]{6,}\b/g, '') || undefined;
+}
 export function settlementCellNote(row, column, original = false) {
   const note = (original ? row.original_cells : row.cells)?.[column]?.note
     ?? row.metadata?.cell_sources?.[column]?.note;
-  return typeof note === 'string' && note !== '' ? note : undefined;
+  return visibleSettlementNote(note);
 }
 export function ledgerHeaders(sheet, section, rows = []) {
   const selected = sheet.metadata?.sections?.find(item => item.id === section);

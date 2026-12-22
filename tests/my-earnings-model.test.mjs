@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { statementByVisit } from '../src/my-earnings-model.ts';
+import { personalPaymentStatus, statementByVisit, statementMonth } from '../src/my-earnings-model.ts';
 
 const visit = { order_id: 'visit', custom: false, vehicle: 'Автомобиль' };
 const payout = { ...visit, paid_on: '2026-01-03', amount_kopeks: 5000 };
@@ -49,4 +49,29 @@ test('an unmarked visit and a pending mark alone do not imply a zero payment', (
     assert.equal(entry.paidKopeks, null);
     assert.equal(entry.balanceKopeks, null);
   }
+});
+
+test('closing month and payment month are independent and an unknown legacy date stays available', () => {
+  const unknown = { ...visit, order_id: 'unknown', closed_on: '2026-01-03', accrued_kopeks: null };
+  const entries = statementByVisit({
+    accruals: [
+      { ...visit, closed_on: '2025-12-30', accrued_kopeks: 8650 },
+      { ...visit, order_id: 'legacy', accrued_kopeks: 4500 }, unknown,
+    ],
+    payouts: [{ ...payout, amount_kopeks: 3000 }, { ...payout, paid_on: '2026-01-05', amount_kopeks: 2000 }],
+    unpaid: [{ ...unknown, marked_on: '2026-01-01' }],
+  });
+  const december = statementMonth(entries, '2025-12');
+  assert.equal(december.accruedKopeks, 8650);
+  assert.equal(december.receivedKopeks, null);
+  assert.equal(december.orders[0].paidKopeks, 5000);
+  assert.equal(december.orders[0].balanceKopeks, 3650);
+  assert.equal(personalPaymentStatus(december.orders[0]).text, 'Частично');
+  assert.equal(december.undated[0].orderId, 'legacy');
+  const january = statementMonth(entries, '2026-01');
+  assert.equal(january.accruedKopeks, null);
+  assert.equal(january.receivedKopeks, 5000);
+  assert.equal(january.payouts.length, 2);
+  assert.equal(january.payouts[0].payout.paid_on, '2026-01-05');
+  assert.equal(personalPaymentStatus(january.orders[0]).text, 'Выплата ожидается');
 });

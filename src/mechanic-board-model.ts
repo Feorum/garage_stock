@@ -1,4 +1,7 @@
-import { finishedAt, isTerminal, participants, taskName, type Order, type Task, type VehicleWorkflow } from './shift-model';
+import {
+  finishedAt, hasPersonalMark, isTerminal, isWrappingOperation, lastPersonalMark, ownStage, participants,
+  primaryTasks, taskName, wrappingStages, type Order, type Task, type VehicleWorkflow, type WrappingStage,
+} from './shift-model';
 import { newestFirst } from './order-calendar';
 import type { Profile } from './workspace-types';
 
@@ -19,7 +22,15 @@ export type Change = {
   | { action: 'check'; taskId: string }
   | { action: 'uncheck'; taskId: string; version: number }
   | { action: 'submit'; taskId?: never; version: number; note: string }
+  | { action: 'stage'; taskId?: string; stage: WrappingStage; checked: boolean }
+  | { action: 'comment'; taskId?: never; note: string }
 );
+export function changeKey(change: Change) {
+  if (change.action === 'stage') return 'stage/' + change.orderId;
+  if (change.action === 'comment') return 'comment/' + change.orderId;
+  return change.taskId || change.orderId;
+}
+
 export interface ChangeState {
   change: Change;
   status: 'pending' | 'unknown' | 'rejected';
@@ -34,7 +45,7 @@ export function isWorkOpen(order: BoardOrder) {
 type Mechanic = Pick<Profile, 'id' | 'name' | 'color'>;
 
 function projectPendingWork(task: BoardTask, change: ChangeState | undefined, mechanic: Mechanic): BoardTask {
-  if (change?.status !== 'pending' || !change.change.taskId) return task;
+  if (change?.status !== 'pending' || !['check', 'uncheck'].includes(change.change.action)) return task;
   const previous = participants(task);
   const own = previous.find(member => member.mechanic_id === mechanic.id);
   if (change.change.action === 'check') {
@@ -63,11 +74,12 @@ function workProgress(order: BoardOrder, tasks: BoardTask[], pending: boolean) {
 }
 
 export function boardWork(order: BoardOrder, mechanic: Mechanic, changes: Record<string, ChangeState>, history: boolean) {
-  const workChanges = Object.values(changes).filter(({ change }) => change.orderId === order.id && change.taskId);
+  const workChanges = Object.values(changes).filter(({ change }) =>
+    change.orderId === order.id && (change.action === 'check' || change.action === 'uncheck'));
   const taskPending = workChanges.some(change => change.status === 'pending');
   const taskUnknown = workChanges.some(change => change.status === 'unknown');
   const editable = !history && isWorkOpen(order);
-  let tasks = order.tasks;
+  let tasks = primaryTasks(order.tasks);
   if (history) {
     tasks = [...tasks].sort((a, b) => newestFirst(
       a.completed_at || finishedAt(a, mechanic.id), b.completed_at || finishedAt(b, mechanic.id),
@@ -75,8 +87,8 @@ export function boardWork(order: BoardOrder, mechanic: Mechanic, changes: Record
   } else if (editable && taskPending) {
     tasks = tasks.map(task => projectPendingWork(task, changes[task.id], mechanic));
   }
-  const ownConfirmation = tasks.some(task => task.status !== 'cancelled' && participants(task).some(person =>
-    person.status === 'confirmed' && person.mechanic_id === mechanic.id));
+  const compatibility = order.tasks.filter(task => isWrappingOperation(task.work_code));
+  const ownConfirmation = hasPersonalMark({ ...order, tasks: [...tasks, ...compatibility] }, mechanic.id);
   const canSubmit = editable && (taskPending ? ownConfirmation : !!order.vehicle_workflow?.can_submit);
   return { tasks, taskPending, taskUnknown, ownConfirmation, canSubmit, ...workProgress(order, tasks, taskPending) };
 }
@@ -84,11 +96,28 @@ export function boardWork(order: BoardOrder, mechanic: Mechanic, changes: Record
 // A saved check changes the version. Advance the draft only if the work the mechanic reviewed still matches.
 export function handoffChecklist(tasks: readonly BoardTask[], partial: boolean) {
   return JSON.stringify([partial, tasks.map(task => [task.id, taskName(task), task.status,
-    participants(task).filter(member => member.status === 'confirmed').map(member => member.mechanic_id).sort()])]);
+    participants(task).filter(member => member.status === 'confirmed').map(member => member.mechanic_id).sort(),
+    ...wrappingStages.map(stage => task.stages?.[stage].participants.map(member => member.mechanic_id).sort() || [])])]);
 }
 
 export function matchesSavedHandoff(order: BoardOrder, checklist: string) {
   if (!isWorkOpen(order) || !order.vehicle_workflow?.can_submit) return false;
-  const { partial } = workProgress(order, order.tasks, false);
-  return handoffChecklist(order.tasks, partial) === checklist;
+  const tasks = primaryTasks(order.tasks);
+  const { partial } = workProgress(order, tasks, false);
+  return handoffChecklist(tasks, partial) === checklist;
+}
+
+export function activeVisits(orders: BoardOrder[], mechanic: string) {
+  return orders.filter(order => isWorkOpen(order) && hasPersonalMark(order, mechanic))
+    .sort((a, b) => newestFirst(lastPersonalMark(a, mechanic), lastPersonalMark(b, mechanic)));
+}
+
+export function stageControl(tasks: BoardTask[], stage: WrappingStage, mechanic: string) {
+  const eligible = tasks.filter(task => task.status !== 'cancelled' && task.stages);
+  const marked = eligible.filter(task => ownStage(task, stage, mechanic));
+  const checked = marked.length === 0 ? false : marked.length === eligible.length ? true : 'mixed';
+  const allowed = checked === true
+    ? marked.some(task => task.stages?.[stage].can_uncheck_work)
+    : eligible.some(task => !ownStage(task, stage, mechanic) && task.stages?.[stage].can_check_work);
+  return { checked, allowed, intent: checked !== true } as const;
 }

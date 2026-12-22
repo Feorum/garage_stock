@@ -11,6 +11,7 @@ const OWNER = [
 ];
 const MECHANIC = [
   { id: 'my-work', label: 'Мои работы', icon: 'clipboard' },
+  { id: 'calendar', label: 'Календарь', icon: 'calendar' },
   { id: 'history', label: 'История', icon: 'history' },
   { id: 'my-pay', label: 'Мои выплаты', icon: 'finance' },
 ];
@@ -58,7 +59,7 @@ export function resolveRoute(role, hash = '') {
   const tool = finance || settings;
   const match = sections.find(item => item.id === (finance ? 'finance' : settings ? 'settings' : id));
   const section = match || sections[0];
-  const record = match && !['home', 'today', 'mechanics', 'more', 'my-pay'].includes(match.id) &&
+  const record = match && !['home', 'today', 'mechanics', 'more', 'calendar', 'my-pay'].includes(match.id) &&
     /^[A-Za-z0-9_-]{1,100}$/.test(rawRecord || '') ? rawRecord : undefined;
   return { section, id: tool ? id : section?.id, record, view, query, label: tool ? tool.label : section?.label };
 }

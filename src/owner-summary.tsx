@@ -1,7 +1,7 @@
 import { quoteTasks, type Choice } from './owner-order-draft';
 import { quoteWithGift } from './owner-gift';
 import { useEffect, useState } from 'preact/hooks';
-import { isAlfortSource, type AlfortSource } from './alfort-source';
+import { alfortCompletion, isAlfortSource, type AlfortSource } from './alfort-source';
 import { AlfortFields } from './alfort-source-view';
 import type { GarageClient } from './shift-model';
 import { customerPrice, money } from './pay-model';
@@ -125,11 +125,7 @@ const rawFields: [string, string][] = [
 ];
 function Snapshot({ title, raw }: { title: string; raw: Raw }) {
   const display = (key: string) =>
-    key === 'completion' && /^(true|false)$/i.test(String(raw[key]))
-      ? String(raw[key]).toLowerCase() === 'true'
-        ? 'Отмечено как выполненное (да)'
-        : 'Не отмечено как выполненное (нет)'
-      : String(raw[key] ?? '') || '—';
+    key === 'completion' ? alfortCompletion(raw[key]) || 'Пусто' : String(raw[key] ?? '') || '—';
   return (
     <section>
       <h4>{title}</h4>

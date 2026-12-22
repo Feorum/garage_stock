@@ -274,25 +274,49 @@ def exercise_mechanic_payout(browser, base, new_page):
         context.close()
 
     # Only the recipient's projection crosses into the second browser session.
-    visit = {'order_id': saved['p_order_id'], 'custom': saved['p_custom'], 'vehicle': order['vehicle']}
+    visit = {'order_id': saved['p_order_id'], 'custom': saved['p_custom'], 'vehicle': order['vehicle'],
+             'colour': 'Синий', 'vin_suffix': '8021', 'closed_on': '2025-12-30'}
     other = {**visit, 'custom': False, 'vehicle': 'Другой заказ'}
     statement = {
-        'accruals': [{**visit, 'accrued_kopeks': 12346}, {**other, 'accrued_kopeks': None},
-                     {**visit, 'order_id': 'zero', 'vehicle': 'Без отметки', 'accrued_kopeks': 0}],
-        'payouts': [{**visit, 'paid_on': saved['p_moved_on'], 'amount_kopeks': saved['p_amount_kopeks']}],
+        'accruals': [{**visit, 'accrued_kopeks': 8650}, {**other, 'accrued_kopeks': None},
+                     {**visit, 'order_id': 'zero', 'vehicle': 'Без отметки', 'accrued_kopeks': 0},
+                     {**visit, 'order_id': 'legacy', 'closed_on': None, 'vehicle': 'Старый визит', 'accrued_kopeks': 4500},
+                     {**visit, 'order_id': 'complete', 'vehicle': 'Полная выдача', 'accrued_kopeks': 5000}],
+        'payouts': [{**visit, 'paid_on': saved['p_moved_on'], 'amount_kopeks': 3000},
+                    {**visit, 'paid_on': '2026-01-04', 'amount_kopeks': 2000},
+                    {**visit, 'order_id': 'complete', 'paid_on': '2025-12-30', 'amount_kopeks': 5000}],
         'unpaid': [{**visit, 'marked_on': '2025-12-29'}, {**other, 'marked_on': '2025-12-30'}],
     }
 
     reads = []
+    release_previous = asyncio.Event()
+    entered_previous = asyncio.Event()
+    block_next = False
+    next_account = False
 
-    def mechanic_rpc(name, args):
+    async def mechanic_rpc(name, args):
+        nonlocal block_next, next_account
         reads.append((name, args))
-        return {'data': statement if name == 'garage_my_statement' else [], 'error': None}
+        if name != 'garage_my_statement':
+            return {'data': [], 'error': None}
+        if block_next:
+            block_next = False
+            next_account = True
+            entered_previous.set()
+            await release_previous.wait()
+            return {'data': statement, 'error': None}
+        if next_account:
+            return {'data': {'accruals': [], 'unpaid': [], 'payouts': []}, 'error': None}
+        return {'data': statement, 'error': None}
+
+    async def wait_for_previous():
+        await asyncio.wait_for(entered_previous.wait(), timeout=3)
 
     profile = {'userId': 'a', 'profile': {'name': 'Анна', 'role': 'mechanic'}}
     context, page, errors, live = new_page(browser, profile, {'width': 320, 'height': 844})
     try:
         page.expose_function('__garageRpcFixture', mechanic_rpc)
+        page.expose_function('__garagePreviousStatementEntered', wait_for_previous)
         page.goto(base + '/index.html#my-work')
         expect(page.get_by_text('Заказов пока нет.', exact=True)).to_be_visible()
         page.get_by_role('link', name='История', exact=True).focus()
@@ -301,28 +325,74 @@ def exercise_mechanic_payout(browser, base, new_page):
         page.keyboard.press('Enter')
         expect(page).to_have_url(base + '/index.html#my-pay')
         expect(page.get_by_role('link', name='Мои выплаты')).to_have_attribute('aria-current', 'page')
+        month = page.get_by_label('Месяц выплат')
+        month.fill('2025-12')
         cards = page.get_by_role('article')
         paid = cards.filter(has_text=visit['vehicle'])
-        expect(paid.locator('dt')).to_have_text(['Начислено вам', 'Подтверждённые выплаты', 'Остаток по записям'])
-        expect(paid.locator('dd').first).to_contain_text('123,46')
-        expect(paid.locator('dd').nth(1)).to_contain_text('50,00')
-        expect(paid.get_by_role('listitem')).to_contain_text('03.01.2026 · 50,00')
-        expect(paid.locator('.personal-balance dd')).to_contain_text('73,46')
-        expect(paid).not_to_contain_text('Выплата ожидается')
+        expect(paid).to_contain_text('86,50')
+        expect(paid).to_contain_text('50,00')
+        expect(paid.locator('.statement-balance')).to_contain_text('36,50')
+        expect(paid).to_contain_text('Частично')
+        expect(paid).to_contain_text('VIN …8021')
+        expect(paid).to_contain_text('30.12.2025')
+        paid.locator('summary').click()
+        expect(paid.get_by_role('listitem').first).to_contain_text('04.01.2026')
+        expect(paid.get_by_role('listitem').first).to_contain_text('20,00')
+        expect(paid.get_by_role('listitem').nth(1)).to_contain_text('03.01.2026')
+        expect(paid.get_by_role('listitem').nth(1)).to_contain_text('30,00')
         pending = cards.filter(has_text=other['vehicle'])
         expect(pending).to_contain_text('Сумма уточняется')
         expect(pending).to_contain_text('Выплата ожидается')
         expect(pending).not_to_contain_text('Остаток')
         unmarked = cards.filter(has_text='Без отметки')
-        expect(unmarked.locator('dt')).to_have_text('Начислено вам')
-        expect(unmarked.locator('dd')).to_contain_text('0,00')
-        expect(unmarked).to_contain_text('Владелец ещё не отметил выплату')
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.set_viewport_size({'width': 390, 'height': 844})
+        expect(unmarked.locator('.statement-status')).to_have_text('Нет отметки')
+        expect(unmarked).to_contain_text('0,00')
+        expect(cards.filter(has_text='Полная выдача').locator('.statement-status')).to_have_text('Выплачено')
+        expect(page.locator('.statement-totals')).to_contain_text('Уточняется')
+        expect(page.get_by_role('button', name='Заказы 4', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='Выплаты 1', exact=True)).to_be_visible()
+        page.get_by_text('Заказы без даты закрытия · 1', exact=True).click()
+        expect(cards.filter(has_text='Старый визит')).to_be_visible()
+        page.get_by_role('button', name='Скрыть суммы').click()
+        expect(paid.get_by_role('listitem').first).not_to_contain_text('20,00')
+        expect(page.locator('.statement-money').filter(has_text=re.compile(r'\d,\d{2}'))).to_have_count(0)
+        page.get_by_role('button', name='Следующий месяц').click()
+        expect(month).to_have_value('2026-01')
+        expect(page.get_by_role('button', name='Заказы 0', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='Выплаты 2', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Выплаты 2', exact=True).click()
+        payouts = page.locator('.statement-payout-list > li')
+        expect(payouts).to_have_count(2)
+        expect(payouts.first).to_contain_text('04.01.2026')
+        expect(payouts.first).to_contain_text('30.12.2025')
+        expect(payouts.first).not_to_contain_text('20,00')
+        page.get_by_role('button', name='Показать суммы').click()
+        expect(payouts.first).to_contain_text('20,00')
+        expect(page.locator('.statement-totals')).to_contain_text('50,00')
+        for width in (320, 390, 430):
+            page.set_viewport_size({'width': width, 'height': 844})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.reload()
-        expect(paid.locator('.personal-balance dd')).to_contain_text('73,46')
+        month.fill('2026-01')
+        page.get_by_role('button', name='Выплаты 2', exact=True).click()
+        expect(payouts.first).to_contain_text('20,00')
+
+        # Retain a previous account's response in flight during an SDK account switch.
+        block_next = True
+        page.get_by_role('button', name='Обновить выплаты').click()
+        page.evaluate('() => __garagePreviousStatementEntered()')
+        page.evaluate("""() => {
+            __garageTest.switchDuringProfile = { id: 'b', profile: { name: 'Борис', role: 'mechanic' } };
+            __garageAuth.refresh();
+        }""")
+        expect(page.locator('.account-menu > summary')).to_contain_text('Борис')
+        release_previous.set()
+        expect(page.get_by_role('button', name='Заказы 0', exact=True)).to_be_visible()
+        expect(page.locator('.personal-statement')).not_to_contain_text(visit['vehicle'])
+        expect(page.locator('.personal-statement')).not_to_contain_text('86,50')
+
         assert all(name in ('garage_list_orders', 'garage_my_statement') and not args for name, args in reads)
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors and not live, (errors, live)
     finally:
+        release_previous.set()
         context.close()

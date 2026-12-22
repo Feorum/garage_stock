@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { dayLabel, instantLabel, taskName, type GarageClient } from './shift-model';
+import { dayLabel, instantLabel, stageLabel, taskName, type GarageClient } from './shift-model';
 import { decimal, formatRoundingAdjustment, hundredths, money } from './pay-model';
 import { errorText, isConflict, read, type Mutate, type OwnerOrder, type Staff } from './owner-model';
 import { MechanicRates } from './mechanic-rates';
-import { payrollFund, previewExcessKopeks, usesSeparateStageBudget, type Amount, type Payroll } from './order-payroll-model';
+import { payrollFund, previewExcessKopeks, usesSeparateStageBudget, type Amount, type Payroll, type StageShare } from './order-payroll-model';
 import './order-payroll.css';
 
 interface SaveArgs {
@@ -131,6 +131,14 @@ function Calculation({ order, client, mutate, staff }: Props) {
   const pendingExcess = previewExcessKopeks(model, editor?.key, amount);
   const fund = payrollFund(model);
 
+  function stageBreakdown(shares: StageShare[]) {
+    return <dl class="payroll-amounts">{shares.map(share =>
+      <div key={share.task_id + share.stage + share.mechanic_id}>
+        <dt>{service(share.task_id)} · {stageLabel[share.stage]} · {names([share.mechanic_id])}</dt>
+        <dd>{fmt(share.kopeks)}</dd>
+      </div>)}</dl>;
+  }
+
   function row(label: string, key: string, current: Amount, auto: Amount, override: Amount, note?: string) {
     const active = editor?.key === key;
     return <div key={key} class={'payroll-amount-row' + (active ? ' is-editing' : '')}><dt>{label}</dt><dd>
@@ -164,8 +172,14 @@ function Calculation({ order, client, mutate, staff }: Props) {
     </dd></div>;
   }
   return <div class="payroll-calculation">
+    {order.wrapping_needs_review && <p class="notice">Проверьте прежние отметки подготовки и загрева. Состав работ или исполнителей не удалось определить однозначно.</p>}
     {failed && <p role="alert">Не удалось обновить расчёт. <button type="button" class="button" onClick={refresh}>Повторить</button></p>}
     {(!model.closed || model.missing_prices?.length || model.missing_rates.length) ? <p class="muted">Предварительный расчёт по выполненным работам.</p> : null}
+    {!!model.pending_stage_shares?.length && <details open>
+      <summary>Отмеченные этапы до окончания оклейки</summary>
+      {stageBreakdown(model.pending_stage_shares)}
+      <p class="field-hint">Эти доли войдут в начисление после выполнения оклейки соответствующих деталей.</p>
+    </details>}
     {model.missing_prices?.length ? <p class="notice">Для расчёта нужны цены работ: {model.missing_prices.map(service).join(', ')}.</p> : null}
     {model.missing_rates.length > 0 && <p class="notice">Укажите ставки на дату работы: {model.missing_rates.map(r => r.name + ' · ' + dayLabel(r.work_date)).join(', ')}.</p>}
     <dl class="payroll-amounts">
@@ -173,7 +187,7 @@ function Calculation({ order, client, mutate, staff }: Props) {
         <div><dt>«Цена» работ · прайс Б/н BYN минус 20%</dt><dd>{fmt(model.basis_kopeks)}</dd></div>
         {(wrappingSteps || savedSteps) && <>
           {model.wrapping_basis_kopeks !== model.basis_kopeks && <div><dt>«Цена» оклейки</dt><dd>{fmt(model.wrapping_basis_kopeks)}</dd></div>}
-          <div><dt>Подготовка и загрев · по 3% «Цены» оклейки</dt><dd>{fmt(model.stage_budget_kopeks)}{model.stage_budget_kopeks != null && ' за этап'}</dd></div>
+          <div><dt>Бюджет подготовки и загрева · по 3% «Цены» оклейки</dt><dd>{fmt(model.stage_budget_kopeks)}{model.stage_budget_kopeks != null && ' за этап'}</dd></div>
           <div><dt>«Цена» за вычетом подготовки и загрева</dt><dd>{fmt(model.budget_basis_kopeks)}</dd></div>
         </>}
         <div><dt>Лимит основных работ · 25%</dt><dd>{fmt(model.cap_kopeks)}</dd></div>
@@ -211,6 +225,11 @@ function Calculation({ order, client, mutate, staff }: Props) {
       {!editor && !model.confirmed_wrapping_steps && <button type="button" class="button" disabled={!editable}
         onClick={() => begin('roles')}>Выбрать исполнителей подготовки и загрева</button>}
     </>}
+    {!!model.stage_shares?.length && <details>
+      <summary>Начисления за этапы по деталям</summary>
+      {stageBreakdown(model.stage_shares)}
+      <p class="field-hint">Доли до итогового округления и ручных корректировок.</p>
+    </details>}
     {editor?.key === 'roles' && <form class="payroll-editor" onSubmit={e => { e.preventDefault(); void save(); }}>
       <div class="payroll-role-grid">{(['p_prep_ids', 'p_heat_ids'] as const).map(field =>
         <RoleField key={field} name={field === 'p_prep_ids' ? 'Подготовка' : 'Загрев'} ids={editor.inputs[field]} roster={[...roster.values()]} disabled={busy}

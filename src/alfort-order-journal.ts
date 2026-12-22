@@ -1,4 +1,4 @@
-import { alfortColumns, sourceText, type AlfortSource } from './alfort-source';
+import { alfortColumns, alfortCompletion, sourceText, type AlfortSource } from './alfort-source';
 import type { CustomOrderSummary, DashboardOrder } from './dashboard-model';
 import { orderDay } from './order-calendar';
 import type { AlfortMirrorData, AlfortMirrorRow } from './owner-alfort-mirror';
@@ -67,7 +67,7 @@ export function alfortJournalOrders(orders: DashboardOrder[], standard: OwnerOrd
         ? task.people?.filter(member => member.status === 'confirmed').map(member => member.name) || [] : []) || [];
     return {
       ...(actual ? applicationRow(actual) : {
-        id: row.id, href: '', isCustom: false, number: saved?.order_number || '', group: '',
+        id: row.id, href: '', isCustom: false, group: '',
         sourceLabel: 'GPT ALFORT', holder: '', people: [], confirmedPeople: [...new Set(snapshotPeople.filter(Boolean))], works: [],
         catalogueKopeks: null, catalogueRateMissing: false, archived: false, inReview: false,
         status: row.state, tone: row.state === 'planned' ? 'pending' : row.state,
@@ -109,6 +109,7 @@ function alfortCell(order: AlfortJournalOrder, column: AlfortColumn) {
   if (column === 'people') return order.confirmedPeople.join(', ');
   if (order.sheetRow) {
     const { raw } = order.sheetRow;
+    if (column === 'completion') return alfortCompletion(raw.completion) || 'Пусто';
     return sourceText(column === 'date' ? raw.date_display ?? raw.date : raw[column]);
   }
   switch (column) {
@@ -117,7 +118,7 @@ function alfortCell(order: AlfortJournalOrder, column: AlfortColumn) {
     case 'vin': return order.vin;
     case 'colour': return order.colour;
     case 'manager_label': return order.manager;
-    case 'completion': return order.status === 'closed' || order.tone === 'completed' ? 'TRUE' : 'FALSE';
+    case 'completion': return alfortCompletion(order.status === 'closed' || order.tone === 'completed');
     default: return '';
   }
 }
@@ -136,7 +137,7 @@ export const alfortOrderColumns = Object.fromEntries(alfortColumnIds.map(column 
 
 export function matchesAlfortOrder(order: AlfortJournalOrder, query: string) {
   const needle = query.trim().toLocaleLowerCase('ru-RU');
-  return !needle || [order.date, order.number, order.phaseLabel, order.date.split('-').reverse().join('.'),
+  return !needle || [order.date, order.phaseLabel, order.date.split('-').reverse().join('.'),
     ...alfortColumnIds.map(column => alfortCell(order, column)),
     order.sheetRow?.raw.wrapping_note, order.sheetRow?.raw.tint_note,
   ].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));

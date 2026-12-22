@@ -77,7 +77,22 @@ export function createClient() {
     const status = { pending: 'assigned', in_progress: 'working', blocked: 'blocked', completed: 'confirmed' }[task.status] || 'assigned';
     return ids.map(mechanic_id => ({ mechanic_id, name: memberName(mechanic_id), status, confirmed_at: task.completed_at || null }));
   }
-  const taskVisible = task => members(task).some(person => person.mechanic_id === user.id);
+  const isWrapping = task => /^W(0[1-9]|1[0-8])$/.test(task.work_code) && task.status !== 'cancelled';
+  const ownStage = task => Object.values(task.stages || {}).some(stage =>
+    stage.participants.some(person => person.mechanic_id === user.id));
+  const taskVisible = task => members(task).some(person => person.mechanic_id === user.id) || ownStage(task);
+  function stagesFor(task, order) {
+    if (!isWrapping(task)) return undefined;
+    const open = currentRole() === 'mechanic' && order.status === 'published' && workflow(order).state !== 'review';
+    const entries = ['prep', 'heat'].map(stage => {
+      const state = task.stages?.[stage];
+      const participants = clone(state?.participants || []);
+      const me = participants.find(person => person.mechanic_id === user.id);
+      return [stage, {participants, can_check_work: open && !me && state?.can_check_work !== false,
+        can_uncheck_work: open && !!me && (state?.can_uncheck_work ?? me.confirmation_origin === 'mechanic')}];
+    });
+    return Object.fromEntries(entries);
+  }
   function readable(task, order) {
     const participants = members(task).map(person => {
       const color = person.color || staff.find(row => row.id === person.mechanic_id)?.color;
@@ -91,7 +106,7 @@ export function createClient() {
     const can_uncheck_work = currentRole() === 'mechanic' && order.status === 'published' &&
       ['available', 'active'].includes(workflow(order).state) && task.status === 'completed' &&
       me?.status === 'confirmed' && inlineChecks.has(task.id + ':' + user.id);
-    return { ...clone(task), participants, my_status: me?.status || null, can_see_notes, can_check_work,
+    return { ...clone(task), stages: stagesFor(task, order), participants, my_status: me?.status || null, can_see_notes, can_check_work,
       can_uncheck_work,
       roster_locked: participants.some(person => person.status === 'confirmed'),
       notes: can_see_notes ? clone(task.notes || []) : [], blocker_reason: can_see_notes ? task.blocker_reason : '' };
@@ -107,16 +122,19 @@ export function createClient() {
     };
   }
   function readableWorkflow(order, tasks) {
+    tasks = tasks.filter(task => !['OPS_PREP', 'OPS_HEAT'].includes(task.work_code));
     const current = workflow(order);
     const owner = currentRole() === 'admin';
     const mine = current.holder_id === user.id;
     const completed = tasks.filter(task => task.status === 'completed').length;
     const unfinished = tasks.filter(task => !['completed', 'cancelled'].includes(task.status)).length;
     const can_submit = !owner && order.status === 'published' && current.state !== 'review' &&
-      tasks.some(task => members(task).some(person => person.mechanic_id === user.id && person.status === 'confirmed'));
+      tasks.some(task => task.status !== 'cancelled' && (ownStage(task) ||
+        members(task).some(person => person.mechanic_id === user.id && person.status === 'confirmed')));
     return { ...clone(current), holder_name: current.holder_id ? memberName(current.holder_id) : null,
       can_submit,
-      ...(can_submit && { has_unfinished_work: order.tasks.some(task => !['completed', 'cancelled'].includes(task.status)) }),
+      ...(can_submit && { has_unfinished_work: order.tasks.some(task => !['OPS_PREP', 'OPS_HEAT'].includes(task.work_code) &&
+        !['completed', 'cancelled'].includes(task.status)) }),
       completed_count: completed, unfinished_count: unfinished,
       can_take: !owner && current.state === 'available' && tasks.some(task => task.status !== 'cancelled' &&
         (order.source === 'manager' && task.status !== 'completed' || taskVisible(task))),
@@ -359,6 +377,8 @@ export function createClient() {
       return clone(result);
     }
     if (name === 'garage_list_orders') return { data: visibleOrders(), error: null };
+    if (name === 'garage_my_statement') return {data: clone(fixture.statement || {accruals:[],payouts:[],unpaid:[]}), error:null};
+    if (name === 'garage_mechanic_calendar') return {data: clone(fixture.calendar || []), error:null};
     if (name === 'garage_order_timeline') {
       const order = visibleOrders().find(item => item.id === args.p_order_id);
       if (!order) return errorResult('Order unavailable.', '42501');
@@ -527,6 +547,45 @@ export function createClient() {
       const version = args.p_expected_version + 1;
       pricing.set(args.p_task_id, { version, override_kopeks: args.p_override_kopeks, private_comment: args.p_private_comment });
       result = { data: version, error: null };
+    } else if (name === 'garage_comment_order' || name === 'garage_set_wrapping_stage') {
+      const order = orders.find(item => item.id === args.p_order_id);
+      if (!order || currentRole() !== 'mechanic' || !visibleOrders().some(item => item.id === order.id))
+        return errorResult('Visit unavailable.', '42501');
+      if (order.status !== 'published' || workflow(order).state === 'review')
+        return errorResult('Order changed.', '40001');
+      const instant = new Date().toISOString();
+      if (name === 'garage_comment_order') {
+        const note = args.p_note.trim();
+        if (!note || note.length > 2000) return errorResult('Invalid comment', '22023');
+        const comment = { id: crypto.randomUUID(), author: memberName(user.id), note, created_at: instant };
+        (order.mechanic_comments ||= []).push(comment);
+        result = {data:{...comment,order_id:order.id},error:null};
+      } else {
+        const stage = args.p_stage;
+        const eligible = order.tasks.filter(task => isWrapping(task) && (!args.p_task_id || task.id === args.p_task_id) &&
+          (order.source === 'manager' || taskVisible(task)));
+        if (!eligible.length || !['prep','heat'].includes(stage)) return errorResult('Work unavailable.', '42501');
+        let changed = false;
+        for (const task of eligible) {
+          const stages = stagesFor(task, order);
+          const part = stages[stage];
+          if (args.p_checked && part.can_check_work) {
+            part.participants.push({mechanic_id:user.id,name:memberName(user.id),status:'confirmed',
+              confirmed_at:instant,confirmation_origin:'mechanic'});
+          } else if (!args.p_checked && part.can_uncheck_work) {
+            part.participants = part.participants.filter(person => person.mechanic_id !== user.id);
+          } else continue;
+          part.can_check_work = !args.p_checked;
+          part.can_uncheck_work = args.p_checked;
+          task.stages = stages;
+          changed = true;
+        }
+        if (changed) {
+          order.version++;
+          inlineCheckedOrders.add(order.id);
+        }
+        result = {data:{order_id:order.id,stage,checked:args.p_checked,version:order.version},error:null};
+      }
     } else if (name === 'garage_check_work') {
       const order = orders.find(item => item.tasks.some(task => task.id === args.p_task_id));
       const task = order?.tasks.find(item => item.id === args.p_task_id);

@@ -5,7 +5,7 @@ import { WorkshopToday } from './workshop-today';
 import { Modal, NewOrderLink, PanelActions } from './interface';
 import { OwnerOrders } from './owner-orders';
 import { ReviewCard } from './owner-review';
-import { needsReview, readyForClosure } from './owner-review-model';
+import { hasOpenMechanicComments, needsReview, readyForClosure } from './owner-review-model';
 import { orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
 import { Reports } from './reports';
 import { isWrappingOperation, participants, taskName, type Task } from './shift-model';
@@ -130,7 +130,9 @@ export function OwnerReviewCount() {
   const orders = useResource(store.orders);
   const queue = orders.data && !orders.failed ? orders.data.filter(needsReview) : [];
   const count = queue.length;
-  const summary = 'На проверке · ' + count + '. Все работы выполнены · ' + queue.filter(readyForClosure).length;
+  const comments = queue.filter(hasOpenMechanicComments).length;
+  const summary = 'На проверке · ' + (count - comments) + '. Все работы выполнены · ' + queue.filter(readyForClosure).length +
+    (comments ? '. Комментарии механиков · ' + comments : '');
   return <>
     {count > 0 && <span class="nav-review-count" aria-hidden="true" data-count={count > 99 ? '99+' : count} title={summary} />}
     <span class="sr-only" id="nav-review-status">{count > 0 && summary}</span>
@@ -169,7 +171,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   }
   const all = orders || [];
   const scheduled = [...all].sort((a, b) =>
-    compareOrderDays(orderDay(a), orderDay(b)) || a.order_number.localeCompare(b.order_number, 'ru', { numeric: true }) || a.id.localeCompare(b.id));
+    compareOrderDays(orderDay(a), orderDay(b)) || a.id.localeCompare(b.id));
   const closed = all.filter(o => o.status === 'closed').sort((a, b) =>
     newestFirst(a.closed_at, b.closed_at) || a.id.localeCompare(b.id));
   const weekEnd = week && lastDayOfWeek(week);
@@ -181,7 +183,8 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   }) : [];
   const groups = [
     { label: 'Все работы выполнены', orders: queue.filter(readyForClosure) },
-    { label: 'Требуют доработки', orders: queue.filter(order => !readyForClosure(order)) },
+    { label: 'Требуют доработки', orders: queue.filter(order => !readyForClosure(order) && !hasOpenMechanicComments(order)) },
+    { label: 'Комментарии механиков', orders: queue.filter(hasOpenMechanicComments) },
   ];
   const journal = section === 'orders' || section === 'home';
   const intakeList = !primaryMirror && showIntakes && <ManagerIntakes intakes={intakes} failed={intakeError}
@@ -231,7 +234,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
         <span><time dateTime={week}>{formatOrderDay(week)}</time> — <time dateTime={weekEnd}>{formatOrderDay(weekEnd)}</time></span>
         <a href="#shift">За все даты</a>
       </div>}
-      <section class="owner-attention-group" aria-label="Передачи механиков">
+      <section class="owner-attention-group" aria-label="Передачи и комментарии механиков">
         {orders && !error && !queue.length && <p class="owner-board-empty">Нет заказов на проверке.</p>}
         {groups.filter(group => group.orders.length > 0).map(group =>
           <section class="owner-attention-group" aria-label={group.label} key={group.label}>

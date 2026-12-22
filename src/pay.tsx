@@ -68,7 +68,7 @@ function Worklist({ client, recordId }: { client: GarageClient; recordId?: strin
   const visible = (removed ? [...items, removed] : items).filter(item => {
     if (recordId) return item.task_id === recordId;
     if (editing === item.task_id) return true;
-    const names = [item.order_number, item.work_name, item.vehicle, ...item.candidates.map(person => person.name)];
+    const names = [item.work_name, item.vehicle, ...item.candidates.map(person => person.name)];
     return (filter === 'all' || (filter === 'pending') === (!item.order_payroll && item.pool_kopeks === null))
       && names.some(name => name.toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru')));
   });

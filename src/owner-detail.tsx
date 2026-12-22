@@ -2,24 +2,24 @@ import './owner-detail.css';
 import { qualifies, type GiftOffer } from './owner-gift';
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks';
 import { ExecutorMarker } from './executor-marker';
-import { dayLabel, isWrappingOperation, participants, taskName, wasReturned } from './shift-model';
+import { dayLabel, isWrappingOperation, participants, primaryTasks, taskName, wasReturned } from './shift-model';
 import type { Client } from './workspace-types';
 import { TaskPricing } from './owner-pricing';
 import { OrderPhotos } from './order-photos';
 import { OrderFilm } from './order-film';
 import { customerPrice, money } from './pay-model';
-import { orderAuthor, orderPhase, statusText, errorText, intakeAlfortSource, type Money, type OwnerOrder, type OwnerIntake, type Staff, type Mutate } from './owner-model';
+import { orderAuthor, orderPhase, ownerServiceTasks, statusText, errorText, intakeAlfortSource, type Money, type OwnerOrder, type OwnerIntake, type Staff, type Mutate } from './owner-model';
 import { useOrderFinancials } from './owner-order-financials';
 import { OwnerCommercial } from './owner-commercial';
 import { Price, SourceReference } from './owner-summary';
 import { isAlfortSource } from './alfort-source';
-import { AlfortConditions } from './alfort-source-view';
+import { OrderManagerComment } from './order-manager-comment';
 import { OrderPayroll } from './order-payroll';
 import { Progress, Status } from './interface';
 import { CircleAlert, CircleCheck, CircleDashed, Undo2 } from 'lucide-preact';
 import { OwnerHandoff } from './owner-handoff';
 import { useOwnerData, useResource } from './owner-data';
-import { ReviewActions } from './owner-review';
+import { MechanicComments, ReviewActions, StageTeam } from './owner-review';
 import { canVerify, missingReviewPrices } from './owner-review-model';
 import { OwnerReviewPanel } from './owner-review-panel';
 import { OrderTimeline } from './order-timeline';
@@ -155,16 +155,14 @@ export function OwnerDetail({
       window.removeEventListener('online', refresh);
     };
   }, []);
-  const currentTasks = order.tasks.filter(task => task.status !== 'cancelled');
+  const currentTasks = primaryTasks(order.tasks).filter(task => task.status !== 'cancelled');
   const completed = currentTasks.filter(task => task.status === 'completed').length;
   const workflow = order.vehicle_workflow;
   const verifying = canVerify(order);
   const rates = useResource(useOwnerData().prices);
   const missingPrice = verifying && !!missingReviewPrices(order, rates.data?.get(order.id)?.tasks).length;
   const returned = wasReturned(order);
-  const managerComment = order.manager_comment && <section class="order-manager-comment" aria-label="Комментарий менеджера">
-    <h3>Комментарий менеджера</h3><p>{order.manager_comment}</p>
-  </section>;
+  const canReturn = workflow?.can_return;
   const handoff = <OwnerHandoff order={order} />;
   const canOfferGift = published && offer && qualifies(
     offer,
@@ -209,7 +207,6 @@ export function OwnerDetail({
   const alfortIntake = intakeAlfortSource(intake) ? intake : undefined;
   return <>
     <article class="owner-order-detail order-sheet" aria-label={'Заказ ' + order.vehicle} ref={sheet}>
-      <div class="order-sheet-title"><span>Заказ {order.order_number}</span></div>
       <header class="order-detail-head">
         <h2>{order.vehicle}</h2>
         {workflow?.state === 'review' && missingPrice
@@ -237,7 +234,6 @@ export function OwnerDetail({
         {returned && workflow?.return_note && <section class="order-return-note">
           <h3>Причина возврата</h3><p>{workflow.return_note}</p>
         </section>}
-        {!verifying && managerComment}
         {order.instructions && order.instructions !== order.manager_comment &&
           !(order.instructions_from_manager && order.manager_comment_updated_at) &&
           <p class="order-detail-instructions">{order.instructions}</p>}
@@ -250,19 +246,23 @@ export function OwnerDetail({
           Для заказа найдено несколько строк GPT ALFORT. Механики видят последнюю подтверждённую строку.
         </p>}
         {(alfort || alfortIntake) && <SourceReference intake={alfortIntake} alfortSource={alfort} />}
-        {alfort && <AlfortConditions source={alfort} />}
+        {order.wrapping_needs_review && <p class="notice" role="alert">
+          Требуется сверка прежних отметок подготовки и загрева. Проверьте состав работ и исполнителей до закрытия заказа.
+        </p>}
+        <MechanicComments order={order} />
+        <OrderManagerComment comment={order.manager_comment} />
         {verifying && <>
           <button type="button" class="button button-small jump-to-closure"
             onClick={() => document.getElementById('closure-decision')?.focus()}>Перейти к сверке</button>
           <OwnerReviewPanel client={client} order={order} active={section === 'overview'} online={online}
-            showPrices={() => choose('prices')} notify={notify}>{managerComment}</OwnerReviewPanel>
+            showPrices={() => choose('prices')} notify={notify} />
         </>}
         <section class="order-scope" aria-label="Состав заказа">
           {!verifying && <div class="order-scope-heading"><h3>Состав работ</h3>
             <Progress done={completed} total={currentTasks.length} />
           </div>}
-          {!verifying && (order.tasks.length ? <ul>{order.tasks.map(task => <li key={task.id}>
-            <span>{taskName(task)}</span>
+          {!verifying && (order.tasks.length ? <ul>{ownerServiceTasks(order.tasks).map(task => <li key={task.id}>
+            <span>{taskName(task)}<StageTeam task={task} /></span>
             <span class="order-work-people">{participants(task).filter(person => person.status === 'confirmed')
               .map(person => <ExecutorMarker key={person.mechanic_id} name={person.name} id={person.mechanic_id} color={person.color} />)}</span>
             <small>{statusText[task.status] || task.status}</small>
@@ -272,13 +272,13 @@ export function OwnerDetail({
           </button>}
         </section>
         <footer class="order-sheet-footer">
-          {!verifying && workflow?.can_return && <>
+          {!verifying && canReturn && <>
             {handoff}
             <ReviewActions client={client} order={order} current={online}
               refresh={message => { if (message) notify(message); void reload(); }} />
           </>}
           <OrderTimeline client={client} orderId={order.id} version={order.version}>
-            {(verifying || !workflow?.can_return) && workflow &&
+            {(verifying || !canReturn) && workflow &&
               (workflow.handoff_tasks?.length || workflow.handoff_note || workflow.return_note) ? handoff : null}
           </OrderTimeline>
           <OwnerOrderNote client={client} orderId={order.id} />

@@ -8,8 +8,12 @@ export interface ReviewRate {
   effective_kopeks: number | null;
 }
 
+export function hasOpenMechanicComments(order: OwnerOrder) {
+  return order.status === 'published' && order.vehicle_workflow?.state !== 'review' && Boolean(order.mechanic_comments?.length);
+}
+
 export function needsReview(order: OwnerOrder) {
-  return order.status === 'published' && order.vehicle_workflow?.state === 'review';
+  return order.status === 'published' && (order.vehicle_workflow?.state === 'review' || hasOpenMechanicComments(order));
 }
 
 export function canVerify(order: OwnerOrder) {
@@ -20,7 +24,7 @@ export function canVerify(order: OwnerOrder) {
 }
 
 export function readyForClosure(order: OwnerOrder) {
-  return needsReview(order) && canVerify(order);
+  return order.vehicle_workflow?.state === 'review' && canVerify(order);
 }
 
 export interface ReviewSnapshot {

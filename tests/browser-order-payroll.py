@@ -187,7 +187,7 @@ def check_separate_stage_budget(browser, base):
 
         page.get_by_role('button', name='Расчёт механиков', exact=True).click()
         section = page.locator('.order-payroll')
-        expect(section.get_by_text('Подготовка и загрев · по 3% «Цены» оклейки').locator('..')).to_contain_text('24,72')
+        expect(section.get_by_text('Бюджет подготовки и загрева · по 3% «Цены» оклейки').locator('..')).to_contain_text('24,72')
         expect(section.get_by_text('«Цена» оклейки', exact=True)).to_have_count(0)
         expect(section.get_by_text('«Цена» за вычетом подготовки и загрева').locator('..')).to_contain_text('774,56')
         expect(section.get_by_text('Лимит основных работ · 25%').locator('..')).to_contain_text('193,64')

@@ -22,7 +22,7 @@ def exercise_owner_review(browser, base, smoke, output):
             work.append({'id': task_id, 'work_code': f'W{index:02}', 'work_name': label, 'status': status,
                          'participants': participants, 'version': 1})
             money.append({'task_id': task_id, 'net_kopeks': catalogue, 'effective_kopeks': agreed})
-        visits.append({'id': order_id, 'vehicle': code, 'order_number': f'T-{number}', 'source': 'manager', 'version': 1,
+        visits.append({'id': order_id, 'vehicle': code, 'order_number': f'G-{number:06d}', 'source': 'manager', 'version': 1,
                        'status': state if state in ('closed', 'cancelled') else 'published',
                        'vehicle_group_code': 'VG02', 'created_at': '2026-10-20T08:30:00Z', 'closed_at': closed_at, 'tasks': work,
                        'planned_date': planned_date, 'due_date': due_date, 'colour': colour,
@@ -99,7 +99,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(nav.get_by_role('link', name='Ещё' if width == 320 else 'К закрытию', exact=True)).to_have_attribute('aria-current', 'page')
             expect(page.get_by_role('heading', name='К закрытию', exact=True)).to_be_visible()
             attention = page.get_by_role('region', name='Требует внимания')
-            expect(attention.get_by_role('region', name='Передачи механиков')).to_be_visible()
+            expect(attention.get_by_role('region', name='Передачи и комментарии механиков')).to_be_visible()
             ready_region = attention.get_by_role('region', name='Все работы выполнены', exact=True)
             partial_region = attention.get_by_role('region', name='Требуют доработки', exact=True)
             for order_id in (ready, missing, zero, unavailable, partial):
@@ -124,7 +124,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(job(card, 'Зеркала')).not_to_contain_text('Исполнитель Б')
             expect(job(card, 'Зеркала')).to_contain_text(re.compile(r'4,55\s*BYN'))
             expect(card).not_to_contain_text(re.compile(r'231,45|Отменённый бампер|Исполнитель В|НДС|VAT'))
-            expect(card).to_contain_text('T-1')
+            expect(card).not_to_contain_text('G-000001')
             expect(card).to_contain_text('Графитовый')
             expect(card.locator('time')).to_have_attribute('datetime', '2026-10-30')
             expect(card).to_have_class(re.compile(r'\border-weekday-5\b'))
@@ -251,7 +251,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(order_card(page, ready)).to_contain_text('К сверке')
             expect(order_card(page, ready).locator('.job-progress')).to_contain_text('2/2')
             expect(order_card(page, ready)).to_contain_text('Графитовый')
-            expect(order_card(page, ready)).to_contain_text('T-1')
+            expect(order_card(page, ready)).not_to_contain_text('G-000001')
             expect(order_card(page, missing)).to_contain_text('Уточнить цену')
             expect(order_card(page, ready).locator('time')).to_have_attribute('datetime', '2026-10-30')
             expect(order_card(page, active)).to_contain_text('Дата не назначена')
@@ -279,7 +279,7 @@ def exercise_owner_review(browser, base, smoke, output):
             expect(order_link(page, ready)).to_have_count(0)
             order_link(page, partial).click()
             expect(drawer).to_contain_text('Belgee X50')
-            private_note = drawer.get_by_role('region', name='Комментарий к заказу')
+            private_note = drawer.get_by_role('region', name='Комментарий владельца')
             private_note.get_by_role('textbox').fill('Забрать ключи утром')
             private_note.get_by_role('button', name='Сохранить комментарий').click()
             expect(private_note.get_by_role('status')).to_have_text('Комментарий сохранён.')

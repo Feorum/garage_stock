@@ -25,13 +25,16 @@ do $$
 declare data jsonb:=public.garage_my_statement(); row jsonb;
 begin
   select item into strict row from jsonb_array_elements(data->'accruals') item where item->>'vehicle'='Personal statement fixture';
-  if row is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","accrued_kopeks":12346}'::jsonb then
+  if row-array['colour','vin_suffix','closed_on'] is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","accrued_kopeks":12346}'::jsonb then
     raise exception 'Personal statement returned financial fields outside the recipient share'; end if;
+  if row->>'closed_on' is distinct from (clock_timestamp() at time zone 'Europe/Minsk')::date::text
+    or row->'colour' is distinct from 'null'::jsonb or row->'vin_suffix' is distinct from 'null'::jsonb then
+    raise exception 'A new custom close needs its Minsk business date and no inferred vehicle identifiers'; end if;
   select item into strict row from jsonb_array_elements(data->'payouts') item where item->>'vehicle'='Personal statement fixture';
-  if row is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","paid_on":"2026-01-03","amount_kopeks":5000}'::jsonb then
+  if row-array['colour','vin_suffix','closed_on'] is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","paid_on":"2026-01-03","amount_kopeks":5000}'::jsonb then
     raise exception 'Personal disbursement must match the linked recipient and its actual date'; end if;
   select item into strict row from jsonb_array_elements(data->'unpaid') item where item->>'vehicle'='Personal statement fixture';
-  if row is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","marked_on":"2025-12-29"}'::jsonb then
+  if row-array['colour','vin_suffix','closed_on'] is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","marked_on":"2025-12-29"}'::jsonb then
     raise exception 'The earlier pending mark must stay separate and carry no cash amount'; end if;
 end $$;
 set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000003';
@@ -48,7 +51,7 @@ declare statement jsonb:=public.garage_my_statement(); mark jsonb;
 begin
   select item into strict mark from jsonb_array_elements(statement->'unpaid') item
     where item->>'order_id'='93e70000-0000-4000-8000-000000000001';
-  if mark is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","marked_on":"2025-12-30"}'::jsonb
+  if mark-array['colour','vin_suffix','closed_on'] is distinct from '{"order_id":"93e70000-0000-4000-8000-000000000001","custom":true,"vehicle":"Personal statement fixture","marked_on":"2025-12-30"}'::jsonb
     or exists(select from jsonb_array_elements((statement->'payouts')||(statement->'accruals')) item
       where item->>'order_id'=mark->>'order_id') then
     raise exception 'A pending mark must not grant an accrual or expose another account’s payout'; end if;

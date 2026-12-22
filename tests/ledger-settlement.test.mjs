@@ -8,6 +8,15 @@ import {
 
 const number = (value) => ({ type: 'number', value });
 
+test('legacy order references are excluded from displayed notes without changing the saved note', () => {
+  const note = 'Из книги\nЗаказ G-000034\nКапот · Акт 14/12';
+  const row = { cells: { C: { note } }, original_cells: { C: { note } } };
+  assert.equal(settlementCellNote(row, 'C'), 'Из книги\nКапот · Акт 14/12');
+  assert.equal(settlementCellNote(row, 'C', true), 'Из книги\nКапот · Акт 14/12');
+  assert.equal(row.cells.C.note, note);
+  assert.equal(row.original_cells.C.note, note);
+});
+
 test('settlements retain additive input text alongside the numeric total', () => {
   assert.deepEqual(parseSettlementAmount(' = 70,25 + 15.25 - .5 ', true), {
     value: 85,

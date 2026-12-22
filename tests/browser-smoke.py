@@ -13,11 +13,13 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 import threading
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright, expect
 from mechanic_access_browser import exercise_accounts
+from owner_comments_browser import exercise_owner_comments
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,7 +157,7 @@ def run(args):
             # Both roles load only their own workspace navigation.
             for role, name, expected_links, forbidden in [
                 ('admin', 'Test Owner', ['Сегодня', 'Заказы', 'Расписание', 'К закрытию', 'Финансы', 'Отчёты', 'Механики', 'Настройки'], 'История'),
-                ('mechanic', 'Test Mechanic', ['Мои работы', 'История', 'Мои выплаты'], 'Отчёты'),
+                ('mechanic', 'Test Mechanic', ['Мои работы', 'Календарь', 'История', 'Мои выплаты'], 'Отчёты'),
             ]:
                 viewport = {'width': 320, 'height': 844} if role == 'mechanic' else None
                 context, page, errors, live = new_page(browser, {'profile': {'name': name, 'role': role}}, viewport)
@@ -195,6 +197,8 @@ def run(args):
                 passed.append(role + ' role, route guard, workspace/privacy and logout')
                 context.close()
 
+            exercise_owner_comments(browser, base, sys.modules[__name__])
+            passed.append('Owner review of an active visit with a mechanic comment')
             context, page, errors, live = new_page(browser, {'profile': {'name': 'Test Manager', 'role': 'manager'}})
             page.goto(base + '/index.html#manager-orders')
             expect(page.get_by_role('heading', name='Не удалось открыть рабочее пространство')).to_be_visible()

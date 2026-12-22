@@ -1,16 +1,21 @@
-import { ArrowRight, Camera, ChevronDown, Undo2, WifiOff } from 'lucide-preact';
+import { ArrowRight, Camera, ChevronDown, ChevronRight, Undo2, WifiOff } from 'lucide-preact';
 import { Progress } from './interface';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { AlfortConditions, AlfortDetails, AlfortPreview } from './alfort-source-view';
+import { AlfortDetails, AlfortPreview } from './alfort-source-view';
 import { isAlfortSource } from './alfort-source';
 import { readHandoffDrafts, storeHandoffDrafts } from './handoff-draft';
+import { CommentForm } from './mechanic-comment';
+import { MechanicHistoryCard, VehicleColour, personalEvents } from './mechanic-history';
+import { OrderManagerComment } from './order-manager-comment';
+import { usePersonalStatement } from './personal-statement';
 import { OrderPhotos } from './order-photos';
 import { OrderTimeline } from './order-timeline';
-import { WorkRow, Instructions, HandoffForm, handoffLabel, type Draft } from './mechanic-vehicle';
+import { WorkRow, StageControls, Instructions, HandoffForm, handoffLabel, type Draft } from './mechanic-vehicle';
 import { useBoardChanges, useBoardOrders } from './mechanic-board-data';
-import { boardWork, handoffChecklist, isWorkOpen, matchesSavedHandoff, type BoardOrder, type ChangeState } from './mechanic-board-model';
-import { hasMechanicHistory, historyOrderDate, instantLabel, matchesVisit, mine, sortHistoryVisits, sortVisits, taskName, wasReturned } from './shift-model';
+import { activeVisits, boardWork, handoffChecklist, isWorkOpen, matchesSavedHandoff, type BoardOrder, type ChangeState } from './mechanic-board-model';
+import { hasMechanicHistory, historyOrderDate, matchesVisit, mine, sortHistoryVisits, sortVisits, taskName, wasReturned } from './shift-model';
 import { formatOrderDay, orderDay, weekdayClass } from './order-calendar';
+import type { StatementVisit } from './my-earnings-model';
 import type { Client, Navigate, Profile } from './workspace-types';
 import './mechanic-board.css';
 
@@ -21,12 +26,8 @@ interface BoardFilters {
 const allDates: BoardFilters = { day: '', query: '' };
 const workPlural = new Intl.PluralRules('ru-RU');
 
-function previewTasks(tasks: BoardOrder['tasks'], query: string) {
-  if (tasks.length <= 3) return tasks;
-  const first = tasks.slice(0, 2);
-  if (!query) return first;
-  const matching = tasks.filter(task => taskName(task).toLocaleLowerCase('ru-RU').includes(query)).slice(0, 2);
-  return [...matching, ...first.filter(task => !matching.includes(task))].slice(0, 2);
+function previewTasks(tasks: BoardOrder['tasks']) {
+  return tasks.length <= 3 ? tasks : tasks.slice(0, 2);
 }
 
 function moreWorkLabel(count: number) {
@@ -44,8 +45,8 @@ interface BoardProps {
   navigate: Navigate;
 }
 
-function dateLabel(order: BoardOrder, day: string, actual?: string) {
-  const label = actual ? 'Выполнение' : day === order.planned_date ? 'Запись' : 'Срок';
+function dateLabel(order: BoardOrder, day: string) {
+  const label = day === order.planned_date ? 'Запись' : 'Срок';
   return label + ' · ' + formatOrderDay(day);
 }
 
@@ -60,22 +61,18 @@ function workPriority(order: BoardOrder, profileId: string) {
   return 2;
 }
 
-function listOrders(orders: BoardOrder[], profileId: string, history: boolean) {
-  if (history) return sortHistoryVisits(orders, profileId, canOpenHistory);
+function workQueue(orders: BoardOrder[], profileId: string) {
   return sortVisits(orders.filter(isWorkOpen)).sort((first, second) => workPriority(first, profileId) - workPriority(second, profileId));
-}
-
-function cardStatus(order: BoardOrder, returned: boolean) {
-  if (order.alfort_sheet_history) return 'Завершён по таблице';
-  if (order.status === 'closed') return 'Закрыт';
-  if (order.status === 'cancelled') return 'Отменён';
-  if (returned) return 'Возвращён владельцем';
-  return order.vehicle_workflow?.state === 'review' ? 'На проверке у владельца' : '';
 }
 
 export function MechanicBoard({ client, profile, section, recordId, navigate }: BoardProps) {
   const board = useBoardOrders(client, profile.id);
   const actions = useBoardChanges(client, board.refresh);
+  // Both sections share the mounted board. Catch up with a handoff, peer
+  // check or closure even if its realtime signal has not reached this tab.
+  useEffect(() => {
+    if (board.latest.current) void board.refresh();
+  }, [section, board.refresh]);
   const [drafts, setDrafts] = useState(() => readHandoffDrafts(profile.id));
   const [temporary, setTemporary] = useState(false);
   useLayoutEffect(() => {
@@ -101,29 +98,42 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   const region = useRef<HTMLDivElement>(null);
   const history = section === 'history';
   const title = history ? 'История' : 'Мои работы';
-  const rows = useMemo(
-    () => listOrders(board.orders || [], profile.id, history),
-    [board.orders, profile.id, history],
-  );
-  const [filterState, setFilterState] = useState<Partial<Record<BoardSection, BoardFilters>>>({});
-  const filters = filterState[section] || allDates;
   const selected = recordId
     ? board.orders?.find(order => order.id === recordId || order.tasks.some(task => task.id === recordId))
     : undefined;
-  const search = filters.query.trim().toLocaleLowerCase('ru-RU');
-  const dateById = new Map(rows.map(order => [order.id,
-    (history ? historyOrderDate(order, profile.id)?.day : null) ?? orderDay(order) ?? '']));
-  const days = [...new Set([...dateById.values()].filter(Boolean))].sort();
-  if (history) days.reverse();
+  const rows = useMemo(() => {
+    const orders = board.orders || [];
+    if (!history) return workQueue(orders, profile.id);
+    const related = selected && orders.some(order => order.related_visit_ids?.includes(selected.id));
+    return sortHistoryVisits(orders, profile.id, order => canOpenHistory(order, profile.id) || (!!related && order === selected));
+  }, [board.orders, profile.id, history, selected]);
+  const [filters, setFilters] = useState(allDates);
+  const statement = usePersonalStatement(client, profile.id, history);
+  const statements = new Map<string, StatementVisit>();
+  for (const visit of statement.visits ?? []) {
+    if (!visit.custom) statements.set(visit.orderId, visit);
+  }
+  const inWork = useMemo(() => activeVisits(board.orders || [], profile.id), [board.orders, profile.id]);
+  const dateById = new Map(history ? rows.map(order => [order.id, historyOrderDate(order, profile.id).day]) : []);
+  const days = [...new Set([...dateById.values()].filter(Boolean))];
   const hasUndated = [...dateById.values()].includes('');
-  const visibleRows = rows.filter(order => {
+  const visibleRows = history ? rows.filter(order => {
     const matchesDay = !filters.day || (dateById.get(order.id) || 'undated') === filters.day;
     return order === selected || (matchesDay && matchesVisit(order, filters.query));
-  });
-  const filtered = Boolean(filters.day || search);
+  }) : rows;
+  const groups = new Map<string, BoardOrder[]>();
+  if (history) {
+    for (const order of visibleRows) {
+      const day = dateById.get(order.id) || '';
+      const group = groups.get(day);
+      if (group) group.push(order);
+      else groups.set(day, [order]);
+    }
+  }
+  const filtered = history && Boolean(filters.day || filters.query.trim());
 
   function changeFilters(next: BoardFilters) {
-    setFilterState(previous => ({ ...previous, [section]: next }));
+    setFilters(next);
     if (recordId) navigate(section);
   }
   const currentRoute = useRef({ section, recordId, revision: 0 });
@@ -131,19 +141,20 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     currentRoute.current = { section, recordId, revision: currentRoute.current.revision + 1 };
   }
   const expandedRoute = useRef('');
-  const queueScroll = useRef(0);
+  const listPosition = useRef<{ section: BoardSection; y: number; opener: HTMLElement | null }>();
   const expandedId = selected && rows.includes(selected) ? selected.id : '';
   useLayoutEffect(() => {
-    if (!expandedId || !matchMedia('(max-width: 760px)').matches) return;
-    window.scrollTo(0, 0);
-    return () => {
-      const row = region.current?.querySelector<HTMLButtonElement>('[data-shift-target="' + CSS.escape(expandedId) + '"]');
-      if (row?.isConnected && row.getAttribute('aria-expanded') === 'false') {
-        window.scrollTo(0, queueScroll.current);
-        row.focus({ preventScroll: true });
-      }
-    };
-  }, [expandedId]);
+    if (expandedId) {
+      if (history || matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
+      return;
+    }
+    const position = listPosition.current;
+    listPosition.current = undefined;
+    if (position?.section === section) {
+      window.scrollTo(0, position.y);
+      if (position.opener?.isConnected) position.opener.focus({ preventScroll: true });
+    }
+  }, [expandedId, section]);
   useLayoutEffect(() => {
     if (!recordId || !board.orders) {
       expandedRoute.current = '';
@@ -215,13 +226,22 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
   }
   async function repeat(state: ChangeState) {
     const accepted = await actions.retry(state);
-    if (accepted && !state.change.taskId) completedSubmission(state.change.orderId);
-    if (accepted && state.change.taskId) focusWork(state.change.taskId);
+    if (accepted && state.change.action === 'submit') completedSubmission(state.change.orderId);
+    if (accepted && state.change.taskId && state.change.action !== 'stage') focusWork(state.change.taskId);
+  }
+  function open(id?: string) {
+    if (id && !expandedId) {
+      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      listPosition.current = { section, y: window.scrollY, opener };
+    }
+    setNotice('');
+    navigate(section, id);
   }
   function feedback(inPanel: boolean) {
     return Object.entries(actions.changes).map(([id, state]) => {
       const onSelectedOrder = !!selected && visibleRows.includes(selected) && selected.id === state.change.orderId;
-      if (state.status === 'pending' || inPanel !== onSelectedOrder) return null;
+      if (state.status === 'pending' || inPanel !== onSelectedOrder ||
+          (state.change.action === 'comment' && onSelectedOrder && !history)) return null;
       const order = board.orders?.find((item) => item.id === state.change.orderId);
       const task = order?.tasks.find((item) => item.id === state.change.taskId);
       return (
@@ -255,9 +275,10 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
     <button type="button" class="button" onClick={() => setHandoffError('')}>Закрыть</button></p>;
 
   return (
-    <div ref={region} class={'mechanic-board' + (expandedId ? ' has-visit' : '')}>
+    <div ref={region} class={'mechanic-board' + (history ? ' mb-history' : '') + (expandedId ? ' has-visit' : '')}>
       <h1 tabIndex={-1} data-route-heading>
-        {title}{expandedId && <span class="sr-only"> · {selected?.vehicle} {selected?.order_number}</span>}
+        {title}{history && !expandedId && <span class="mb-list-count" aria-hidden="true">{visibleRows.length}</span>}
+        {expandedId && <span class="sr-only"> · {selected?.vehicle}</span>}
       </h1>
       {board.error && (
         <p class="mb-feedback" role="alert">
@@ -274,6 +295,21 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
           Автомобиль передан владельцу.{!history && <> <a href={'#history/' + encodeURIComponent(notice)}>Открыть в истории</a></>}
         </p>
       )}
+      {!history && !expandedId && inWork.length > 0 && <section class="mb-active" aria-label="В работе">
+        <h2>В работе <span class="mb-list-count">{inWork.length}</span></h2>
+        <div class="mb-active-strip">
+          {inWork.map((order, index) => {
+            const work = boardWork(order, profile, actions.changes, false);
+            return <button key={order.id} type="button" class={'mb-active-card' + (index === 0 ? ' is-recent' : '')}
+              data-active-visit={order.id} onClick={() => open(order.id)}>
+              <span class="mb-active-title"><strong>{order.vehicle}</strong><ChevronRight size={17} aria-hidden="true" /></span>
+              {order.colour && <VehicleColour colour={order.colour} />}
+              {order.vin && <span>VIN …{order.vin.slice(-4)}</span>}
+              {work.total > 0 ? <Progress done={work.completed} total={work.total} /> : <span>0/0</span>}
+            </button>;
+          })}
+        </div>
+      </section>}
       {!board.orders ? (
         !board.error && (
           <p class="shift-hint" role="status">
@@ -283,48 +319,59 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
       ) : (
         <section class="mb-order-list" aria-label={history ? 'Журнал заказов' : 'Очередь заказов'}>
           <div class="mb-list-header">
-            <h2>{history ? 'Журнал заказов' : 'Очередь заказов'} <span class="mb-list-count">{visibleRows.length}</span></h2>
-            <div class="mb-filters">
+            {!history && <h2>Очередь заказов <span class="mb-list-count">{visibleRows.length}</span></h2>}
+            {history && <div class="mb-filters">
               <label class="mb-search">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" />
                 </svg>
-                <input type="search" value={filters.query} placeholder="Поиск" aria-label="Поиск по автомобилю, номеру заказа или работе"
+                <input type="search" value={filters.query} placeholder="Авто, VIN или работа" aria-label="Поиск по автомобилю, VIN или работе"
                   onInput={event => changeFilters({ ...filters, query: event.currentTarget.value })} />
               </label>
               <select aria-label="Дата заказа" value={filters.day} onChange={event => changeFilters({ ...filters, day: event.currentTarget.value })}>
                 <option value="">Все дни</option>
                 {days.map(day => <option value={day} key={day}>{formatOrderDay(day)}</option>)}
-                {(hasUndated || filters.day === 'undated') && <option value="undated">Без даты</option>}
+                {(hasUndated || filters.day === 'undated') && <option value="undated">Дата не указана</option>}
                 {filters.day && filters.day !== 'undated' && !days.includes(filters.day) &&
                   <option value={filters.day}>{formatOrderDay(filters.day)}</option>}
               </select>
               {filtered && <button type="button" class="mb-clear" onClick={() => changeFilters(allDates)}>Сбросить</button>}
-            </div>
+            </div>}
           </div>
           {!visibleRows.length && <p class="shift-hint mb-empty">{filtered ? 'Подходящих заказов нет.' : history ? 'История пока пуста.' : 'Заказов пока нет.'}</p>}
-          {visibleRows.map((order) => {
-          const expanded = !!selected && selected.id === order.id;
-          const historyDate = history ? historyOrderDate(order, profile.id) : null;
-          const day = historyDate?.day ?? orderDay(order);
+          {history && statement.failed && <p class="mb-feedback" role="status">
+            Не удалось загрузить личные выплаты. <button class="button" type="button" onClick={statement.refresh}>Повторить</button>
+          </p>}
+          {history ? [...groups].map(([day, orders]) => <section key={day} class="mb-history-group">
+            <h2 class="mb-history-day">{day ? formatOrderDay(day) : 'Дата не указана'} <span>{orders.length}</span></h2>
+            {orders.map(order => <MechanicHistoryCard key={order.id} order={order} client={client} ownId={profile.id}
+              visit={statements.get(order.id)} statementFailed={statement.failed} statementLoading={!statement.visits && !statement.failed} expanded={expandedId === order.id}
+              locked={locked} query={filters.query} open={open}
+              related={expandedId === order.id ? (board.orders || []).filter(other => other.id !== order.id && order.related_visit_ids?.includes(other.id)) : []} />)}
+          </section>) : visibleRows.map((order) => {
+          const expanded = expandedId === order.id;
+          const day = orderDay(order);
           const { tasks, taskPending, taskUnknown, completed, total, partial, ownConfirmation, canSubmit } =
-            boardWork(order, profile, actions.changes, history);
+            boardWork(order, profile, actions.changes, false);
           const flow = order.vehicle_workflow;
           const returned = wasReturned(order);
           const personal = tasks.filter(task => task.status !== 'cancelled').map(task => mine(task, profile.id));
-          const status = cardStatus(order, returned) || (!history && !expanded
-            ? personal.some(state => state && state !== 'assigned') ? 'Моё участие'
+          const status = returned ? 'Возвращён владельцем' : (!expanded
+            ? ownConfirmation || personal.some(state => state && state !== 'assigned') ? 'Моё участие'
               : personal.includes('assigned') ? 'Назначено вам'
               : tasks.some(task => task.can_check_work) ? 'Доступно' : ''
             : '');
           const orderChange = actions.changes[order.id];
+          const stageChange = actions.changes['stage/' + order.id];
+          const stageBusy = stageChange?.status === 'pending';
+          const stageLocked = stageBusy || stageChange?.status === 'unknown';
           const waiting = waitingForWork.has(order.id);
           const sending = waiting || (!!orderChange && orderChange.status !== 'rejected');
           const draft = canSubmit && drafts[order.id];
           const checklist = draft || taskPending ? handoffChecklist(tasks, partial) : '';
           const currentDraft = draft && draft.projected === checklist
             ? { ...draft, version: order.version } : draft;
-          const preview = expanded ? [] : previewTasks(tasks, search);
+          const preview = expanded ? [] : previewTasks(tasks);
           const omitted = tasks.length - preview.length;
           const panelId = 'mb-works-' + order.id;
           const summaryId = 'mb-summary-' + order.id;
@@ -340,23 +387,16 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 aria-expanded={expanded}
                 aria-controls={panelId}
                 aria-describedby={descriptions || undefined}
-                onClick={() => {
-                  // Read the list position before the compact layout hides the other visits.
-                  if (!expanded) queueScroll.current = window.scrollY;
-                  setNotice('');
-                  navigate(section, expanded ? undefined : order.id);
-                }}
+                onClick={() => open(expanded ? undefined : order.id)}
               >
                 <span class="mb-order-heading">
                   <strong>{order.vehicle}</strong>
-                  {order.alfort_sheet_history && order.vin && <span class="mb-reference">{order.vin}</span>}
-                  {order.order_number && <span class="mb-reference">{order.order_number}</span>}
                   <span class="mb-order-meta">
-                    {day ? <time dateTime={day}>{dateLabel(order, day, historyDate?.timestamp)}</time>
+                    {day ? <time dateTime={day}>{dateLabel(order, day)}</time>
                       : <span>Дата не указана</span>}
                     {order.colour && <span class="mb-colour">{order.colour}</span>}
-                    {order.vin && !order.alfort_sheet_history && <span class="mb-vin">VIN …{order.vin.slice(-4)}</span>}
-                    {!expanded && !history && total > 0 && <Progress done={completed} total={total} />}
+                    {order.vin && <span class="mb-vin">VIN …{order.vin.slice(-4)}</span>}
+                    {!expanded && total > 0 && <Progress done={completed} total={total} />}
                   </span>
                   {status && <small class={`mb-order-status${returned ? ' mb-returned' : ''}`}>{status}</small>}
                   <ChevronDown aria-hidden="true" size={18} class="mb-chevron" />
@@ -378,9 +418,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                 )}
               </button>
               <div id={panelId} hidden={!expanded}>
-                {expanded && (order.alfort_sheet_history
-                  ? <div class="mb-panel"><p class="mb-history-note">Готовность отмечена в GPT ALFORT.</p></div>
-                  : <div class="mb-panel">
+                {expanded && <div class="mb-panel">
                     {!draft && <>{handoffWarning}{feedback(true)}</>}
                     {order.alfort_source_ambiguous && <p class="mb-history-note">
                       Показана последняя подтверждённая строка GPT ALFORT. Владельцу доступны совпадающие строки.
@@ -394,9 +432,14 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                     </section>}
                     {!draft && (
                       <>
-                        {alfort && <AlfortConditions source={alfort} />}
-                        <div class="mb-jobs-heading"><h2>Работы</h2><Progress done={completed} total={total} /></div>
-                        {!history && total > 0 && <p class="mb-check-hint">Галочка отмечает только ваше участие.</p>}
+                        <OrderManagerComment comment={order.manager_comment} />
+                        <div class="mb-jobs-heading"><h2>Работы</h2>
+                          {total > 0 ? <Progress done={completed} total={total} /> : <span>0/0</span>}
+                        </div>
+                        <StageControls tasks={tasks} ownId={profile.id} disabled={locked || sending || stageLocked} busy={stageBusy}
+                          toggle={(stage, checked) => {
+                            if (!handoffLock.current.has(order.id)) void actions.stage(order.id, stage, checked);
+                          }} />
                         <ul class="mb-work-list">
                           {tasks.map((task) => {
                             const change = actions.changes[task.id];
@@ -405,8 +448,10 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                                 key={task.id}
                                 task={task}
                                 ownId={profile.id}
-                                readOnly={history || !isWorkOpen(order)}
-                                disabled={locked || sending || change?.status === 'unknown'}
+                                disabled={locked || sending || stageLocked || change?.status === 'unknown'}
+                                stageToggle={(stage, checked) => {
+                                  if (!handoffLock.current.has(order.id)) void actions.stage(order.id, stage, checked, task.id);
+                                }}
                                 pending={change?.status === 'pending'}
                                 toggle={async (checked) => {
                                   if (handoffLock.current.has(order.id)) return;
@@ -420,22 +465,22 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                             );
                           })}
                         </ul>
-                        {!order.tasks.length && <p class="shift-hint">Нет доступных работ.</p>}
+                        {!tasks.length && <p class="shift-hint">Нет доступных работ.</p>}
                         <div class="mb-utilities">
-                          <Instructions order={order} />
                           <details class="mb-photos">
                             <summary><Camera size={17} aria-hidden="true" />Фото</summary>
                             <OrderPhotos key={order.id} client={client} orderId={order.id} upload={order.status === 'published'} offline={locked} />
                           </details>
-                          <OrderTimeline compact client={client} orderId={order.id} version={order.version} />
+                          <CommentForm key={order.id} orderId={order.id} comments={order.mechanic_comments}
+                            state={actions.changes['comment/' + order.id]} locked={locked}
+                            send={note => actions.comment(order.id, note)} retry={actions.retry} />
+                          <OrderTimeline compact client={client} orderId={order.id} version={order.version}
+                            localEntries={personalEvents(order, profile.id)} />
                         </div>
+                        <Instructions order={order} />
                         {alfort && <AlfortDetails source={alfort} />}
                       </>
                     )}
-                    {history && flow?.handed_at && (
-                      <p class="mb-history-note">Передан владельцу · {instantLabel(flow.handed_at)}</p>
-                    )}
-                    {history && flow?.handoff_note && <p class="mb-history-note">{flow.handoff_note}</p>}
                     {canSubmit &&
                       (currentDraft ? (
                         <HandoffForm
@@ -443,7 +488,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                           draft={currentDraft}
                           temporary={temporary}
                           partial={partial}
-                          disabled={locked || sending || taskUnknown}
+                          disabled={locked || sending || stageLocked || taskUnknown}
                           offline={!board.online}
                           sending={sending}
                           update={(next) => editDraft(order.id, next)}
@@ -468,7 +513,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                           type="button"
                           class="button mb-handoff button-primary"
                           data-submit-vehicle={order.id}
-                          disabled={locked || sending || taskUnknown}
+                          disabled={locked || sending || stageLocked || taskUnknown}
                           onClick={() => {
                             setHandoffError('');
                             editDraft(order.id, { version: order.version, note: '',
@@ -479,10 +524,9 @@ export function MechanicBoard({ client, profile, section, recordId, navigate }: 
                         </button>
                         </div>
                       ))}
-                    {!history && !canSubmit && !locked && !ownConfirmation && order.tasks.some(task => task.can_check_work) &&
+                    {!canSubmit && !locked && !ownConfirmation && order.tasks.some(task => task.can_check_work) &&
                       <p class="mb-check-hint mb-eligibility">Чтобы передать автомобиль, отметьте своё участие.</p>}
-                  </div>
-                )}
+                  </div>}
               </div>
             </article>
           );

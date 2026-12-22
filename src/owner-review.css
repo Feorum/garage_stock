@@ -9,6 +9,7 @@
 .owner-review-service { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
 .owner-review-executors { display: flex; flex-wrap: wrap; gap: .2rem; }
 .owner-review-executors small, .owner-review-no-jobs { color: var(--muted); }
+.owner-stage-team { display: block; color: var(--muted); margin-top: .2rem; font-size: .82rem; overflow-wrap: anywhere; }
 .owner-review-amount { max-width: 8rem; font-size: .88rem; font-weight: 650; font-variant-numeric: tabular-nums; text-align: end; overflow-wrap: anywhere; }
 .owner-review-no-jobs { margin: 0; padding: var(--gap-row) var(--gap-card); border-top: 1px solid var(--line); }
 .owner-review-note { margin: 0; padding: var(--gap-row) var(--gap-card); border-top: 1px solid var(--line); background: var(--surface-raised); }
@@ -118,3 +119,8 @@
 }
 .owner-review-incomplete strong { display: block; font-size: .865rem; }
 .owner-review-incomplete { margin-top: .55rem; }
+
+.owner-mechanic-comments ul { list-style: none; padding: 0; margin: 0; }
+.owner-mechanic-comments li { font-size: .875rem; padding-block: .35rem; }
+.owner-mechanic-comments li + li { border-top: 1px solid var(--line); }
+.owner-mechanic-comments time { color: var(--muted); }

@@ -28,6 +28,15 @@ test('a partial handoff stays in the queue, while only complete work can be veri
   assert.equal(canVerify({ ...legacy, tasks: [order.tasks[2]] }), false);
 });
 
+test('a comment adds attention without granting or revoking a previous close permission', () => {
+  const withNote = { ...order, mechanic_comments: [{ note: 'Проверить кромку' }],
+    vehicle_workflow: { ...flow, state: 'available' } };
+  assert.equal(needsReview(withNote), true);
+  assert.equal(readyForClosure(withNote), false);
+  assert.equal(canVerify(withNote), true);
+  assert.equal(canVerify({ ...withNote, vehicle_workflow: { ...withNote.vehicle_workflow, can_close: false } }), false);
+});
+
 test('a review belongs to one order, version and token', () => {
   assert.equal(reviewProblem(order, snapshot), null);
   assert.equal(reviewProblem(order, { ...snapshot, token: '' }), 'error');

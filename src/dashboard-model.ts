@@ -32,7 +32,6 @@ export interface DashboardOrder {
   href: string;
   isCustom: boolean;
   vehicle: string;
-  number: string;
   vin: string;
   colour: string;
   group: string;
@@ -70,7 +69,7 @@ function standardRow(order: OwnerOrder): DashboardOrder {
   const people = new Map(works.flatMap(work => work.people.map(person => [person.id, person] as const)));
   return {
     id: order.id, key: order.id, href: '#orders/' + encodeURIComponent(order.id),
-    isCustom: false, vehicle: order.vehicle, number: order.order_number || '', vin: order.vin || '',
+    isCustom: false, vehicle: order.vehicle, vin: order.vin || '',
     colour: order.colour || '', group: order.vehicle_group_name || '', sourceLabel: orderAuthor(order),
     manager: order.manager_label || '', holder: order.vehicle_workflow?.holder_name || '',
     date: day, dateKind: !day ? 'none' : day === order.planned_date ? 'planned' : 'due',
@@ -105,7 +104,7 @@ function customRow(order: CustomOrderSummary): DashboardOrder {
   const date = orderDay({ planned_date: order.visit_date });
   return {
     id: order.id, key: 'custom-' + order.id, href: '#orders/custom-' + encodeURIComponent(order.id),
-    isCustom: true, vehicle: order.vehicle, number: '', vin: '', colour: '', group: '',
+    isCustom: true, vehicle: order.vehicle, vin: '', colour: '', group: '',
     sourceLabel: 'Вы', manager: '', holder: '', date, dateKind: date ? 'visit' : 'none',
     status: order.status, phaseLabel: closed ? 'Закрыт' : 'Открыт', tone: closed ? 'closed' : 'open',
     inReview: false, archived: closed, people: [], works: [], catalogueKopeks: null,
@@ -143,7 +142,7 @@ export function dashboardOrders(
   });
   return rows.concat(custom.map(customRow)).sort((a, b) =>
     compareOrderDays(a.date, b.date) || Number(a.isCustom) - Number(b.isCustom) ||
-    a.number.localeCompare(b.number, 'ru', { numeric: true }) || a.key.localeCompare(b.key));
+    a.key.localeCompare(b.key));
 }
 
 export function mechanicDashboardOrder(order: Order, section: string, mechanicId: string): DashboardOrder {
@@ -229,7 +228,7 @@ export function dashboardCatalogueTotal(orders: DashboardOrder[]) {
 export function matchesOrder(order: DashboardOrder, query: string) {
   const needle = query.trim().toLocaleLowerCase('ru-RU');
   return !needle || [
-    order.vehicle, order.number, order.vin, order.colour, order.group, order.sourceLabel,
+    order.vehicle, order.vin, order.colour, order.group, order.sourceLabel,
     order.manager, order.holder, order.phaseLabel, order.date, order.date.split('-').reverse().join('.'),
     order.isCustom ? 'Кастомный' : 'Стандарт', ...order.people.map(person => person.name),
     ...order.works.map(work => work.name),

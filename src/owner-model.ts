@@ -1,10 +1,11 @@
 import type { PrivatePricing, Payout } from './pay-model';
 import type { GarageClient, Order, Task } from './shift-model';
 import { isAlfortSource } from './alfort-source';
-import { participants } from './shift-model';
+import { isWrappingOperation, participants, primaryTasks } from './shift-model';
 import { WORKS, AVAILABLE_WORKS } from './catalogue.js';
 
 export interface OwnerOrder extends Order {
+  wrapping_needs_review?: boolean;
   vehicle_group_code: string;
   version: number;
   closed_at?: string | null;
@@ -106,11 +107,23 @@ export const statusText: Record<string, string> = {
   completed: 'Выполнено',
 };
 
+// A historical order may have only a visit-wide mark. Keep that evidence
+// without repeating the compatibility rows for newly tracked operations.
+export function ownerServiceTasks(tasks: Task[]) {
+  if (!tasks.some(task => task.stages)) return tasks;
+  return tasks.filter(task => {
+    if (!isWrappingOperation(task.work_code)) return true;
+    const stage = task.work_code === 'OPS_PREP' ? 'prep' : 'heat';
+    return task.status === 'completed' && !tasks.some(t => t.stages?.[stage].participants.length);
+  });
+}
+
 export function orderPhase(order: OwnerOrder) {
   if (order.status === 'closed') return { label: 'Закрыт', tone: 'closed' };
   if (order.status === 'cancelled') return { label: 'Отменён', tone: 'closed' };
   const tasks = order.tasks.filter(task => task.status !== 'cancelled');
-  if (tasks.length && tasks.every(task => task.status === 'completed')) {
+  const services = primaryTasks(tasks);
+  if (services.length && services.every(task => task.status === 'completed')) {
     return { label: 'Выполнен', tone: 'completed' };
   }
   const active = order.vehicle_workflow?.state === 'active' || order.vehicle_workflow?.state === 'review'

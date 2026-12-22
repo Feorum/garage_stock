@@ -2,13 +2,13 @@ import { useState } from 'preact/hooks';
 import { CircleAlert } from 'lucide-preact';
 import { Modal, PanelActions, Status } from './interface';
 import { alfortColumns, alfortCompletion, sourceText, type AlfortSource } from './alfort-source';
+import { OrderManagerComment } from './order-manager-comment';
 import { AlfortFields } from './alfort-source-view';
 import { duplicateObservations, sheetRowStatus } from './alfort-order-journal';
 import './owner-alfort-mirror.css';
 
 type OrderSnapshot = {
   vehicle: string;
-  order_number: string;
   planned_date?: string;
   closed_at?: string;
   instructions?: string;
@@ -18,6 +18,7 @@ type OrderSnapshot = {
 export type AlfortMirrorRow = {
   id: string;
   row_number: number;
+  manager_comment?: string;
   raw: AlfortSource & { date_display?: string };
   state: 'planned' | 'completed' | 'review' | 'removed';
   order_id?: string | null;
@@ -90,9 +91,10 @@ export function AlfortMirrorCard({ row, source, openOrder, dismiss }: {
         .map(issue => <li key={issue}>{issue}</li>)}</ul>}
       {duplicates.length > 0 && <SourceDifferences rows={[row, ...duplicates]} />}
       <AlfortFields source={displaySource(row)} />
+      <OrderManagerComment comment={row.manager_comment} />
       {saved && <section aria-label="Снимок заказа">
         <h3>{row.state === 'removed' ? 'Последний снимок заказа' : 'Заказ в приложении'}</h3>
-        <p>{saved.order_number}{saved.planned_date && ' · ' + saved.planned_date}</p>
+        {saved.planned_date && <p>{saved.planned_date}</p>}
         {saved.instructions && <p>{saved.instructions}</p>}
         {saved.tasks.length > 0 && <ul>{saved.tasks.map((task, index) => <li key={index}>
           {task.name}{task.people?.length ? ' · ' + task.people.map(person => person.name).join(', ') : ''}

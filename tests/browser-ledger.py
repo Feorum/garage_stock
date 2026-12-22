@@ -194,13 +194,13 @@ def check_settlement_entry(browser, base):
 def check_settlement_prefill(browser, base):
     order_id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000042'
     order = {
-        'id': order_id, 'order_number': 'SYNTHETIC-042', 'vehicle': 'Synthetic completed order',
+        'id': order_id, 'order_number': 'G-000042', 'vehicle': 'Synthetic completed order',
         'vin': '', 'source': 'owner', 'status': 'closed', 'planned_date': '2026-11-05', 'version': 1,
         'tasks': [{'id': 'synthetic-task', 'work_code': 'W01', 'work_name': 'Synthetic completed work',
                    'status': 'completed', 'version': 1, 'options': {}}],
     }
     other_id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000043'
-    other = {**order, 'id': other_id, 'order_number': 'SYNTHETIC-043'}
+    other = {**order, 'id': other_id, 'order_number': 'G-000043'}
     data = settlement_fixture(orders=[order, other], settlementOrders={order_id: {
         'garage_act_get': {'number': '0042/11', 'customer_name': 'Synthetic act payer'},
         'garage_order_financials': {'commercial': {'internal_total_kopeks': 20000}},
@@ -246,7 +246,8 @@ def check_settlement_prefill(browser, base):
     expect(form.locator('#ledger-field-V')).to_have_value('Synthetic act payer')
     expect(form.locator('#ledger-field-W')).to_have_value('0042/11')
     expect(form.locator('#ledger-field-Y')).to_have_value('130')
-    expect(note).to_have_value(re.compile(r'^Existing note\nKeep both lines\n\nЗаказ SYNTHETIC-042\n'))
+    expect(note).to_have_value(re.compile(r'^Existing note\nKeep both lines\n\n.+'))
+    assert 'G-000042' not in note.input_value()
     expect(form).to_contain_text('Проверьте сохранённый ввод: B · Цена.')
     form.get_by_label('Причина изменения', exact=True).fill('Synthetic app order settlement')
     form.get_by_role('button', name='Добавить запись', exact=True).click()

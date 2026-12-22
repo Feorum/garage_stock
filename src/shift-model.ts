@@ -1,4 +1,4 @@
-import { matchingAlfortFields, type AlfortSource } from './alfort-source';
+import { sourceText, type AlfortSource } from './alfort-source';
 import { workshopDay } from './workspace-types';
 import { compareOrderDays, newestFirst, orderDay, workshopOrderDay } from './order-calendar';
 
@@ -20,6 +20,20 @@ export interface TaskNote {
   created_at: string;
   action: string;
 }
+export const wrappingStages = ['prep', 'heat'] as const;
+export type WrappingStage = typeof wrappingStages[number];
+export const stageLabel: Record<WrappingStage, string> = { prep: 'Подготовка', heat: 'Загрев' };
+export interface StageState {
+  participants: Participant[];
+  can_check_work: boolean;
+  can_uncheck_work: boolean;
+}
+export interface MechanicComment {
+  id: string;
+  author: string;
+  created_at: string;
+  note: string;
+}
 export interface Task {
   id: string;
   work_name: string;
@@ -35,6 +49,7 @@ export interface Task {
   working_mechanic_id?: string;
   working_name?: string;
   participants?: Participant[];
+  stages?: Record<WrappingStage, StageState>;
   my_status?: ParticipantStatus | null;
   can_see_notes?: boolean;
   roster_locked?: boolean;
@@ -65,7 +80,6 @@ export interface Order {
   version: number;
   vehicle_workflow?: VehicleWorkflow;
   id: string;
-  order_number: string;
   vehicle: string;
   source: string;
   status: string;
@@ -79,6 +93,8 @@ export interface Order {
   instructions_from_manager?: boolean;
   manager_comment?: string;
   manager_comment_updated_at?: string;
+  mechanic_comments?: MechanicComment[];
+  related_visit_ids?: string[];
   alfort_source?: AlfortSource;
   alfort_source_ambiguous?: boolean;
   source_missing?: boolean;
@@ -95,6 +111,17 @@ export const taskLabel: Record<string, string> = {
 };
 export function isWrappingOperation(code: string | undefined) {
   return code === 'OPS_PREP' || code === 'OPS_HEAT';
+}
+
+export function primaryTasks<T extends Task>(tasks: T[]) {
+  return tasks.filter(task => !isWrappingOperation(task.work_code));
+}
+export function ownStage(task: Task, stage: WrappingStage, mechanic: string) {
+  return task.stages?.[stage].participants.find(member => member.mechanic_id === mechanic);
+}
+export function confirmedBy(task: Task, mechanic: string) {
+  return task.status !== 'cancelled' &&
+    (mine(task, mechanic) === 'confirmed' || wrappingStages.some(stage => ownStage(task, stage, mechanic)));
 }
 
 export function taskName(task: Pick<Task, 'work_name' | 'work_code' | 'options'>) {
@@ -137,31 +164,80 @@ export function instantLabel(value?: string) {
 export function sortVisits<T extends Order>(orders: T[]) {
   return orders.map(order => ({ order, day: orderDay(order) })).sort((a, b) =>
     compareOrderDays(a.day, b.day) ||
-    (a.order.order_number || '').localeCompare(b.order.order_number || '', 'ru', { numeric: true }) ||
     a.order.id.localeCompare(b.order.id)).map(({ order }) => order);
 }
+export function matchingWork(order: Order, query: string) {
+  const needle = query.trim().toLocaleLowerCase('ru-RU');
+  if (!needle) return [];
+  const tasks = primaryTasks(order.tasks).flatMap(task => {
+    const name = taskName(task);
+    const stages = wrappingStages.filter(stage => task.stages?.[stage].participants.length &&
+      stageLabel[stage].toLocaleLowerCase('ru-RU').includes(needle));
+    if (name.toLocaleLowerCase('ru-RU').includes(needle)) return [name];
+    return stages.map(stage => name + ' · ' + stageLabel[stage]);
+  });
+  const historical = order.tasks.length ? [] : [
+    sourceText(order.alfort_source?.wrapping), sourceText(order.alfort_source?.tint),
+  ].filter(work => work.toLocaleLowerCase('ru-RU').includes(needle));
+  return [...new Set([...tasks, ...historical])];
+}
+
 export function matchesVisit(order: Order, query: string) {
   const needle = query.trim().toLocaleLowerCase('ru-RU');
-  return !needle || [order.order_number, order.vehicle, order.vin, ...order.tasks.map(taskName),
-    ...matchingAlfortFields(order.alfort_source)].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));
+  if (!needle) return true;
+  if (/^\d{4}$/.test(needle)) return !!order.vin?.endsWith(needle);
+  return [order.vehicle, order.vin].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle)) ||
+    matchingWork(order, query).length > 0;
 }
 export function finishedAt(task: Task, id: string) {
   return participants(task).find(person => person.mechanic_id === id)?.confirmed_at || task.completed_at || '';
 }
 
+export function legacyStageParticipants(order: Order, stage: WrappingStage) {
+  const hasDetails = order.tasks.some(task => task.stages?.[stage].participants.length);
+  const closed = order.status !== 'published' || order.vehicle_workflow?.state === 'review';
+  if (hasDetails || (!closed && order.tasks.some(task => task.stages))) return [];
+  const code = stage === 'prep' ? 'OPS_PREP' : 'OPS_HEAT';
+  return order.tasks.filter(task => task.work_code === code && task.status !== 'cancelled')
+    .flatMap(task => participants(task).filter(person => person.status === 'confirmed'));
+}
+
+export function hasPersonalMark(order: Order, id: string) {
+  return primaryTasks(order.tasks).some(task => confirmedBy(task, id)) ||
+    wrappingStages.some(stage => legacyStageParticipants(order, stage).some(person => person.mechanic_id === id));
+}
+
 export function hasMechanicHistory(order: Order, id: string) {
   const flow = order.vehicle_workflow;
-  return order.tasks.some(task => mine(task, id) === 'confirmed') || flow?.handed_by === id ||
-    (!!flow?.handed_at && flow.holder_id === id);
+  return hasPersonalMark(order, id) || flow?.handed_by === id ||
+    (!!flow?.handed_at && !flow.handed_by && flow.holder_id === id);
+}
+
+export function taskParticipationAt(task: Task, id: string) {
+  const times = wrappingStages.map(stage => ownStage(task, stage, id)?.confirmed_at);
+  if (mine(task, id) === 'confirmed') {
+    // The task's overall completion may have been recorded by a colleague.
+    const own = participants(task).find(member => member.mechanic_id === id);
+    times.push(own?.confirmed_at ?? (task.participants ? undefined : task.completed_at));
+  }
+  return times.sort(newestFirst)[0];
+}
+
+export function lastPersonalMark(order: Order, id: string) {
+  const marks = primaryTasks(order.tasks).filter(task => confirmedBy(task, id)).map(task => taskParticipationAt(task, id));
+  const legacyMarks = wrappingStages.flatMap(stage => legacyStageParticipants(order, stage)
+    .filter(person => person.mechanic_id === id).map(person => person.confirmed_at));
+  return [...marks, ...legacyMarks].sort(newestFirst)[0];
 }
 
 export function historyOrderDate(order: Order, id: string) {
-  const times = order.tasks.filter((task) => mine(task, id) === 'confirmed').map((task) => finishedAt(task, id));
   const flow = order.vehicle_workflow;
-  if (flow?.handed_at && (flow.handed_by === id || flow.holder_id === id)) times.push(flow.handed_at);
-  const latest = times.sort(newestFirst)[0];
+  const handoff = flow?.handed_by === id || (!flow?.handed_by && flow?.holder_id === id) ? flow?.handed_at : undefined;
+  const mark = lastPersonalMark(order, id);
+  const handed = !!handoff && newestFirst(handoff, mark) <= 0;
+  const latest = handed ? handoff : mark;
   const actualDay = workshopOrderDay(latest);
-  return { day: actualDay || orderDay(order), timestamp: actualDay ? latest : undefined };
+  return { day: actualDay || orderDay(order), timestamp: actualDay ? latest : undefined, handed };
 }
 
 export function sortHistoryVisits<T extends Order>(orders: T[], mechanic: string, include: (order: T, id: string) => boolean = hasMechanicHistory) {

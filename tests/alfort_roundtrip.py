@@ -318,9 +318,9 @@ def browser_step(db, directory, chromium, step, oid=None):
                 expect(page.locator('.owner-alfort-preview')).to_have_count(0)
                 completed=journal.locator('[data-alfort-state="completed"]')
                 expect(completed).to_have_count(1)
-                expect(completed.get_by_role('img',name='Готово в таблице',exact=True)).to_be_visible()
+                expect(completed.get_by_role('img',name='Отмечено в таблице',exact=True)).to_be_visible()
                 live_row=journal.locator(f'[data-alfort-row="3"][data-order-id="{oid}"]')
-                expect(live_row.get_by_role('img',name='Не готово в таблице',exact=True)).to_be_visible()
+                expect(live_row.get_by_role('img',name='Не отмечено в таблице',exact=True)).to_be_visible()
                 expect(live_row.locator('time')).to_have_text('06.12')
                 expect(live_row.locator('time')).to_have_attribute('datetime','2026-12-06')
                 expect(live_row.locator('.od-cell-people .od-cell-value')).to_have_text('—')
@@ -352,10 +352,11 @@ def browser_step(db, directory, chromium, step, oid=None):
                     exported=list(csv.reader(contents,delimiter=';'))
                 assert len(exported)==2 and len(exported[0])==13
                 assert exported[1][exported[0].index('Дата')]=='06.12'
-                assert exported[1][exported[0].index('Готовность')]=='FALSE'
+                assert exported[1][exported[0].index('Готовность')]=='Не отмечено'
 
                 live_row.get_by_role('link').click()
-                expect(page.get_by_role('dialog',name='Карточка заказа')).to_be_visible()
+                card=page.get_by_role('dialog',name='Карточка заказа')
+                expect(card.get_by_role('region',name='Комментарий к Заказу',exact=True)).to_contain_text('Оставить ключи')
                 page.keyboard.press('Escape')
                 journal.get_by_role('button',name='Сбросить фильтры').click()
                 completed.get_by_role('button').click()
@@ -389,9 +390,10 @@ def browser_step(db, directory, chromium, step, oid=None):
                 card.get_by_role('button').first.click()
                 expect(card).to_contain_text('Подготовка')
                 expect(card).to_contain_text('Загрев')
-                heat = card.locator('[data-task-id]').filter(has_text='Загрев')
-                heat.get_by_role('checkbox').click()
-                expect(heat.locator(f'[data-mechanic-id="{team.B}"]')).to_be_visible()
+                heat = card.get_by_role('checkbox', name='Загрев', exact=True)
+                heat.click()
+                expect(heat).to_be_checked()
+                expect(card.locator(f'[data-task-id] [data-mechanic-id="{team.B}"]')).to_be_visible()
             elif step=='close':
                 review=db.rpc(actor,'garage_review_snapshot',p_order_id=oid)
                 if review['requires_acknowledgement']:

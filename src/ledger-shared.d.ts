@@ -9,6 +9,7 @@ export function isSettlementMoney(column: string): boolean;
 export function settlementMoneyLabel(value: Value | undefined): string;
 export function settlementResultLabel(row: LedgerRow, column: string, result: Result, original?: boolean): string;
 export function settlementCellNote(row: LedgerRow, column: string, original?: boolean): string | undefined;
+export function visibleSettlementNote(note?: string): string | undefined;
 export function ledgerHeaders(sheet: Sheet, section: string, rows: LedgerRow[]): Header[];
 export function ledgerValue(value: Value | undefined, type?: string): string;
 export interface Result {

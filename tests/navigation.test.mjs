@@ -42,3 +42,11 @@ test('today is the owner entry and previous calendar, queue and finance URLs rem
     assert.equal(resolveRoute('mechanic', '#' + id).id, 'my-work');
   }
 });
+
+test('the calendar has its own read-only mechanic route between work and history', () => {
+  assert.deepEqual(getSections('mechanic').map(({ id, label }) => [id, label]), [
+    ['my-work', 'Мои работы'], ['calendar', 'Календарь'], ['history', 'История'], ['my-pay', 'Мои выплаты'],
+  ]);
+  assert.equal(resolveRoute('mechanic', '#calendar/old-record').record, undefined);
+  assert.equal(resolveRoute('admin', '#calendar').id, 'today');
+});

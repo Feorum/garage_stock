@@ -25,11 +25,12 @@ RPC = {
     'garage_list_orders', 'garage_manager_intakes', 'garage_staff',
     'garage_owner_preferences', 'garage_save_owner_preference', 'garage_sheet_pull_sources',
     'garage_ledger_imports', 'garage_ledger_sheet', 'garage_ledger_context',
-    'garage_create_order', 'garage_task_action', 'garage_team_action', 'garage_save_team_order', 'garage_vehicle_action',
+    'garage_create_order', 'garage_edit_order', 'garage_task_action', 'garage_team_action', 'garage_save_team_order', 'garage_vehicle_action',
     'garage_order_financials', 'garage_record_team_omission', 'garage_quote_order',
     'garage_pay_worklist', 'garage_pay_history', 'garage_pay_save', 'garage_pay_save_amounts', 'garage_save_task_pricing',
     'garage_owner_gift_offer', 'garage_save_order_with_gift', 'garage_owner_review_prices',
     'garage_check_work', 'garage_uncheck_work', 'garage_submit_work',
+    'garage_set_wrapping_stage', 'garage_comment_order', 'garage_mechanic_calendar', 'garage_my_statement',
     'garage_act_get', 'garage_act_save', 'garage_act_template', 'garage_save_commercial',
     'garage_custom_orders', 'garage_save_custom_order', 'garage_delete_order', 'garage_permanently_delete_order',
     'garage_owner_order_note', 'garage_save_owner_order_note',
@@ -37,6 +38,7 @@ RPC = {
     'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
 }
 PARAM_TYPES = {
+    'p_checked':'boolean', 'p_stage':'text', 'p_start':'date',
     'p_source_id':'uuid', 'p_fingerprint':'text',
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
     'p_mechanic_id': 'uuid', 'p_replacement_id': 'uuid', 'p_assignee': 'uuid',
@@ -223,6 +225,68 @@ def concurrent_pair(function):
         futures = [sessions.submit(function, actor) for actor in (A, B)]
         for future in futures:
             future.result()
+
+
+def before_statement_upgrade(db):
+    order_data = {
+        'vehicle': 'Получатель до перехода', 'services': 'Тонировка', 'visit_date': '2025-11-25',
+        'status': 'open', 'customer_kopeks': 9000, 'payments': [], 'allocations': [],
+        'works': [{'id': str(uuid4()), 'name': 'Стекло', 'kind': 'work', 'wrapping': False,
+                   'payments': [{'mechanic_id': A, 'kopeks': 4321}]}],
+    }
+    key = None
+    for version, status in enumerate(['open', 'closed', 'closed']):
+        order_data['status'] = status
+        key = db.rpc(OWNER, 'garage_save_custom_order', p_order_id=key, p_expected_version=version,
+                     p_order=order_data, p_request_id=str(uuid4()))['id']
+    # A closed-to-closed edit in February must not move this January closing.
+    db.sql("""update garage_requests set created_at=case response->>'version'
+        when '1' then '2025-12-30 20:00+00'::timestamptz when '2' then '2025-12-31 21:30+00'::timestamptz
+        else '2026-02-01 01:00+00'::timestamptz end where response->>'id'=:'id';""", {'id':key})
+    return key
+
+
+def before_stage_upgrade(db):
+    label = 'Существующие общие отметки'
+    db.rpc(OWNER, 'garage_create_order', p_vehicle=label, p_vehicle_group_code='VG02', p_source='manager',
+           p_tasks=[{'work_code': code} for code in ('W01', 'W08')], p_request_id=str(uuid4()))
+    original = order(db, OWNER, label)
+    prep = next(t for t in original['tasks'] if t['work_code'] == 'OPS_PREP')
+    for actor in [A, B]:
+        db.rpc(actor, 'garage_check_work', p_task_id=prep['id'], p_request_id=str(uuid4()))
+    return label
+
+
+def check_stage_upgrade(db, label):
+    original = order(db, OWNER, label)
+    tasks = [task for task in original['tasks'] if task['work_code'] in ('W01','W08')]
+    assert len(tasks) == 2
+    for task in tasks:
+        assert {p['mechanic_id'] for p in task['stages']['prep']['participants']} == {A, B}
+        assert not task['stages']['heat']['participants']
+    db.rpc(OWNER, 'garage_edit_order', p_order_id=original['id'], p_expected_version=original['version'],
+           p_order={'vehicle': label, 'vehicle_group_code': 'VG02'},
+           p_tasks=[{'id': t['id'], 'work_code': t['work_code']} for t in tasks]+[{'work_code': 'W09'}],
+           p_request_id=str(uuid4()))
+    current = order(db, OWNER, label)
+    added = next(t for t in current['tasks'] if t['work_code']=='W09')
+    assert not added['stages']['prep']['participants']
+    gate = Barrier(2)
+    def check_and_replay(actor):
+        args = dict(p_order_id=original['id'], p_task_id=added['id'], p_stage='heat',
+                    p_checked=True, p_request_id=str(uuid4()))
+        gate.wait(10)
+        first = db.rpc(actor, 'garage_set_wrapping_stage', **args)
+        assert db.rpc(actor, 'garage_set_wrapping_stage', **args) == first
+    concurrent_pair(check_and_replay)
+    current = order(db, OWNER, label)
+    changed = next(t for t in current['tasks'] if t['id']==added['id'])
+    crew = changed['stages']['heat']['participants']
+    assert len(crew)==2 and {p['mechanic_id'] for p in crew} == {A,B}
+    assert not changed['stages']['prep']['participants']
+    assert db.sql("select count(*) from garage_board.wrapping_events where task_id=:'id' and stage='heat';",
+                  {'id':added['id']}) == '2'
+    print('Passed upgrade of shared marks, owner-added detail, concurrent new actors and replay.')
 
 
 def check_handoff_race(db):
@@ -590,7 +654,18 @@ if __name__ == '__main__':
                         open_payroll = database.rpc(OWNER, 'garage_order_payroll', p_order_id=open_id)
                         assert closed_payroll['closed'] and closed_payroll['people'], closed_payroll
                         assert open_payroll['version'] == 1 and 'formula_version' not in open_payroll, open_payroll
+                    if migration.name.startswith('20261221100001_'):
+                        receipt_visit = before_statement_upgrade(database)
+                    if migration.name.startswith('20261221100003_'):
+                        assert retained() == snapshots, 'The upgrade changed existing work or financial records.'
+                        upgrade_label = before_stage_upgrade(database)
+                        snapshots = retained()
                     database.sql(migration.read_text())
+                    if migration.name.startswith('20261221100001_'):
+                        personal = database.rpc(A, 'garage_my_statement')
+                        accrued = next(item for item in personal['accruals'] if item['order_id'] == receipt_visit)
+                        assert accrued['closed_on']=='2026-01-01' and accrued['accrued_kopeks']==4321
+                        assert all(item['order_id']!=receipt_visit for item in database.rpc(B, 'garage_my_statement')['accruals'])
                     if migration.name.startswith('20261207181430_'):
                         updated_closed = database.rpc(OWNER, 'garage_order_payroll', p_order_id=closed_id)
                         for field in ('basis_kopeks', 'cap_kopeks', 'reserve_kopeks', 'additional_kopeks',
@@ -600,11 +675,13 @@ if __name__ == '__main__':
                         assert updated_open['formula_version'] == 2 and updated_open['cap_kopeks'] == 376, updated_open
                         assert updated_open['reserve_kopeks'] == open_payroll['reserve_kopeks'], updated_open
             assert retained() == snapshots, 'The upgrade changed existing work or financial records.'
+            check_stage_upgrade(database, upgrade_label)
             for suite in ('custom-orders.sql','commercial-terms.sql',
                           'pay-amounts.sql','permanent-order-deletion.sql','owner-workspace-preferences.sql',
                           'wrapping-operations.sql','custom-work-accruals.sql','alfort-mirror-cutover.sql',
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
-                          'workbook-export.sql','mechanic-payroll-formula.sql'):
+                          'workbook-export.sql','mechanic-payroll-formula.sql',
+                          'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             if not args.sql_only:
                 exercise_custom_order(database, args.directory, args.chromium, OWNER)

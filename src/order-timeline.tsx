@@ -1,7 +1,8 @@
 import { History as HistoryIcon } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { instantLabel } from './shift-model';
+import { newestFirst } from './order-calendar';
+import { instantLabel, stageLabel, type WrappingStage } from './shift-model';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
 import './order-timeline.css';
@@ -15,9 +16,12 @@ interface Timeline {
   status: string;
   closed_at: string | null;
   events: { action: keyof typeof events; created_at: string }[];
+  work_events?: { action: 'check' | 'uncheck'; work_name: string; stage: WrappingStage | null; created_at: string }[];
 }
 
-function History({ client, orderId }: { client: Client; orderId: string }) {
+export interface TimelineEntry { label: string; time: string; participation?: boolean }
+
+function History({ client, orderId, localEntries }: { client: Client; orderId: string; localEntries?: TimelineEntry[] }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -33,30 +37,44 @@ function History({ client, orderId }: { client: Client; orderId: string }) {
     return () => request.abort();
   }, [client, orderId, attempt]);
 
-  if (failed) return <p role="alert">Не удалось загрузить историю.{' '}
-    <button class="button button-small" type="button" onClick={() => setAttempt(n => n + 1)}>Повторить</button>
-  </p>;
-  if (!timeline) return <p role="status">Загружаем историю…</p>;
-
-  const entries = timeline.events.map(event => ({
+  const entries = (timeline?.events ?? []).flatMap(event => events[event.action] ? [{
     label: events[event.action],
-    time: event.action === 'close' ? timeline.closed_at || event.created_at : event.created_at,
-  }));
-  if (timeline.closed_at && !timeline.events.some(event => event.action === 'close')) {
+    time: event.action === 'close' ? timeline?.closed_at || event.created_at : event.created_at,
+  }] : []);
+  if (timeline?.closed_at && !timeline.events.some(event => event.action === 'close')) {
     entries.push({ label: timeline.status === 'cancelled' ? 'Отменён' : events.close, time: timeline.closed_at });
   }
-  return entries.length ? <ol>{entries.map(({ label, time }, index) =>
-    <li key={index}><span>{label}</span><time dateTime={time}>{instantLabel(time)}</time></li>,
-  )}</ol> : <p>История передачи пока пуста.</p>;
+  const savedWork = Array.isArray(timeline?.work_events) ? timeline.work_events : undefined;
+  for (const entry of localEntries ?? []) {
+    if (entry.participation && savedWork) continue;
+    if (!entries.some(other => other.time === entry.time && other.label === entry.label)) entries.push(entry);
+  }
+  for (const work of savedWork ?? []) {
+    const action = work.action === 'uncheck' ? 'Отметка снята' : 'Ваша отметка';
+    entries.push({ label: [action, work.stage && stageLabel[work.stage], work.work_name].filter(Boolean).join(' · '),
+      time: work.created_at });
+  }
+  if (localEntries || savedWork) entries.sort((a, b) => newestFirst(a.time, b.time));
+  return <>
+    {failed && <p role="alert">Не удалось загрузить историю.{' '}
+      <button class="button button-small" type="button" onClick={() => setAttempt(n => n + 1)}>Повторить</button>
+    </p>}
+    {!failed && !timeline && <p role="status">Загружаем историю…</p>}
+    {entries.length > 0 && <ol>{entries.map(({ label, time }, index) =>
+      <li key={index}><span>{label}</span><time dateTime={time}>{instantLabel(time)}</time></li>,
+    )}</ol>}
+    {timeline && !entries.length && <p>{localEntries ? 'Событий пока нет.' : 'История передачи пока пуста.'}</p>}
+  </>;
 }
 
-export function OrderTimeline({ client, orderId, version, children, compact }: {
+export function OrderTimeline({ client, orderId, version, children, compact, title, localEntries }: {
   client: Client; orderId: string; version: number; children?: ComponentChildren; compact?: boolean;
+  title?: string; localEntries?: TimelineEntry[];
 }) {
   const [open, setOpen] = useState(false);
   return <details class="order-timeline" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{compact && <HistoryIcon size={17} aria-hidden="true" />}История<span class={compact ? 'sr-only' : undefined}> заказа</span></summary>
-    {open && <History key={orderId + '/' + version} client={client} orderId={orderId} />}
+    <summary>{compact && <HistoryIcon size={17} aria-hidden="true" />}{title || <>История<span class={compact ? 'sr-only' : undefined}> заказа</span></>}</summary>
+    {open && <History key={orderId + '/' + version} client={client} orderId={orderId} localEntries={localEntries} />}
     {open && children}
   </details>;
 }

@@ -16,7 +16,6 @@ function Visit({ order }: { order: DashboardOrder }) {
   return <li>
     <a href={order.href} class={'home-visit visit-tone-' + tone}>
       <span class="home-visit-meta">{dateKinds[order.dateKind]}
-        {order.number && <span> · {order.number}</span>}
         {order.isCustom && <span> · Кастомный</span>}
       </span>
       <strong>{order.vehicle}</strong>

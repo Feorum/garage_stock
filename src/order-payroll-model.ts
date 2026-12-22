@@ -9,9 +9,17 @@ interface Line {
   manual_shares?: (Pick<Person, 'mechanic_id'> & { name?: string; kopeks?: Amount })[] | null;
   people: (Person & { rate_bp: Amount; payout_kopeks?: Amount })[];
 }
+export interface StageShare {
+  task_id: string;
+  stage: 'prep' | 'heat';
+  mechanic_id: string;
+  kopeks: Amount;
+}
 export interface Payroll {
   applicable: boolean; historical?: boolean; wrapping_steps?: boolean; confirmed_wrapping_steps?: boolean; closed: boolean; version: number; token: string;
   prep_ids: string[]; heat_ids: string[]; people: Worker[]; lines: Line[];
+  stage_shares?: StageShare[];
+  pending_stage_shares?: StageShare[];
   basis_kopeks: Amount; cap_kopeks: Amount; total_kopeks: Amount; excess_kopeks: Amount;
   formula_version?: number; budget_basis_kopeks?: Amount; stage_budget_kopeks?: Amount;
   wrapping_basis_kopeks?: Amount; reserve_basis_kopeks?: Amount; direct_kopeks?: Amount; rounding_kopeks?: Amount;

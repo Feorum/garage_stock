@@ -49,11 +49,11 @@ export function WorkspaceNavigation({ profile, active, views, signOut, online, e
       <button type="button" class="mechanic-back" onClick={() => navigate(active)}>
         <ChevronLeft size={20} aria-hidden="true" />{workTitle}
       </button>
-      <span class="mechanic-search"><IconButton icon={Search} label="Найти автомобиль" onClick={() => {
+      {active === 'history' && <span class="mechanic-search"><IconButton icon={Search} label="Найти автомобиль" onClick={() => {
         navigate(active);
         window.addEventListener('hashchange', () => requestAnimationFrame(() =>
           document.querySelector<HTMLInputElement>('.mb-search input')?.focus()), { once: true });
-      }} /></span>
+      }} /></span>}
     </>}
     <nav class="workspace-nav" aria-label={owner ? 'Кабинет владельца' : 'Кабинет механика'} data-workspace-role={profile.role}>
       {getSections(profile.role).map(item => {

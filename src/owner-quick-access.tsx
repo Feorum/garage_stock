@@ -86,7 +86,7 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
           </p>}
           {visible.map(order => <a key={order.key} class="quick-order" href={order.href}>
             <span><strong>{order.vehicle}</strong><small>{[
-              order.isCustom ? 'Кастомный' : order.number,
+              order.isCustom && 'Кастомный',
               order.date && formatOrderDay(order.date),
               order.inReview ? 'На проверке' : order.phaseLabel,
             ].filter(Boolean).join(' · ')}</small></span><ChevronRight size={16} aria-hidden="true" />

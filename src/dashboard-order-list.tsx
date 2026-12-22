@@ -220,10 +220,9 @@ function AlfortOrderValue({ order, column }: { order: AlfortJournalOrder; column
     case 'date': return order.date && value
       ? <time dateTime={order.date} title={formatOrderDay(order.date)}>{value}</time> : value || '—';
     case 'completion': {
-      const checked = value.trim().toUpperCase();
-      const suffix = order.sheetRow ? ' в таблице' : ' в приложении';
-      if (checked === 'TRUE') return <span class="od-check od-check-done" role="img" aria-label={'Готово' + suffix}><Check size={14} strokeWidth={2.2} aria-hidden="true" /></span>;
-      if (checked === 'FALSE') return <span class="od-check" role="img" aria-label={'Не готово' + suffix} />;
+      const label = order.sheetRow ? value + ' в таблице' : value === 'Отмечено' ? 'Готово в приложении' : 'Не готово в приложении';
+      if (value === 'Отмечено') return <span class="od-check od-check-done" role="img" aria-label={label}><Check size={14} strokeWidth={2.2} aria-hidden="true" /></span>;
+      if (value === 'Не отмечено') return <span class="od-check" role="img" aria-label={label} />;
       return value || '—';
     }
     case 'wrapping':
@@ -335,7 +334,7 @@ function OrderJournal({ orders, scope, viewId, alfort, workshop }: {
     renderRow={(order, columns) => <OrderRow key={order.key} order={order} columns={columns} definition={orderColumns}
       renderValue={column => column === 'vehicle' && compact ? <>
         <h2>{order.vehicle}</h2>
-        <small class="od-vehicle-meta">{[order.isCustom ? 'Кастомный' : order.number, order.colour].filter(Boolean).join(' · ')}
+        <small class="od-vehicle-meta">{[order.isCustom && 'Кастомный', order.colour].filter(Boolean).join(' · ')}
           <span class="od-inline-date">{order.date ? shortDay(order.date) : 'Без даты'}</span>
         </small>
       </> : <OrderValue order={order} column={column} showMissingRate={scope.metric === 'amount'} />} />} />;
@@ -384,7 +383,7 @@ function Journal<Row extends DashboardOrder, Column extends string>({
   const toolbar = <header class="od-toolbar">
       <h2 class={scoped ? '' : 'sr-only'}>{workshop ? 'В мастерской' : scoped ? metricLabels[scope.metric] : 'Список заказов'}</h2>
       <label class="od-search"><ListIcon name="search" /><input type="search" aria-label="Поиск заказов"
-        placeholder="Автомобиль, номер или VIN" value={query} onInput={e => setQuery(e.currentTarget.value)} /></label>
+        placeholder="Автомобиль или VIN" value={query} onInput={e => setQuery(e.currentTarget.value)} /></label>
       <label class="od-select"><select aria-label="Статус заказа" value={status}
         onChange={e => setStatus(e.currentTarget.value as StatusFilter)}>
         <option value="all">{filters.all}</option>

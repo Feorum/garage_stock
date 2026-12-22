@@ -5,7 +5,7 @@ import type { CustomOrder } from './custom-order-model';
 import type { CustomOrderSummary } from './dashboard-model';
 import type { Header } from './ledger-types';
 import { decimal } from './pay-model';
-import { taskName, participants } from './shift-model';
+import { dayLabel, taskName, participants } from './shift-model';
 import { readRpc } from './workspace-rpc';
 import { workshopDay, type Client } from './workspace-types';
 
@@ -107,7 +107,6 @@ async function previewOrder(client: Client, choice: Choice, headers: Header[], s
     if (finance.commercial?.internal_total_kopeks != null) values.B = decimal(finance.commercial.internal_total_kopeks);
   }
   if (film.amount_kopeks != null) values.F = decimal(film.amount_kopeks);
-  preview.lines.push(`Заказ ${order.order_number}`);
   for (const task of order.tasks.filter(t => t.status === 'completed')) {
     const people = participants(task).filter(p => p.status === 'confirmed').map(p => p.name);
     preview.lines.push([taskName(task), people.join(', ')].filter(Boolean).join(' — '));
@@ -151,7 +150,12 @@ export function OrderSettlementPrefill({ client, headers, apply }: {
           readRpc<CustomOrderSummary[]>(client, 'garage_custom_orders', {}, scope.signal),
         ]);
         if (!scope.signal.aborted) setChoices([
-          ...orders.filter(o => o.status === 'closed').map(o => ({ origin: 'standard:' + o.id, label: [o.order_number, o.vehicle, o.vin].filter(Boolean).join(' · '), standard: o })),
+          ...orders.filter(o => o.status === 'closed').map(o => ({
+            origin: 'standard:' + o.id,
+            label: [o.vehicle, o.vin, o.planned_date && 'Запись ' + dayLabel(o.planned_date),
+              o.closed_at && 'Закрыт ' + dayLabel(workshopDay(o.closed_at))].filter(Boolean).join(' · '),
+            standard: o,
+          })),
           ...customs.filter(o => o.status === 'closed').map(o => ({ origin: 'custom:' + o.id, label: [o.visit_date, o.vehicle].join(' · '), custom: o })),
         ]);
       }

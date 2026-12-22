@@ -1,6 +1,7 @@
 """Check the unified mechanic board, inline work, scoped updates and handoff on a built release."""
 import argparse
 import base64
+import copy
 import importlib.util
 from pathlib import Path
 import re
@@ -23,7 +24,7 @@ def fixture():
 
     def order(key, source, jobs):
         return {'id': key, 'order_number': 'GS-' + key, 'vehicle': 'Повторный автомобиль', 'source': source,
-                'priority': 'normal', 'status': 'published', 'version': 1, 'vin': 'WVWZZZ1JZXW000001',
+                'priority': 'normal', 'status': 'published', 'version': 1, 'vin': 'TEST0000000000001',
                 'created_at':'2026-11-18T08:00:00Z','tasks': jobs}
 
     return {'userId': ME, 'profile': {'id': ME, 'name': 'Иван', 'role': 'mechanic'},
@@ -72,7 +73,7 @@ def check_card_layout(browser, base, output):
             rows.last.click()
             expect(toggle).to_have_attribute('aria-expanded', 'true')
             expect(summary).to_have_count(0)
-            tasks = card.get_by_role('checkbox')
+            tasks = card.locator('.mb-work-main').get_by_role('checkbox')
             expect(tasks).to_have_count(3)
             assert all(box.bounding_box()['height'] >= 44 for box in tasks.all())
             if output:
@@ -111,27 +112,15 @@ def check_long_preview(browser, base):
             more.click()
             expect(toggle).to_have_attribute('aria-expanded', 'true')
 
-            search = page.get_by_role('searchbox')
-            if width == 320:
-                page.get_by_role('button', name='Найти автомобиль').click()
-                expect(search).to_be_focused()
-            search.fill('  БОКОВЫХ  ')
-            expect(page.locator('[data-vehicle-id]')).to_have_count(1)
-            expect(toggle).to_have_attribute('aria-expanded', 'false')
-            expect(names).to_have_text([expected_names[-1], expected_names[0]])
-            expect(more.locator('[aria-hidden]')).to_have_text('+7')
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            names.first.click()
-            expect(toggle).to_have_attribute('aria-expanded', 'true')
-            expect(summary).to_have_count(0)
+            expect(page.get_by_role('searchbox')).to_have_count(0)
+            expect(page.get_by_role('combobox', name='Дата заказа')).to_have_count(0)
             expect(card.locator('.mb-work-name')).to_have_text(expected_names)
             checkbox = card.get_by_role('checkbox', name=expected_names[-1], exact=True)
             expect(checkbox).to_be_enabled()
             assert checkbox.bounding_box()['height'] >= 44
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
             toggle.press('Enter')
-            expect(names.first).to_have_text(expected_names[-1])
-            search.clear()
             expect(names).to_have_text(expected_names[:2])
             expect(page.locator('[data-vehicle-id]')).to_have_count(3)
         assert not errors and not live, (errors, live)
@@ -203,14 +192,25 @@ def check_history_order(browser, base):
         visits = page.locator('[data-vehicle-id]')
         expect(visits).to_have_count(4)
         assert visits.evaluate_all("cards => cards.map(card => card.dataset.vehicleId)") == ['015', '014', '013', '016']
-        expect(visits.nth(0).locator('time')).to_have_attribute('datetime', '2026-11-21')
-        expect(visits.nth(2).locator('time')).to_have_attribute('datetime', '2026-11-20')
-        expect(visits.nth(2).locator('time')).to_contain_text('Выполнение')
+        expect(visits.nth(0).locator('time').first).to_have_attribute('datetime', '2026-11-21')
+        expect(visits.nth(2).locator('time').first).to_have_attribute('datetime', '2026-11-20')
+        expect(visits.nth(2)).to_contain_text('Ваша отметка')
         expect(visits.nth(3)).to_contain_text('Дата не указана')
-        card = visits.nth(2)
-        expect(card.locator('.mb-summary-task')).to_have_text(['Двери', 'Задняя полусфера'])
+        expect(page.locator('.mb-history-day')).to_have_text(['сб, 21.11.2026 1', 'пт, 20.11.2026 2', 'Дата не указана 1'])
+        card = page.locator('[data-vehicle-id="013"]')
+        expect(card.locator('.mb-summary-task .mb-work-name')).to_have_text(['Двери · Оклейка', 'Задняя полусфера · Оклейка'])
         expanded = open_visit(page, '013')
-        expect(expanded.locator('.mb-work-list .mb-work-name')).to_have_text(['Двери', 'Задняя полусфера'])
+        expect(expanded.locator('.mb-history-work .mb-work-name')).to_have_text(['Двери · Оклейка', 'Задняя полусфера · Оклейка'])
+        page.locator('.mechanic-back').click()
+        search = page.get_by_role('searchbox', name='Поиск по автомобилю, VIN или работе')
+        search.fill('Двери')
+        expect(visits).to_have_count(1)
+        expect(card.locator('.mb-history-match')).to_have_text('Совпавшая работа · Двери')
+        page.get_by_role('combobox', name='Дата заказа').select_option('2026-11-20')
+        open_visit(page, '013')
+        page.locator('.mechanic-back').click()
+        expect(search).to_have_value('Двери')
+        expect(page.get_by_role('combobox', name='Дата заказа')).to_have_value('2026-11-20')
         assert not errors and not live, (errors, live)
     finally:
         context.close()
@@ -334,6 +334,7 @@ def check_handoff(browser, base, output=None):
         assert not re.search(r'BYN|НДС|€', page.locator('body').inner_text())
         navigate_section(page, 'История')
         history = open_visit(page, '013')
+        history.get_by_text('Комментарий при передаче', exact=True).click()
         expect(history.get_by_text('Перепроверить кромку на дверях', exact=True)).to_be_visible()
         expect(history.get_by_role('checkbox')).to_have_count(0)
         page.evaluate("""() => {
@@ -461,7 +462,7 @@ def check_photo_protocol(browser, base):
     try:
         page.goto(base + '/index.html#history')
         card = open_visit(page, review['id'])
-        expect(card.get_by_text('На проверке у владельца', exact=True)).to_be_visible()
+        expect(card.get_by_text('На проверке', exact=True)).to_be_visible()
         expect(card.get_by_role('checkbox')).to_have_count(0)
         card.locator('.mb-photos summary').click()
         with page.expect_file_chooser() as selection:
@@ -564,6 +565,206 @@ def check_immediate_handoff(browser, base):
             context.close()
 
 
+def check_wrapping_and_comment(browser, base):
+    data = fixture()
+    data['loseInlineResponseOnce'] = ['garage_set_wrapping_stage', 'garage_comment_order']
+    visit = data['orders'][2]
+    visit.update(vehicle='Тестовый X50', colour='Синий', order_number='G-000034',
+                 manager_comment='Оставить ключи у стойки')
+    visit['alfort_source'] = {'profile': 'alfort_v1', 'completion': 'FALSE', 'location': 'Пост 2',
+                             'handover': 'После обеда', 'wrapping_note': 'Уточнить оттенок плёнки'}
+    other = data['orders'][3]
+    other['alfort_source'] = {'profile': 'alfort_v1', 'completion': True}
+    private = data['orders'][0]
+    private['alfort_source'] = {'profile': 'alfort_v1', 'completion': ''}
+    peer = {'mechanic_id': PEER, 'name': 'Олег', 'status': 'confirmed', 'confirmed_at': '2026-11-18T08:30:00Z'}
+    first, second = visit['tasks']
+    first.update(work_name='Капот', stages={'prep': {'participants': [peer]}, 'heat': {'participants': [peer]}})
+    second.update(work_code='W02', work_name='Передний бампер')
+    visit['tasks'] += [
+        {**second, 'id': 'tint', 'work_code': 'W19', 'work_name': 'Тонировка'},
+        {**second, 'id': 'legacy-prep', 'work_code': 'OPS_PREP', 'work_name': 'Служебная подготовка'},
+    ]
+    other['tasks'][0]['work_code'] = 'W19'
+    context, page, errors, live = smoke.new_page(browser, data, {'width': 390, 'height': 844})
+    try:
+        page.goto(base + '/index.html#my-work')
+        queue = page.get_by_role('region', name='Очередь заказов')
+        expect(queue.locator('[data-vehicle-id="013"] .alfort-preview-item').first).to_have_text('Готовность в таблице Не отмечено')
+        expect(queue.locator('[data-vehicle-id="011"] .alfort-preview-item').first).to_have_text('Готовность в таблице Пусто')
+        expect(queue.locator('[data-vehicle-id="014"] .alfort-preview-item').first).to_have_text('Готовность в таблице Отмечено')
+        expect(queue.locator('[data-vehicle-id="013"] .alfort-preview')).to_contain_text('Пост 2')
+        expect(queue).not_to_contain_text(re.compile(r'G-000034|TRUE|FALSE'))
+        expect(page.get_by_role('region', name='В работе', exact=True)).to_have_count(0)
+        card = open_visit(page, '013')
+        expect(card.get_by_role('region', name='Комментарий к Заказу')).to_contain_text(visit['manager_comment'])
+        expect(card.get_by_role('region', name='Комментарий к Заказу')).not_to_contain_text('Уточнить оттенок')
+        expect(card.locator('.mb-jobs-heading .job-progress')).to_contain_text('0/3')
+        expect(card.locator('.mb-work-main .mb-work-name')).to_have_text(['Капот', 'Передний бампер', 'Тонировка'])
+        expect(card.get_by_role('button', name='Этапы · Тонировка')).to_have_count(0)
+        group = card.get_by_role('group', name='Общие этапы оклейки')
+        prep = group.get_by_role('checkbox', name='Подготовка', exact=True)
+        heat = group.get_by_role('checkbox', name='Загрев', exact=True)
+        first_row = card.locator('[data-task-id="glass"]')
+        first_row.get_by_role('button', name='Этапы · Капот').click()
+        first_prep = first_row.get_by_role('checkbox', name='Подготовка', exact=True)
+        expect(first_row.get_by_text('Олег', exact=True).first).to_be_visible()
+        expect(prep).not_to_be_checked()
+        first_prep.click()
+        retry = card.get_by_role('button', name='Проверить отправку', exact=True)
+        retry.click()
+        sent = calls(page, 'garage_set_wrapping_stage')
+        assert len(sent) == 2 and sent[0] == sent[1]
+        expect(prep).to_have_attribute('aria-checked', 'mixed')
+        expect(heat).not_to_be_checked()
+        prep.click()
+        expect(prep).to_be_checked()
+        completed_prep = calls(page, 'garage_set_wrapping_stage')[-1]
+        assert completed_prep['p_checked'] and completed_prep['p_task_id'] is None
+        heat.click()
+        expect(heat).to_be_checked()
+        expect(card.locator('.mb-jobs-heading .job-progress')).to_contain_text('0/3')
+        page.evaluate("""() => {
+            const visit = __garageOrderState.orders.find(order => order.id === '013');
+            visit.tasks[0].stages.prep.can_uncheck_work = false;
+            __garageBoardSignal({recipient_id: __garageTest.userId, revision: 1});
+        }""")
+        expect(first_prep).to_have_count(0)
+        prep.click()
+        expect(prep).to_have_attribute('aria-checked', 'mixed')
+        expect(heat).to_be_checked()
+        page.evaluate("""([me, peer]) => {
+            const [a,b,tint] = __garageOrderState.orders.find(o=>o.id==='013').tasks;
+            if (a.stages.prep.participants.filter(p => p.mechanic_id===me).length !== 1 ||
+                !a.stages.prep.participants.some(p => p.mechanic_id===peer) ||
+                b.stages.prep.participants.some(p => p.mechanic_id===me) ||
+                !b.stages.heat.participants.some(p => p.mechanic_id===me) || tint.stages)
+              throw Error('wrapping mutations affected the wrong stages');
+        }""", [ME, PEER])
+        card.locator('.mb-comments summary').click()
+        expect(card.locator('.mb-comments summary')).to_have_accessible_name('Отправить комментарий')
+        comment = 'Перепроверить положение плёнки'
+        form = card.locator('.mb-comments form')
+        form.get_by_label('Комментарий владельцу').fill(comment)
+        form.get_by_role('button', name='Отправить комментарий', exact=True).click()
+        form.get_by_role('button', name='Проверить отправку').click()
+        expect(form.get_by_role('status')).to_contain_text('Комментарий отправлен')
+        submitted = calls(page, 'garage_comment_order')
+        assert len(submitted) == 2 and submitted[0] == submitted[1]
+        expect(card.locator('.mb-comments .mb-comment-list li')).to_have_count(1)
+        expect(card.locator('.mb-comment-list li')).to_contain_text('Иван')
+        expect(card.locator('.mb-comment-list li')).to_contain_text(comment)
+        expect(card.locator('.mb-comment-list li time')).to_have_attribute('datetime', re.compile(r'^\d{4}-'))
+        page.locator('.mechanic-back').click()
+        active = page.get_by_role('region', name='В работе', exact=True)
+        expect(active.locator('[data-active-visit]')).to_have_count(1)
+        expect(active.locator('[data-active-visit]')).to_contain_text('0/3')
+        expect(active.locator('[data-active-visit]')).to_have_class(re.compile('is-recent'))
+        page.get_by_role('link', name='Календарь', exact=True).click()
+        expect(page.get_by_role('heading', name='Расписание заказов', exact=True)).to_be_visible()
+        navigate_section(page, 'Мои работы')
+        expect(active.locator('[data-active-visit]')).to_have_count(1)
+        other_card = open_visit(page, '014')
+        expect(other_card.get_by_role('region', name='Комментарий к Заказу')).to_have_text('Комментарий к Заказу - Нет.')
+        expect(other_card.get_by_role('checkbox', name='Подготовка', exact=True)).to_be_disabled()
+        expect(other_card.get_by_role('checkbox', name='Загрев', exact=True)).to_be_disabled()
+        page.locator('.mechanic-back').click()
+        active.locator('[data-active-visit]').click()
+        expect(card.locator('.mb-order')).to_have_attribute('aria-expanded', 'true')
+        expect(card.locator('.mb-comments .mb-comment-list li')).to_have_count(1)
+        for width in (320, 390, 430):
+            page.set_viewport_size({'width': width, 'height': 844})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        card.get_by_role('checkbox', name='Передний бампер', exact=True).click()
+        expect(card.locator('.mb-jobs-heading .job-progress')).to_contain_text('1/3')
+        card.get_by_role('button', name='Передать с остатком', exact=True).click()
+        card.locator('.mb-confirm').get_by_role('button', name='Передать с остатком', exact=True).click()
+        expect(page.get_by_text('Автомобиль передан владельцу.', exact=False)).to_be_visible()
+        expect(active).to_have_count(0)
+        page.get_by_role('link', name='Открыть в истории').click()
+        expect(card.get_by_text('На проверке', exact=True)).to_be_visible()
+        card.get_by_text('Мои комментарии', exact=True).click()
+        expect(card.get_by_text(comment, exact=True)).to_be_visible()
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
+def check_history_visits_and_amounts(browser, base):
+    data = fixture()
+    first, second = data['orders'][2:]
+    first['vehicle'] = second['vehicle'] = 'Тестовое купе'
+    first['vin'] = second['vin'] = 'TEST0000000000347'
+    first.update(status='published', order_number='G-000034', due_date='2026-11-21', related_visit_ids=[second['id']])
+    second.update(status='closed', order_number='G-000099', due_date='2026-11-17', related_visit_ids=[first['id']])
+    for visit in (first, second):
+        visit['tasks'][0].update(status='completed', participants=[{'mechanic_id': ME, 'name': 'Иван', 'status': 'confirmed'},
+                                                                    {'mechanic_id': PEER, 'name': 'Олег', 'status': 'confirmed'}])
+    impostor = copy.deepcopy(second)
+    impostor.update(id='same-suffix', related_visit_ids=[], vin='TEST0000000010347', vehicle='Другое авто')
+    data['orders'].append(impostor)
+    for index in range(10):
+        old = copy.deepcopy(impostor)
+        old.update(id=f'scroll-{index}', vin=f'TEST0000000002{index:03d}', due_date=f'2025-11-{20 + index:02d}')
+        data['orders'].append(old)
+    info = {'order_id': first['id'], 'vehicle': first['vehicle'], 'custom': False, 'closed_on': '2026-11-21'}
+    data['statement'] = {
+        'accruals': [{**info, 'accrued_kopeks': 8650}, {**info, 'custom': True, 'accrued_kopeks': 99000}],
+        'payouts': [{**info, 'paid_on': '2026-11-22', 'amount_kopeks': 3000}, {**info, 'paid_on': '2026-11-29', 'amount_kopeks': 2000}],
+        'unpaid': [],
+    }
+    context, page, errors, live = smoke.new_page(browser, data, {'width': 390, 'height': 844})
+    try:
+        # Another session closes the visit without a Realtime signal.
+        # History and its fresh personal statement must use the same visit.
+        page.goto(base + '/index.html#my-work')
+        expect(page.get_by_role('region', name='Очередь заказов')).to_be_visible()
+        expect(page.locator('[data-vehicle-id="013"]')).to_be_visible()
+        page.evaluate("""() => {
+            const visit = __garageOrderState.orders.find(o => o.id === '013');
+            visit.status = 'closed';
+            visit.vehicle_workflow.state = 'closed';
+        }""")
+        navigate_section(page, 'История')
+        expect(page.locator('[data-vehicle-id="013"] .mb-history-status')).to_have_text('Закрыт')
+        search = page.get_by_role('searchbox')
+        search.fill('G-000034')
+        expect(page.locator('[data-vehicle-id]')).to_have_count(0)
+        search.fill('0347')
+        expect(page.locator('[data-vehicle-id]')).to_have_count(3)
+        visit = page.locator('[data-vehicle-id="013"]')
+        expect(visit.locator('.mb-order .mb-personal-figures')).to_contain_text('86,50')
+        expect(visit.locator('.mb-order .mb-personal-figures')).to_contain_text('50,00')
+        expect(visit.locator('.mb-order')).to_contain_text('Вы и Олег')
+        open_visit(page, '013')
+        details = visit.locator('.mb-panel')
+        expect(details.locator('.mb-personal-figures')).to_contain_text('36,50')
+        expect(details.locator('.mb-personal-figures')).to_contain_text('29.11.2026')
+        expect(details).not_to_contain_text('990')
+        links = details.get_by_role('navigation', name='Другие визиты автомобиля').get_by_role('link')
+        expect(links).to_have_count(1)
+        expect(links.first).to_have_attribute('href', '#history/014')
+        links.first.click()
+        second_card = page.locator('[data-vehicle-id="014"]')
+        expect(second_card.locator('.mb-panel .mb-personal-figures')).to_contain_text('Сумма уточняется')
+        expect(second_card.locator('.mb-panel .mb-personal-figures')).to_contain_text('Нет отметки')
+        page.locator('.mechanic-back').click()
+        expect(search).to_have_value('0347')
+        search.clear()
+        later = page.locator('[data-vehicle-id="scroll-0"]')
+        later.evaluate("el => el.scrollIntoView({block:'center'})")
+        position = page.evaluate('scrollY')
+        assert position > 0
+        open_visit(page, 'scroll-0')
+        assert page.evaluate('scrollY') < position
+        page.locator('.mechanic-back').click()
+        expect(later.locator('.mb-order')).to_have_attribute('aria-expanded', 'false')
+        assert abs(page.evaluate('scrollY') - position) < 3
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
 def run(directory, chromium, output=None):
     if output:
         output.mkdir(parents=True, exist_ok=True)
@@ -580,10 +781,12 @@ def run(directory, chromium, output=None):
                 check_handoff(browser, base, output)
                 check_immediate_handoff(browser, base)
                 check_private_handoff(browser, base)
+                check_wrapping_and_comment(browser, base)
+                check_history_visits_and_amounts(browser, base)
     finally:
         server.shutdown()
         server.server_close()
-    print('Passed mechanic cards, legacy links and filters, return priority, private rows, shared work, realtime, offline drafts, receipt replay and private split-order handoff.')
+    print('Passed mechanic cards, legacy links, history filters, return priority, shared stages, realtime, offline drafts, receipt replay, independent comments, private handoff and visit-level totals.')
 
 
 if __name__ == '__main__':

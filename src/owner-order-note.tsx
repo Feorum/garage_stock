@@ -78,9 +78,9 @@ function NoteEditor({ client, orderId, custom = false }: Props) {
     }
   }
 
-  return <section class="owner-order-note" aria-label="Комментарий к заказу">
+  return <section class="owner-order-note" aria-label="Комментарий владельца">
     <form onSubmit={save}>
-      <label>Комментарий к заказу
+      <label>Комментарий владельца
         <textarea rows={2} maxLength={4000} value={draft} disabled={!saved || busy}
           placeholder="Добавить комментарий…" onInput={e => { setDraft(e.currentTarget.value); setMessage(''); }} />
       </label>

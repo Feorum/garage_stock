@@ -5,6 +5,7 @@ import {
   ledgerValue,
   resultFor,
   settlementCellNote,
+  visibleSettlementNote,
   settlementMoneyLabel,
   settlementSourceValue,
 } from './ledger-shared.js';
@@ -392,7 +393,7 @@ export function LedgerHistory({
                       <dd>
                         {ledgerValue(c.value, c.type)} {(c.formula || c.expression) && <code>{c.formula || c.expression}</code>}
                       </dd>
-                      {c.note && <dd><p>{c.note}</p></dd>}
+                      {visibleSettlementNote(c.note) && <dd><p>{visibleSettlementNote(c.note)}</p></dd>}
                     </div>
                   ))}
                 </dl>

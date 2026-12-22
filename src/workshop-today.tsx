@@ -3,8 +3,8 @@ import { ArrowUpRight, ArrowRight, CalendarDays, ChevronRight, CircleAlert, Circ
 import { dashboardScopeHref, shiftDate, type DashboardOrder } from './dashboard-model';
 import { Connection, NewOrderLink, Progress, Status } from './interface';
 import { ManagerIntakes } from './owner-intakes';
-import { ReviewActions } from './owner-review';
-import { missingReviewPrices, readyForClosure } from './owner-review-model';
+import { MechanicComments, ReviewActions } from './owner-review';
+import { hasOpenMechanicComments, missingReviewPrices, readyForClosure } from './owner-review-model';
 import { useDashboardRows, useOwnerData, useResource, type Prices } from './owner-data';
 import type { OwnerOrder } from './owner-model';
 import { taskName, participants, isTerminal } from './shift-model';
@@ -27,7 +27,7 @@ function GroupTitle({ title, count, href, action }: { title: string; count: numb
 }
 
 function Vehicle({ row }: { row: DashboardOrder }) {
-  const meta = [row.isCustom ? 'Кастомный' : row.number, row.colour,
+  const meta = [row.isCustom && 'Кастомный', row.colour,
     row.date && row.date !== workshopDay() ? date.format(onDate(row.date)) : ''].filter(Boolean);
   return <span class="today-vehicle"><strong>{row.vehicle}</strong>
     {meta.length > 0 && <small>{meta.join(' · ')}</small>}
@@ -132,7 +132,7 @@ function Week({ days, today, week }: Pick<ReturnType<typeof workshopOverview>, '
       {chosen.orders.map(row => <a key={row.key} class="today-booking" href={row.href}>
         <span><strong>{row.vehicle}</strong><small>{row.dateKind === 'due' ? 'Срок · ' : ''}{row.works[0]?.name || row.phaseLabel}
           {row.works.length > 1 && ' +' + (row.works.length - 1)}</small></span>
-        <span>{row.number || 'Кастомный'}</span>
+        {row.isCustom && <span>Кастомный</span>}
       </a>)}
       {!chosen.orders.length && <p class="today-empty">На этот день записей нет.</p>}
     </div>
@@ -151,6 +151,7 @@ export function WorkshopToday({ client, online }: { client: Client; online: bool
   const rows = useDashboardRows();
   const { working, review, todayPlan, backlog, week, days } = useMemo(() =>
     workshopOverview(rows, standard.data || [], today), [rows, standard.data, today]);
+  const comments = standard.data?.filter(hasOpenMechanicComments) || [];
   const byId = new Map(standard.data?.map(o => [o.id, o]));
   const dashboards = new Map(rows.filter(r => !r.isCustom).map(row => [row.id, row]));
   const retry = (feedback?: string) => {
@@ -190,10 +191,15 @@ export function WorkshopToday({ client, online }: { client: Client; online: bool
             {!todayPlan.length && <p class="today-empty">{failed ? 'Нет актуальных данных.' : 'Новых записей на сегодня нет.'}</p>}
           </section>
           <section aria-label="На проверке">
-            <GroupTitle title="На проверке" count={review.length} href="#shift" action="Все передачи" />
+            <GroupTitle title="На проверке" count={review.length + comments.length} href="#shift"
+              action={comments.length ? "Все на проверке" : "Все передачи"} />
             {review.map(order => <ReviewVisit key={order.id} order={order} row={dashboards.get(order.id)!} prices={prices.data}
               current={online && !standard.failed} client={client} refresh={retry} />)}
-            {!review.length && <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Нет заказов на проверке.'}</p>}
+            {comments.map(order => <article key={order.id} class="today-comment-visit">
+              <a href={'#orders/' + encodeURIComponent(order.id)}>{order.vehicle}</a>
+              <MechanicComments order={order} />
+            </article>)}
+            {!review.length && !comments.length && <p class="today-empty">{standard.failed ? 'Нет актуальных данных.' : 'Нет заказов на проверке.'}</p>}
           </section>
           <ManagerIntakes intakes={intakes.data} failed={intakes.failed} retry={retry} />
           {backlog.length > 0 && <details class="today-backlog">

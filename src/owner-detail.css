@@ -2,7 +2,6 @@
 .owner-order-pane > .owner-order-detail { min-width: 0; gap: var(--gap-control); }
 .order-return-note { background: var(--warning-soft); color: var(--warning); border-radius: var(--radius); padding: .8rem 1rem; }
 .order-return-note p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .2rem; }
-.closure-work .order-manager-comment { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; }
 .order-back {
   min-height: 44px; margin-block-end: var(--gap-tight); padding: 0 var(--gap-tight);
   border: 0; background: none; color: var(--accent); font-size: .9rem;
@@ -130,7 +129,6 @@
 .owner-order-detail.order-sheet { display: grid; gap: 1rem; padding: 0; border: 0; border-radius: 0; background: var(--surface); }
 .order-sheet > *, .order-section-body { min-width: 0; }
 .order-sheet .order-back { justify-self: start; align-content: center; text-decoration: none; }
-.order-sheet-title { color: var(--muted); font-size: .86rem; font-weight: 600; }
 .order-section-bar { display: flex; align-items: stretch; gap: 1.4rem; padding: 0; margin-top: .35rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .order-section-bar button, .order-photo-shortcut {
   display: inline-flex; justify-content: center; align-items: center; gap: .4rem; min-height: 44px;
@@ -149,8 +147,8 @@
 .order-facts dt, .order-facts dd { font-size: .835rem; }
 .order-facts dt { color: var(--muted); }
 .order-facts dd { margin: 0; font-weight: 590; overflow-wrap: anywhere; }
-.order-sheet .order-manager-comment, .order-detail-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
-.order-sheet .order-manager-comment p, .order-detail-instructions { margin: .35rem 0 0; }
+.order-detail-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+.order-detail-instructions { margin: .35rem 0 0; }
 .owner-order-detail .order-scope ul { list-style: none; padding: 0; }
 .order-scope li { display: grid; align-items: center; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: .75rem;
   min-height: 3.5rem; padding: .75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -159,7 +157,7 @@
 .order-scope > .button { margin-top: .85rem; }
 .order-scope > .button.button-small { font-size: .8rem; min-height: 2.4rem; }
 .order-overview .order-manager-comment h3 { font-size: .845rem; color: var(--muted); }
-.order-overview .order-manager-comment p, .order-detail-instructions { font-size: .915rem; }
+.order-detail-instructions { font-size: .915rem; }
 .button.jump-to-closure { display: none; }
 .order-scope small { color: var(--muted); }
 .order-sheet-footer { border-top: 1px solid var(--line); padding-top: 1rem; }

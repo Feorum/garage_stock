@@ -1,9 +1,12 @@
 import type { ComponentChildren } from 'preact';
 import { IconButton, Modal } from './interface';
-import { Check, CircleAlert, LockKeyhole, NotebookText, WifiOff, X } from 'lucide-preact';
-import { ExecutorMarker } from './executor-marker';
-import type { BoardOrder, BoardTask } from './mechanic-board-model';
-import { instantLabel, isTerminal, participants, taskName } from './shift-model';
+import { Check, ChevronDown, CircleAlert, LockKeyhole, Minus, NotebookText, WifiOff, X } from 'lucide-preact';
+import { useState } from 'preact/hooks';
+import { stageControl, type BoardOrder, type BoardTask } from './mechanic-board-model';
+import {
+  instantLabel, isTerminal, ownStage, participants, primaryTasks, stageLabel, taskName, wrappingStages,
+  type Participant, type WrappingStage,
+} from './shift-model';
 
 export interface Draft {
   version: number;
@@ -12,75 +15,130 @@ export interface Draft {
   projected?: string;
 }
 
-export function WorkRow({
-  task,
-  ownId,
-  readOnly,
-  disabled,
-  pending,
-  toggle,
-}: {
+function CheckBox({ checked }: { checked: boolean | 'mixed' }) {
+  return <span class={'mb-box' + (checked ? ' is-checked' : '')} aria-hidden="true">
+    {checked === 'mixed' ? <Minus size={17} strokeWidth={2.5} /> :
+      checked && <Check size={17} strokeWidth={2.5} />}
+  </span>;
+}
+
+export function VisitPeople({ people, ownId }: { people: Participant[]; ownId: string }) {
+  const personal = people.filter(person => person.mechanic_id === ownId);
+  const others = people.filter(person => person.mechanic_id !== ownId);
+  const ordered = [...personal, ...others];
+  return <>{ordered.map((person, index) => <span key={person.mechanic_id}>
+    {index > 0 && (index === ordered.length - 1 ? ' и ' : ', ')}
+    <span data-mechanic-id={person.mechanic_id}>{person.mechanic_id === ownId ? 'Вы' : person.name}</span>
+  </span>)}</>;
+}
+
+function ParticipationTag({ label, people, ownId, ready }: {
+  label: string; people: Participant[]; ownId: string; ready?: boolean;
+}) {
+  const tone = ready ? 'ready' : people.some(person => person.mechanic_id === ownId) ? 'own' : 'peer';
+  return <span class={'mb-participation is-' + tone}>
+    {label}{people.length > 0 && <> · <VisitPeople people={people} ownId={ownId} /></>}
+  </span>;
+}
+
+export function StageControls({ tasks, ownId, disabled, busy, toggle }: {
+  tasks: BoardTask[];
+  ownId: string;
+  disabled: boolean;
+  busy: boolean;
+  toggle(stage: WrappingStage, checked: boolean): void;
+}) {
+  return <div class="mb-stage-controls" role="group" aria-label="Общие этапы оклейки">
+    {wrappingStages.map(stage => {
+      const control = stageControl(tasks, stage, ownId);
+      return <button key={stage} type="button" class="mb-stage-global" role="checkbox" aria-checked={control.checked}
+        aria-busy={busy} disabled={disabled || !control.allowed} onClick={() => toggle(stage, control.intent)}>
+        <CheckBox checked={control.checked} />
+        {stageLabel[stage]}
+      </button>;
+    })}
+  </div>;
+}
+
+function DetailStage({ label, names, ownId, checked, allowed, disabled, toggle }: {
+  label: string;
+  names: Participant[];
+  ownId: string;
+  checked: boolean;
+  allowed: boolean;
+  disabled: boolean;
+  toggle(): void;
+}) {
+  const content = <><CheckBox checked={checked} /><span>{label}</span>
+    {names.length > 0 && <small><VisitPeople people={names} ownId={ownId} /></small>}
+    {checked && !allowed && <LockKeyhole size={13} aria-label="Ваша отметка закреплена" />}</>;
+  return allowed
+    ? <button class="mb-detail-stage" type="button" role="checkbox" aria-checked={checked} aria-label={label}
+      disabled={disabled} onClick={toggle}>{content}</button>
+    : <div class="mb-detail-stage">{content}</div>;
+}
+
+export function WorkRow({ task, ownId, disabled, pending, toggle, stageToggle }: {
   task: BoardTask;
   ownId: string;
-  readOnly: boolean;
   disabled: boolean;
   pending: boolean;
   toggle(checked: boolean): void;
+  stageToggle(stage: WrappingStage, checked: boolean): void;
 }) {
-  const checked = participants(task).filter((person) => person.status === 'confirmed');
-  const ownCheck = task.my_status === 'confirmed' || checked.some((person) => person.mechanic_id === ownId);
-  const allowed = !readOnly && task.status !== 'cancelled' &&
-    (ownCheck ? task.can_uncheck_work : task.can_check_work);
+  const [expanded, setExpanded] = useState(false);
+  const checked = participants(task).filter(person => person.status === 'confirmed');
+  const ownCheck = task.my_status === 'confirmed' || checked.some(person => person.mechanic_id === ownId);
+  const cancelled = task.status === 'cancelled';
+  const allowed = !cancelled && !!(ownCheck ? task.can_uncheck_work : task.can_check_work);
   const name = taskName(task);
-  const status = task.status === 'cancelled' ? 'Отменено'
-    : task.status === 'completed' ? 'Готово' : task.status === 'blocked' ? 'Приостановлено'
-    : task.status === 'in_progress' ? 'В работе' : 'Пока нет отметок';
+  const status = cancelled ? 'Отменено' : task.status === 'blocked' ? 'Приостановлено'
+    : task.status === 'in_progress' ? 'В работе' : '';
   const descriptionId = 'participation-' + task.id;
-  const markers = checked.length > 0 && (
-    <span class="mb-executors" id={'mb-executors-' + task.id}>
-      {checked.map((person) => (
-        <ExecutorMarker key={person.mechanic_id} id={person.mechanic_id} name={person.name} color={person.color} />
-      ))}
-    </span>
-  );
+  const detailId = 'work-stages-' + task.id;
   const content = <>
-    {!readOnly && task.status !== 'cancelled' && (
-      <span class={'mb-box' + (ownCheck ? ' is-checked' : '')} aria-hidden="true">
-        {ownCheck && <Check size={17} strokeWidth={2.5} />}
-      </span>
-    )}
+    {!cancelled && <CheckBox checked={ownCheck} />}
     <span class="mb-work-text">
       <span class="mb-work-name">{name}</span>
       <span class="mb-work-state" id={descriptionId}>
         {pending ? 'Сохраняем отметку…' : status}
-        {markers}
+        {(!expanded || !task.stages) && <>
+          {task.status === 'completed' && <ParticipationTag label="Готово" ready people={checked} ownId={ownId} />}
+          {wrappingStages.map(stage => {
+            const people = task.stages?.[stage].participants;
+            return !!people?.length && <ParticipationTag key={stage} label={stageLabel[stage]} people={people} ownId={ownId} />;
+          })}
+        </>}
       </span>
-      {!readOnly && !allowed && ownCheck && task.status !== 'cancelled' &&
-        <span class="mb-fixed"><LockKeyhole size={12} /> Ваша отметка закреплена</span>}
+      {!allowed && ownCheck && !cancelled && <span class="mb-fixed"><LockKeyhole size={12} /> Ваша отметка закреплена</span>}
     </span>
   </>;
   return (
-    <li data-task-id={task.id}>
-      {allowed ? (
-        <button
-          type="button"
-          class="mb-work mb-check"
-          role="checkbox"
-          aria-checked={ownCheck}
-          aria-label={name}
-          aria-describedby={descriptionId}
-          aria-description="Моё участие"
-          aria-busy={pending}
-          disabled={disabled || pending}
-          onClick={() => toggle(!ownCheck)}
-        >
-          {content}
-        </button>
-      ) : (
-        <div class="mb-work" role="group" aria-label={name} tabIndex={-1}>
-          {content}
-        </div>
-      )}
+    <li data-task-id={task.id} class={expanded && task.stages ? 'mb-work-expanded' : undefined}>
+      <div class="mb-work-main">
+        {allowed ? (
+          <button type="button" class="mb-work mb-check" role="checkbox" aria-checked={ownCheck} aria-label={name}
+            aria-describedby={descriptionId} aria-description="Моё участие"
+            aria-busy={pending || disabled} disabled={disabled || pending} onClick={() => toggle(!ownCheck)}>
+            {content}
+          </button>
+        ) : <div class="mb-work" role="group" aria-label={name} tabIndex={-1}>{content}</div>}
+        {task.stages && <button class="mb-stage-expand" type="button" aria-expanded={expanded} aria-controls={detailId}
+          aria-label={'Этапы · ' + name} onClick={() => setExpanded(value => !value)}>
+          <ChevronDown size={20} aria-hidden="true" />
+        </button>}
+      </div>
+      {task.stages && expanded && <div class="mb-detail-stages" id={detailId}>
+        {wrappingStages.map(stage => {
+          const state = task.stages![stage];
+          const own = !!ownStage(task, stage, ownId);
+          return <DetailStage key={stage} label={stageLabel[stage]} names={state.participants} ownId={ownId} checked={own}
+            allowed={!cancelled && (own ? state.can_uncheck_work : state.can_check_work)} disabled={disabled || pending}
+            toggle={() => stageToggle(stage, !own)} />;
+        })}
+        <DetailStage label="Оклейка" names={checked} ownId={ownId} checked={ownCheck}
+          allowed={allowed} disabled={disabled || pending} toggle={() => toggle(!ownCheck)} />
+      </div>}
       {task.status === 'blocked' && task.can_see_notes && task.blocker_reason && (
         <p class="mb-blocked">{task.blocker_reason}</p>
       )}
@@ -94,8 +152,8 @@ export function Instructions({ order }: { order: BoardOrder }) {
     order.instructions !== order.manager_comment &&
     !(order.instructions_from_manager && order.manager_comment_updated_at) &&
     order.instructions;
-  const written = order.tasks.filter((task) => task.instructions || (task.can_see_notes && !!task.notes?.length));
-  if (!general && !written.length && !order.manager_comment) return null;
+  const written = primaryTasks(order.tasks).filter((task) => task.instructions || (task.can_see_notes && !!task.notes?.length));
+  if (!general && !written.length) return null;
   return (
     <details class="mb-instructions">
       <summary><NotebookText size={17} aria-hidden="true" /> Указания<span class="sr-only"> и заметки</span></summary>
@@ -103,12 +161,6 @@ export function Instructions({ order }: { order: BoardOrder }) {
         <div>
           <h4>Указания к заказу</h4>
           <p>{general}</p>
-        </div>
-      )}
-      {order.manager_comment && (
-        <div>
-          <h4>Комментарий менеджера</h4>
-          <p>{order.manager_comment}</p>
         </div>
       )}
       {written.map((task) => (
@@ -130,8 +182,9 @@ export function Instructions({ order }: { order: BoardOrder }) {
 }
 
 function HandoffTasks({ order, partial }: { order: BoardOrder; partial: boolean }) {
-  const remaining = order.tasks.filter(task => !isTerminal(task));
-  const complete = order.tasks.filter(task => task.status === 'completed');
+  const tasks = primaryTasks(order.tasks);
+  const remaining = tasks.filter(task => !isTerminal(task));
+  const complete = tasks.filter(task => task.status === 'completed');
   return <div class="mb-confirm-jobs" aria-label="Доступные работы" role="group">
     {remaining.length ? <div class="mb-handoff-warning">
       <CircleAlert size={18} aria-hidden="true" />
@@ -188,9 +241,7 @@ export function HandoffForm({ order, draft, partial, disabled, offline, sending,
         <IconButton icon={X} disabled={sending} label="Закрыть передачу" onClick={cancel} />
       </div>
       <div class="mb-confirm-body">
-        <div class="mb-confirm-car"><strong>{order.vehicle}</strong>
-          {order.order_number && <span class="mb-reference">{order.order_number}</span>}
-        </div>
+        <div class="mb-confirm-car"><strong>{order.vehicle}</strong></div>
         <HandoffTasks order={order} partial={partial} />
         <p class="shift-hint">После передачи изменить отметки можно только при возврате машины.</p>
         <label>Комментарий владельцу <span class="shift-hint">(необязательно)</span>

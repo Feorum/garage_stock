@@ -16,6 +16,7 @@ import { MechanicSettings } from './mechanic-settings';
 import { accountRequest } from './mechanic-accounts';
 import { PayView } from './pay';
 import { MyEarnings } from './my-earnings';
+import { MechanicCalendar } from './mechanic-calendar';
 import { OwnerOrderResults } from './owner-order-results';
 import { OwnerCashFlow } from './owner-cash-flow';
 import { OwnerActPayments } from './owner-act-payments';
@@ -215,7 +216,9 @@ function Workspace({ auth, client, profile }: { auth: Auth; client: Client; prof
             : <OwnerWorkspace {...props} online={online} title={view?.name} viewId={view?.id} query={visibleRoute.query} />}
         </> : route.id === 'my-pay'
           ? <MyEarnings client={client} profileId={profile.id} />
-          : <MechanicBoard {...props} section={route.id as BoardSection} />}
+          : route.id === 'calendar'
+            ? <MechanicCalendar client={client} profileId={profile.id} />
+            : <MechanicBoard {...props} section={route.id as BoardSection} />}
         </div>
         {owner && menu && <OwnerMenu entry={menu} dismiss={dismissMenu} views={views} profileId={profile.id} onNameSaved={setDisplayName}>
           <OwnerTool key={frontRoute.id} client={client} profile={profile} route={frontRoute} navigate={navigate} inMenu />

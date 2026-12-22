@@ -28,7 +28,7 @@ function orderKey(order: ResultChoice) {
 }
 
 function orderTitle(order: ResultChoice) {
-  return [order.vehicle, order.order_number || 'Нестандартный заказ', order.archived ? 'В архиве' : ''].filter(Boolean).join(' · ');
+  return [order.vehicle, order.vin, order.custom && 'Нестандартный заказ', order.archived ? 'В архиве' : ''].filter(Boolean).join(' · ');
 }
 
 function LoadingError({ message, retry }: { message: string; retry(): void }) {
@@ -373,7 +373,7 @@ export function OwnerOrderResults({ client }: { client: Client }) {
     {terms && <TermsEditor client={client} terms={terms} refresh={refreshTerms} saved={setTerms} />}
     <div class="owner-board-card order-result-card order-result-picker">
       <label>Найти заказ<input type="search" maxLength={120} value={term} disabled={saving}
-        placeholder="Автомобиль, номер заказа или VIN" onInput={event => setTerm(event.currentTarget.value)} /></label>
+        placeholder="Автомобиль или VIN" onInput={event => setTerm(event.currentTarget.value)} /></label>
       <label>Заказ<select value={selected} disabled={saving || !choices}
         onChange={event => setOrder(options.find(candidate => orderKey(candidate) === event.currentTarget.value) || null)}>
         <option value="">{choices ? 'Выберите заказ' : 'Заказы загружаются…'}</option>

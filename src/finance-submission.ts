@@ -6,7 +6,7 @@ import type { Client } from './workspace-types';
 export type CashOrder = {
   id: string;
   custom: boolean;
-  number: string | null;
+  vin?: string | null;
   vehicle: string;
   order_day: string;
   customer_kopeks: number | null;

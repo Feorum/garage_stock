@@ -13,7 +13,7 @@ export type SavedResult = Values & {
   tint_kopeks: number | null; tint_payee: string | null; total_labor_kopeks: number | null;
 };
 export type ResultChoice = {
-  order_id: string; custom: boolean; vehicle: string; order_number: string | null; order_date?: string; archived: boolean;
+  order_id: string; custom: boolean; vehicle: string; vin?: string | null; order_date?: string; archived: boolean;
 };
 type Reference = {
   work_date: string | null; revenue_kopeks: number | null; issued_act: boolean; film_kopeks: number | null;

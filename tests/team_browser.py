@@ -155,7 +155,7 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                 other = new_page(browser, colleague, 'Механик В', 'mechanic', 'shift', 390)
                 for page in (a, b, other):
                     nav = page.get_by_role('navigation', name='Кабинет механика')
-                    expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'История', 'Мои выплаты'])
+                    expect(nav.get_by_role('link')).to_have_text(['Мои работы', 'Календарь', 'История', 'Мои выплаты'])
                     expect(nav.get_by_role('link', name='Мои работы', exact=True)).to_have_attribute('aria-current', 'page')
                     open_visit(page, record['id'])
                     expect(work(page).get_by_role('checkbox')).to_be_enabled()
@@ -170,8 +170,8 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                     for person, name, color in ((mechanic_a,'Андрей','rgb(255, 147, 157)'), (mechanic_b,'Миша','rgb(138, 196, 255)')):
                         marker = work(page).locator(f'[data-mechanic-id="{person}"]')
                         expect(marker).to_be_visible(timeout=2000)
-                        assert name in marker.evaluate("el => [el.textContent,el.getAttribute('aria-label'),el.title].join(' ')")
-                        assert marker.evaluate("el => getComputedStyle(el, '::before').backgroundColor") == color
+                        expect(marker).to_have_text('Вы' if recipient == person else name)
+                        expect(work(page).locator('.mb-participation.is-ready')).to_contain_text('Готово')
                         if recipient == person:
                             identity = page.locator(f'header [data-mechanic-id="{person}"]')
                             expect(identity).to_have_text(name)
@@ -300,11 +300,11 @@ def exercise_browser(db, directory, chromium, owner, mechanic_a, mechanic_b, col
                     assert denial['error']['code'] == '42501' and denial['data'] is None, denial
                 a.get_by_role('link', name='История', exact=True).click()
                 history = open_visit(a, record['id'])
-                history.get_by_text('История заказа', exact=True).click()
+                history.get_by_text('События заказа', exact=True).click()
                 history_panel = history.locator('.order-timeline')
                 expect(history_panel.get_by_text('Закрыт', exact=True)).to_be_visible()
                 expect(history_panel.get_by_text('Возвращён в работу', exact=True)).to_be_visible()
-                expect(history_panel.locator('time').last).to_have_attribute('datetime', timeline['closed_at'])
+                expect(history_panel.get_by_role('listitem').filter(has_text='Закрыт').locator('time')).to_have_attribute('datetime', timeline['closed_at'])
                 assert not re.search(r'BYN|НДС|16,00|Условия владельца', history.inner_text())
                 expect(history).not_to_contain_text(owner_note)
                 if drawer.is_visible():

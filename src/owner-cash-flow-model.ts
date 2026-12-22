@@ -8,7 +8,6 @@ export type CashMovement = {
   method: 'cash' | 'bank_byn' | 'none';
   order_id: string | null;
   custom: boolean;
-  order_number: string | null;
   vehicle: string | null;
   order_available: boolean;
   payee: string | null;
