@@ -25,7 +25,8 @@ test('section navigations share only the existing root or index shell, including
   for (const entry of ['./', 'index.html']) {
     for (const route of ['my-work', 'history', 'my-pay', 'calendar', 'calendar/2026-12-28/c-1',
       'orders/v1/review', 'home?week=2026-12-28', 'orders?week=2026-12-28&metric=orders&day=2026-12-29',
-      'orders?view=favorites', 'settings/views', 'shift?week=2026-12-28']) {
+      'orders?view=favorites', 'settings/views', 'shift?week=2026-12-28', 'reports?panel=acts',
+      'reports?panel=results', 'reports?visit=order1', 'reports?visit=custom-v2']) {
       assert.equal(await lookup(entry + '#' + route), new URL(entry, scope).href);
     }
   }
@@ -37,6 +38,8 @@ test('fragments cannot add callbacks, private requests, other origins or resourc
     'index.html#access_token=fixture&type=recovery', '#error=access_denied', '#calendar?code=fixture',
     '#my-work?day=2026-12-28&access_token=fixture', 'account.html#calendar', 'account.html?code=fixture',
     'sdk.js#calendar', 'release.json#today', 'rest/v1/rpc/garage_mechanic_week#calendar',
+    '#orders?panel=acts', '#reports?panel=other', '#reports?visit=v1&code=fixture',
+    '#reports?panel=acts&access_token=fixture', '#reports?visit=abc/def',
     '../other-app/index.html#calendar', 'https://another.example.invalid/garage_stock/index.html#calendar']) {
     assert.equal(await lookup(url), undefined, url);
   }

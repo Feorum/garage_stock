@@ -200,6 +200,17 @@ def check_section_reload(browser, server, base, new_page, cache_name):
             context.set_offline(False)
             expect(current).to_have_attribute('aria-current', 'page')
             expect(page).to_have_url(base + path)
+        for path, title in [('/index.html#reports?panel=acts', 'Акты и поступления'),
+                            ('/#reports?panel=results', 'Результаты по заказам')]:
+            page.goto(base + path)
+            panel = page.get_by_role('dialog', name=title, exact=True)
+            expect(panel).to_be_visible()
+            offline_reload()
+            context.set_offline(False)
+            expect(panel).to_be_visible()
+            expect(page).to_have_url(base + path)
+            page.keyboard.press('Escape')
+            expect(panel).to_have_count(0)
         assert not errors and not live, (errors, live)
     finally:
         context.close()

@@ -16,7 +16,11 @@ function shellKey(request) {
   const url = new URL(request.url);
   const [route, filters, extra] = url.hash.split('?');
   if (extra !== undefined || !/^#[a-z][a-z-]*(?:\/[\w-]+)*$/.test(route)) return;
-  if (filters && !filters.split('&').every(pair => /^(week|day|metric|view|status)=[\w.%-]+$/.test(pair))) return;
+  // The reports drawer can be reached from a bookmark or an issued act.
+  // Cache only the existing public shell, never the fragment or any RPC data.
+  const reportPanel = route === '#reports' && filters &&
+    /^(?:panel=(?:acts|results)|visit=(?:custom-)?[a-z0-9_-]{1,100})$/i.test(filters);
+  if (filters && !reportPanel && !filters.split('&').every(pair => /^(week|day|metric|view|status)=[\w.%-]+$/.test(pair))) return;
   url.hash = '';
   if (entries.has(url.href) && urls.has(url.href)) return url.href;
 }
