@@ -13,10 +13,18 @@ def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False
     db.sql(Path(__file__).with_name('owner-journal-month.sql').read_text())
     server, base = smoke.serve(directory.resolve())
     sessions, applied = [], []
+    allow_month = True
+    rejected_retries = []
+    allow_apply = True
     if shots:
         shots.mkdir(exist_ok=True, parents=True)
 
     def transport(method, params):
+        if method == 'garage_report_month' and not allow_month:
+            return {'data': None, 'error': {'code': '42501', 'message': 'Denied'}}
+        if method == 'garage_journal_apply' and not allow_apply:
+            rejected_retries.append(params)
+            return {'data': None, 'error': {'code': '42501', 'message': 'Denied'}}
         response = db.transport(owner, method, params)
         if response['error'] and shots:
             print(method, response['error']['code'], response['error']['message'][:128])
@@ -349,6 +357,27 @@ def exercise_journal(db, directory, chromium, owner, shots=None, *, webkit=False
                     expect(page).to_have_url(base + '/index.html#reports')
                     expect(button(journal, 'Новая операция')).to_be_disabled()
                     expect(page.get_by_label('Месяц движения')).to_have_count(0)
+                    allow_month = False
+                    button(journal, 'Обновить журнал').click()
+                    expect(journal.get_by_role('alert')).to_contain_text('Доступ к записи закрыт')
+                    expect(journal.locator('.jr-totals, .jr-log')).to_have_count(0)
+                    expect(button(journal, 'Повторить отправку')).to_have_count(0)
+                    assert len(applied) == 1
+                    allow_month = True
+                    page.evaluate("window.dispatchEvent(new Event('online'))")
+                    expect(button(journal, 'Повторить отправку')).to_be_visible()
+                    assert len(applied) == 1
+                    allow_apply = False
+                    button(journal, 'Повторить отправку').click()
+                    expect(journal.get_by_role('alert')).to_contain_text('Доступ к записи закрыт')
+                    assert rejected_retries == [applied[0]]
+                    expect(button(journal, 'Повторить отправку')).to_have_count(0)
+                    allow_apply = True
+                    page.evaluate("window.dispatchEvent(new Event('online'))")
+                    expect(button(journal, 'Повторить отправку')).to_be_visible()
+                    assert len(applied) == 1
+                    page.get_by_label('Поиск операций').fill('Илья')
+                    expect(journal.locator('button.jr-tx')).to_have_count(2)
                     button(journal, 'Повторить отправку').click()
                     expect(journal.locator('.jr-totals')).to_contain_text(re.compile(r'\+1\s*130,00'))
                     expect(journal).to_contain_text('Исправление операции · Сохранено')

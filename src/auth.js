@@ -1,5 +1,17 @@
 const ROLES = new Set(['admin', 'mechanic']);
 
+// Only an invalidation hint. The token payload never authorizes a user or
+// supplies a role. Both still come from getUser() and the active profile.
+function sessionMarker(session) {
+  if (!session?.access_token) return null;
+  try {
+    const payload = session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const id = JSON.parse(atob(payload)).session_id;
+    if (typeof id === 'string' && id) return id;
+  } catch { /* An unreadable marker cannot prove session continuity. */ }
+  return undefined;
+}
+
 export function authErrorMessage(error = {}) {
   const code = error.code || '';
   if (code === 'email_not_confirmed') return 'Подтвердите адрес электронной почты по ссылке из письма.';
@@ -19,6 +31,7 @@ export function createAuthController(client, { onChange }) {
   let signingOut = false;
   let destroyed = false;
   let visibleAccountId = null;
+  let visibleSession = null;
   const observedAccounts = new Set();
   let status = 'loading';
 
@@ -32,6 +45,7 @@ export function createAuthController(client, { onChange }) {
   function emit(state) {
     status = state.status;
     visibleAccountId = status === 'ready' ? state.profile.id : null;
+    if (!visibleAccountId) visibleSession = null;
     if (visibleAccountId) {
       observedAccounts.clear();
       observedAccounts.add(visibleAccountId);
@@ -66,7 +80,9 @@ export function createAuthController(client, { onChange }) {
       if (!session.data.session) return signedOut();
       const sessionId = session.data.session.user?.id;
       if (!sessionId || (expectedId && sessionId !== expectedId)) throw new Error('Session changed');
-      if (quiet && visibleAccountId && sessionId !== visibleAccountId) emit({ status: 'loading' });
+      const marker = sessionMarker(session.data.session);
+      if (quiet && visibleAccountId && (sessionId !== visibleAccountId || visibleSession !== marker))
+        emit({ status: 'loading' });
       observedAccounts.add(sessionId);
 
       const verified = await client.auth.getUser();
@@ -95,6 +111,7 @@ export function createAuthController(client, { onChange }) {
         emit({ status: 'error', message: 'Доступ отключён. Попросите владельца проверить учётную запись.' });
         return;
       }
+      visibleSession = marker;
       emit({ status: 'ready', user, profile: { id: user.id, name: String(result.data.name || ''), role: result.data.role,
         ...(typeof user.app_metadata?.mechanic_color === 'string' && { color: user.app_metadata.mechanic_color }) } });
     } catch {
@@ -116,8 +133,11 @@ export function createAuthController(client, { onChange }) {
       if (!startsSession || (event === 'SIGNED_IN' && alreadySeen)) return;
     }
     invalidateRefresh();
-    const sameUser = Boolean(visibleAccountId && visibleAccountId === id);
-    if (!sameUser) emit({ status: 'loading' });
+    // A recovery link starts a distinct session even for the same account.
+    // A routine refresh or a focus notification should keep mounted tabs.
+    const sameSession = event !== 'PASSWORD_RECOVERY' && Boolean(visibleAccountId && visibleAccountId === id)
+      && visibleSession !== undefined && visibleSession === sessionMarker(session);
+    if (!sameSession) emit({ status: 'loading' });
     if (login) {
       if (!id || (login.userId && login.userId !== id)) login.cancelled = true;
       else login.userId = id;
@@ -125,7 +145,7 @@ export function createAuthController(client, { onChange }) {
       return;
     }
     // The SDK shares a lock between notifications and session reads.
-    scheduled = setTimeout(() => refresh(sameUser, id), 0);
+    scheduled = setTimeout(() => refresh(sameSession, id), 0);
   }
 
   async function exchangeCredentials(identifier, password, attempt) {

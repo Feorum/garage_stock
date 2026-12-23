@@ -57,11 +57,15 @@ def exercise_week_sessions(db, directory, chromium, owner, first, peer):
                 verify_view(other, 'Строки')
                 phone.reload()
                 verify_view(phone, 'Столбцы')
-                assert not phone.evaluate("__garageCalls.some(c=>c.name==='garage_list_orders')")
+                phone.wait_for_function("__garageCalls.some(c=>c.name==='garage_list_orders')")
+                assert not phone.evaluate("__garageCalls.some(c=>c.name==='garage_mechanic_week_order')")
 
                 phone.locator(card).click()
                 opened = phone.locator('.mb-open')
                 expect(opened).to_contain_text('0052')
+                assert phone.evaluate("__garageCalls.filter(c=>c.name==='garage_mechanic_week_order').map(c=>c.args)") == [
+                    {'p_start': '2031-02-03', 'p_order_id': visit}]
+                assert phone.evaluate("__garageCalls.filter(c=>c.name==='garage_list_orders').length") == 1
                 opened.locator('.mb-comments summary').click()
                 opened.get_by_label('Комментарий владельцу').fill('Нужна проверка кромки')
                 opened.locator('.mb-comments form button').click()

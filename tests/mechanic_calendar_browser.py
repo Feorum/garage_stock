@@ -109,7 +109,10 @@ def exercise_calendar(browser, base, new_page):
             expect(detail.get_by_role('checkbox')).to_have_count(0)
             page.keyboard.press('Escape')
             expect(limited).to_be_focused()
-        assert not page.evaluate("__garageCalls.some(c=>c.name==='garage_list_orders')")
+        # Only the session preload may read the queue. Read-only calendar
+        # visits must not open work, even with an identically keyed order.
+        assert page.evaluate("__garageCalls.filter(c=>c.name==='garage_list_orders').length") == 1
+        assert not page.evaluate("__garageCalls.some(c=>c.name==='garage_mechanic_week_order')")
 
         rows.click()
         expect(rows).to_be_enabled()
@@ -118,6 +121,9 @@ def exercise_calendar(browser, base, new_page):
         primary.click()
         card = page.locator('[data-vehicle-id="v1-0"]')
         expect(card).to_be_visible()
+        assert page.evaluate("__garageCalls.filter(c=>c.name==='garage_mechanic_week_order').map(c=>c.args)") == [
+            {'p_start': '2026-12-28', 'p_order_id': 'v1-0'}]
+        assert page.evaluate("__garageCalls.filter(c=>c.name==='garage_list_orders').length") == 1
         expect(page.locator('[data-vehicle-id]')).to_have_count(1)
         expect(page.locator('.mechanic-back')).to_have_text('Календарь')
         expect(card.locator('.mb-photos')).to_be_visible()
@@ -205,6 +211,17 @@ def exercise_calendar(browser, base, new_page):
         page.evaluate("location.hash='#calendar/2026-12-28/v0-0'")
         expect(page.get_by_text('Заказ недоступен для работы.')).to_be_visible()
         expect(page.locator('.mb-order')).to_have_count(0)
+        # A newly allowed visit can arrive while a direct link is visible.
+        # Only the scoped server response can authorize its working card.
+        page.evaluate("""() => {
+            const order = structuredClone(__garageOrderState.orders[0]);
+            order.id = 'v0-0';
+            order.planned_date = '2026-12-28';
+            __garageOrderState.orders.push(order);
+            __garageBoardSignal({recipient_id: __garageTest.userId, revision: 12});
+        }""")
+        expect(page.locator('[data-vehicle-id="v0-0"].mb-open')).to_be_visible()
+        assert page.evaluate("__garageCalls.some(c=>c.name==='garage_mechanic_week_order' && c.args.p_order_id==='v0-0')")
         assert not errors and not live, (errors, live)
     finally:
         context.close()

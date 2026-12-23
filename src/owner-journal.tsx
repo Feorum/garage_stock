@@ -20,7 +20,9 @@ import {
 import { IconButton, Modal, PanelActions } from './interface';
 import { useOwnerData } from './owner-data';
 import { workshopDay, type Client } from './workspace-types';
-import { fetchMonth, journalError } from './owner-journal-data';
+import { journalError } from './owner-journal-data';
+import { journalKey } from './owner-journal-reader';
+import { accessDenied } from './workspace-resource';
 import {
   actionLabels,
   amount,
@@ -142,24 +144,24 @@ function Summary({ data, open }: { data: Journal; open: Controls['open'] }) {
 }
 
 export function OwnerJournal({ client, online, query }: { client: Client; online: boolean; query: string }) {
-  const { financeChanges, journalSubmission: command, journalMode, journalView } = useOwnerData();
+  const { journalSubmission: command, journal } = useOwnerData();
+  const journalView = journal.view;
+  const { data, key, loading: reading, failure, revision } = useSyncExternalStore(journal.subscribe, journal.get);
+  const denied = accessDenied(failure);
+  const error = failure ? journalError(failure) : '';
   const submission = useSyncExternalStore(command.subscribe, command.get);
   const [month, setMonth] = useState(journalView.month || workshopDay().slice(0, 7));
   const [search, setSearch] = useState(journalView.search || '');
   const [filter, setFilter] = useState<Filter>(journalView.filter || 'all');
   const [voided, setVoided] = useState(journalView.voided || false);
-  const [rev, setRev] = useState(0);
-  const [data, setData] = useState<Journal | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [frames, setFrames] = useState<Frame[]>([]);
   const [limit, setLimit] = useState(journalView.limit || 1);
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLElement>(null);
-  const previousPage = useRef<{ key: string; rev: number; limit: number; data: Journal }>();
-  const top = frames.at(-1)?.panel;
-  const refresh = useCallback(() => setRev(n => n + 1), []);
+  const scope = data?.month === month + '-01' ? data : null;
+  const top = scope ? frames.at(-1)?.panel : undefined;
+  const refresh = useCallback(() => { void journal.read(true).catch(() => {}); }, [journal]);
   const previous = monthShift(month, -1),
     next = monthShift(month, 1);
   useLayoutEffect(() => {
@@ -167,97 +169,38 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
     Object.assign(journalView, { month, search, filter, voided, limit });
   }, [journalView, month, search, filter, voided, limit]);
 
-  useEffect(() => {
-    const update = () => {
-      if (navigator.onLine && !document.hidden) refresh();
-    };
-    const denied = () => {
-      previousPage.current = undefined;
+  useLayoutEffect(() => {
+    if (denied) {
+      // The private selection was discarded. A retry should still load
+      // the month that is displayed in the period control.
+      journalView.month = month;
       setFrames([]);
-      setData(null);
       setSearch('');
-      setNotice(journalError({ code: '42501' }));
-    };
-    financeChanges.addEventListener('journal-denied', denied);
-    financeChanges.addEventListener('journal', refresh);
-    financeChanges.addEventListener('receipts', update);
-    financeChanges.addEventListener('payment', update);
-    window.addEventListener('garage-order-drawer-closed', update);
-    window.addEventListener('garage-order-finance-updated', update);
-    window.addEventListener('focus', update);
-    window.addEventListener('online', update);
-    return () => {
-      financeChanges.removeEventListener('journal-denied', denied);
-      financeChanges.removeEventListener('journal', refresh);
-      financeChanges.removeEventListener('receipts', update);
-      financeChanges.removeEventListener('payment', update);
-      window.removeEventListener('garage-order-drawer-closed', update);
-      window.removeEventListener('garage-order-finance-updated', update);
-      window.removeEventListener('focus', update);
-      window.removeEventListener('online', update);
-    };
-  }, [financeChanges, refresh]);
+      setFilter('all');
+      setVoided(false);
+      setLimit(1);
+    } else if ((failure as { code?: string })?.code === '40001' && limit > 1) {
+      setNotice('Данные обновились. Показаны первые 50 операций.');
+      setLimit(1);
+    }
+  }, [failure]);
   useEffect(() => {
-    const ctl = new AbortController();
-    const key = JSON.stringify([month, search.trim(), filter, voided]);
-    const prior = previousPage.current?.key === key ? previousPage.current : null;
-    const append = prior && prior.rev === rev && prior.limit + 1 === limit && prior.data.next;
-    setLoading(true);
-    setError('');
-    const timer = window.setTimeout(
-      async () => {
-        try {
-          let snapshot = append ? prior!.data : await fetchMonth(client, month, search, filter, voided, ctl.signal);
-          const samePage = !!prior && prior.data.snapshot === snapshot.snapshot && prior.limit === limit;
-          if (samePage) snapshot = prior!.data;
-          const loaded = append ? prior!.limit : samePage ? limit : 1;
-          for (let i = loaded; i < limit && snapshot.next && !ctl.signal.aborted; i++) {
-            const more = await fetchMonth(
-              client,
-              month,
-              search,
-              filter,
-              voided,
-              ctl.signal,
-              snapshot.next,
-              snapshot.snapshot
-            );
-            if (more.snapshot !== snapshot.snapshot) throw { code: '40001' };
-            snapshot = { ...snapshot, rows: [...snapshot.rows, ...more.rows], next: more.next };
-          }
-          if (!ctl.signal.aborted) {
-            if (journalMode.current === 'legacy') throw { code: 'PGRST202' };
-            journalMode.current = 'journal';
-            previousPage.current = { key, rev, limit, data: snapshot };
-            setData(snapshot);
-            if (append)
-              requestAnimationFrame(() => {
-                const first =
-                  grid.current?.querySelectorAll<HTMLButtonElement>('[data-journal-key]')[prior!.data.rows.length];
-                first?.focus({ preventScroll: true });
-              });
-          }
-        } catch (failure) {
-          if (ctl.signal.aborted) return;
-          previousPage.current = undefined;
-          const code = (failure as { code?: string })?.code;
-          if (code === '42501' || code?.startsWith('PGRST30')) setFrames([]);
-          setData(null);
-          if ((failure as { code?: string })?.code === '40001' && limit > 1) {
-            setNotice('Данные обновились. Показаны первые 50 операций.');
-            setLimit(1);
-          } else setError(journalError(failure));
-        } finally {
-          if (!ctl.signal.aborted) setLoading(false);
-        }
-      },
-      search && !append ? 220 : 0
-    );
-    return () => {
-      window.clearTimeout(timer);
-      ctl.abort();
-    };
-  }, [client, month, filter, voided, search, rev, limit]);
+    if (denied) return;
+    const timer = window.setTimeout(() => {
+      void journal.read().catch(() => {});
+    }, search && limit === 1 ? 220 : 0);
+    return () => window.clearTimeout(timer);
+  }, [journal, month, filter, voided, search, limit, denied]);
+
+  function more() {
+    const offset = data?.rows.length ?? 0;
+    journalView.limit = limit + 1;
+    setLimit(limit + 1);
+    void journal.read().then(() => requestAnimationFrame(() => {
+      const first = grid.current?.querySelectorAll<HTMLButtonElement>('[data-journal-key]')[offset];
+      first?.focus({ preventScroll: true });
+    }), () => {});
+  }
 
   function open(panel: Panel) {
     setNotice('');
@@ -318,9 +261,11 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
       return next;
     });
     command.clear();
-    refresh();
-  }, [submission, command, refresh]);
-  const scope = data?.month === month + '-01' ? data : null;
+  }, [submission, command]);
+  // Monthly totals remain valid while a search is debounced. Its rows,
+  // filtered totals, cursor and export must match the current controls.
+  const selected = key === journalKey(month, search, filter, voided) ? scope : null;
+  const loading = reading || (!!scope && !selected);
   const ctrl: Controls = {
     client,
     month,
@@ -419,7 +364,7 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
           </button>
         </p>
       )}
-      {top?.kind !== 'edit' && <SubmissionNotice />}
+      {scope && top?.kind !== 'edit' && <SubmissionNotice />}
       {loading && !scope && (
         <p role="status" class="jr-empty">
           Загружаем отчёт…
@@ -433,7 +378,7 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
               <div class="jr-tools">
                 <header>
                   <h2>
-                    Операции <span class="jr-count">{scope.selection.count}</span>
+                    Операции {selected && <span class="jr-count">{selected.selection.count}</span>}
                   </h2>
                   <button type="button" class="jr-action" onClick={() => open({ kind: 'history' })}>
                     <History size={16} aria-hidden="true" />
@@ -476,7 +421,7 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
                 </div>
                 {filtered && (
                   <div class="jr-selection">
-                    <span>По выборке · {signed(net(scope.selection), true)}</span>
+                    {selected && <span>По выборке · {signed(net(selected.selection), true)}</span>}
                     <button type="button" class="jr-action" onClick={() => show('all')}>
                       Сбросить
                     </button>
@@ -489,10 +434,10 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
                 <span class="jr-method">Способ</span>
                 <span>Сумма, BYN</span>
               </div>
-              {scope.rows.map(row => (
+              {selected?.rows.map(row => (
                 <Movement key={row.event_key} row={row} open={open} />
               ))}
-              {!scope.rows.length && !loading && (
+              {selected && !selected.rows.length && !loading && (
                 <Empty>{filtered ? 'По этим условиям операций нет.' : 'За этот месяц операций пока нет.'}</Empty>
               )}
               {loading && (
@@ -521,12 +466,12 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
                   report={scope}
                   disabled={!online || loading}
                 />
-                {scope.next && (
+                {selected?.next && (
                   <button
                     type="button"
                     class="button button-small"
                     disabled={loading}
-                    onClick={() => setLimit(n => n + 1)}
+                    onClick={more}
                   >
                     Показать ещё
                   </button>
@@ -559,7 +504,7 @@ export function OwnerJournal({ client, online, query }: { client: Client; online
               {panel.kind === 'edit' ? (
                 <JournalEditor {...ctrl} editor={panel.editor} />
               ) : (
-                <JournalDetails {...ctrl} revision={rev} panel={panel} />
+                <JournalDetails {...ctrl} revision={revision} panel={panel} />
               )}
             </div>
           ))}

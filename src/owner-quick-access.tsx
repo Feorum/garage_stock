@@ -44,7 +44,10 @@ function QuickAccessDialog({ views, dismiss }: { views: OrderView[]; dismiss(): 
     const panel = dialog.current!;
     panel.showModal();
     panel.querySelector('input')?.focus();
-    const closeOnNavigate = () => panel.close();
+    // Back can restore the page before its hashchange event arrives. Do
+    // not let that delayed event close a freshly reopened action menu.
+    const openingHash = location.hash;
+    const closeOnNavigate = () => { if (location.hash !== openingHash) panel.close(); };
     window.addEventListener('hashchange', closeOnNavigate);
     return () => {
       window.removeEventListener('hashchange', closeOnNavigate);

@@ -69,13 +69,7 @@ function workQueue(orders: BoardOrder[], profileId: string) {
 }
 
 export function MechanicBoard({ client, profile, section, recordId, navigate, calendar, actions }: BoardProps) {
-  const board = useBoardOrders(client, profile.id, calendar?.start, calendar ? recordId : undefined);
-  useLayoutEffect(() => actions.bindRefresh(board.refresh), [actions.bindRefresh, board.refresh]);
-  // Both sections share the mounted board. Catch up with a handoff, peer
-  // check or closure even if its realtime signal has not reached this tab.
-  useEffect(() => {
-    if (board.latest.current) void board.refresh();
-  }, [section, board.refresh]);
+  const board = useBoardOrders(calendar?.start, calendar ? recordId : undefined);
   const [drafts, setDrafts] = useState(() => readHandoffDrafts(profile.id));
   const [temporary, setTemporary] = useState(false);
   useLayoutEffect(() => {
@@ -114,11 +108,14 @@ export function MechanicBoard({ client, profile, section, recordId, navigate, ca
     return sortHistoryVisits(orders, profile.id, order => canOpenHistory(order, profile.id) || (!!related && order === selected));
   }, [board.orders, profile.id, history, selected, calendar]);
   const [filters, setFilters] = useState(allDates);
-  const statement = usePersonalStatement(client, profile.id, history);
-  const statements = new Map<string, StatementVisit>();
-  for (const visit of statement.visits ?? []) {
-    if (!visit.custom) statements.set(visit.orderId, visit);
-  }
+  const statement = usePersonalStatement();
+  const statements = useMemo(() => {
+    const byOrder = new Map<string, StatementVisit>();
+    if (history) for (const visit of statement.visits ?? []) {
+      if (!visit.custom) byOrder.set(visit.orderId, visit);
+    }
+    return byOrder;
+  }, [history, statement.visits]);
   const inWork = useMemo(() => activeVisits(board.orders || [], profile.id), [board.orders, profile.id]);
   const personalIds = new Set(inWork.map(order => order.id));
   const dateById = new Map(history ? rows.map(order => [order.id, historyOrderDate(order, profile.id).day]) : []);
@@ -223,7 +220,7 @@ export function MechanicBoard({ client, profile, section, recordId, navigate, ca
         const revision = currentRoute.current.revision;
         setWaitingForWork(previous => new Set(previous).add(order.id));
         const saved = await actions.settleWork(order.id);
-        const current = board.latest.current?.find(item => item.id === order.id);
+        const current = board.latest()?.find(item => item.id === order.id);
         const route = currentRoute.current;
         if (!region.current || route.revision !== revision || route.section !== 'my-work'
           || (route.recordId !== order.id && !order.tasks.some(task => task.id === route.recordId))) return;

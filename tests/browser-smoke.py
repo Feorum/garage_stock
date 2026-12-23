@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from mechanic_access_browser import exercise_accounts
 from owner_comments_browser import exercise_owner_comments
+from session_preload_browser import exercise_preload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,10 +77,10 @@ def check_no_private_data(page, *, owner_home=False):
     assert not any(entry['method'] in ('insert', 'delete', 'upsert') for entry in calls), calls
     role = page.evaluate("globalThis.__garageTest?.profile?.role || 'admin'")
     rpc_names = {entry['name'] for entry in calls if entry['method'] == 'rpc'}
-    allowed = {'garage_list_orders'} if role == 'mechanic' else {
+    allowed = {'garage_list_orders', 'garage_mechanic_week', 'garage_my_statement'} if role == 'mechanic' else {
         'garage_list_orders', 'garage_staff', 'garage_manager_intakes', 'garage_owner_review_prices', 'garage_custom_orders',
         'garage_owner_preferences', 'garage_owner_gift_offer', 'garage_mechanic_rates', 'garage_pay_worklist',
-        'garage_sheet_pull_sources', 'garage_ledger_imports', 'garage_alfort_mirror',
+        'garage_sheet_pull_sources', 'garage_ledger_imports', 'garage_alfort_mirror', 'garage_report_month',
     }
     assert rpc_names <= allowed, rpc_names
     body = page.locator('body').inner_text()
@@ -340,6 +341,9 @@ def run(args):
             assert not errors and not live, (errors, live)
             context.close()
             passed.append('A recovery session for another account replaces the open Owner cash register')
+
+            exercise_preload(browser, base, new_page)
+            passed.append('Shared parallel data on warm mechanic tabs and late owner report isolation')
 
             # The account callback remains verified, scrubbed and usable after configuration refactor.
             for flow in ('invite', 'recovery'):

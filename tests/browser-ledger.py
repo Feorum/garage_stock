@@ -10,6 +10,7 @@ import re
 from playwright.sync_api import sync_playwright, expect
 
 from finance_dialog_browser import open_finance_shortcut
+from session_preload_browser import watch_loading
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('garage_smoke', ROOT / 'tests/browser-smoke.py')
@@ -261,6 +262,38 @@ def check_settlement_prefill(browser, base):
     finished(context, errors, live)
 
 
+def check_warm_book(browser, base):
+    context, page, errors, live = smoke.new_page(browser, fixture())
+    try:
+        page.clock.set_fixed_time('2026-12-29T11:00:00Z')
+        page.goto(base + '/index.html#ledger')
+        expect(entry(page)).to_be_visible()
+        page.evaluate("location.hash='#home'")
+        expect(page.locator('.ledger-workspace')).to_have_count(0)
+        watch_loading(page)
+        page.evaluate("""() => {
+          __garageTest.rpcDelays = {garage_ledger_imports: 500};
+          __garageLedgerState.imports[0].revision = 2;
+        }""")
+        page.clock.set_fixed_time('2026-12-29T11:02:00Z')
+        page.evaluate("dispatchEvent(new Event('focus'))")
+        page.wait_for_function("__garageCalls.filter(c=>c.name==='garage_ledger_imports').length===2")
+        page.evaluate("location.hash='#ledger'")
+        expect(entry(page)).to_be_visible()
+        assert not page.evaluate('__loadingScreens')
+        expect(page.locator('.ledger-source')).to_contain_text('версия 2')
+        page.evaluate("""() => {
+          __garageTest.rpcErrors = {garage_ledger_imports: {code:'42501',message:'Denied'}};
+        }""")
+        page.clock.set_fixed_time('2026-12-29T11:04:00Z')
+        page.evaluate("dispatchEvent(new Event('focus'))")
+        expect(page.locator('.ledger-workspace [role=alert]')).to_contain_text('Журнал недоступен')
+        expect(page.locator('.ledger-source, [data-ledger-row], .ledger-form')).to_have_count(0)
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
 def check_custom_prefill(browser, base):
     def work(index, mechanic, amount):
         return {'id': f'eeeeeeee-eeee-4eee-8eee-{index:012d}', 'kind': 'work', 'wrapping': False,
@@ -348,6 +381,9 @@ def run(args):
             expect(page.locator('.ledger-source')).to_contain_text('версия 2')
             passed.append('Workspace preloads and reuses ledger data, invalidates sibling sheets after edits')
             finished(context, errors, live)
+
+            check_warm_book(browser, base)
+            passed.append('An open warm workbook follows newer revisions and removes rows on revoked access')
 
             context, page, errors, live = open_page(browser, base, fixture())
             expect(page.get_by_role('combobox', name='Лист / период', exact=True)).to_have_value('sheet-11')

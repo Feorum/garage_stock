@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
 import { menuEntry, type MenuEntry } from './owner-menu-route';
 import { mayLeaveOwnerOrderDraft } from './owner-order-draft-guard';
@@ -68,7 +68,9 @@ export function useWorkspaceRoute(role: Profile['role']) {
     setLocation({ hash });
   }
 
-  useEffect(() => {
+  // The navigation controls are already clickable on first paint. Install
+  // the history listeners before an immediate click can change the address.
+  useLayoutEffect(() => {
     function saveMenuState() {
       history.replaceState({ ...history.state, garageWorkspace: session, garageMenu: menu.current }, '');
     }

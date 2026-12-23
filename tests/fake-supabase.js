@@ -284,6 +284,10 @@ export function createClient() {
       return { data: fixture.invalidHandoffReplies.shift(), error: null };
     }
     const owner = currentRole() === 'admin';
+    if (name === 'garage_alfort_mirror') {
+      if (!owner) return errorResult('Owner access required.', '42501');
+      return { data: clone(fixture.alfortMirror ?? null), error: null };
+    }
     if (name === 'garage_report_month') {
       if (!owner) return errorResult('Owner access required.', '42501');
       const empty = { received: '0', spent: '0', count: 0 };

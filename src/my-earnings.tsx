@@ -5,7 +5,7 @@ import { personalPaymentStatus, statementMonth, type StatementVisit } from './my
 import { usePersonalStatement } from './personal-statement';
 import { money } from './pay-model';
 import { dayLabel } from './shift-model';
-import { workshopDay, type Client } from './workspace-types';
+import { workshopDay } from './workspace-types';
 import './my-earnings.css';
 
 const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -59,8 +59,8 @@ function VisitCard({ visit, hidden }: { visit: StatementVisit; hidden: boolean }
   </article>;
 }
 
-export function MyEarnings({ client, profileId }: { client: Client; profileId: string }) {
-  const { visits, failed, refresh } = usePersonalStatement(client, profileId);
+export function MyEarnings() {
+  const { visits, failed, refresh } = usePersonalStatement();
   const [month, setMonth] = useState(() => workshopDay().slice(0, 7));
   const [view, setView] = useState<'orders' | 'payouts'>('orders');
   const [hidden, setHidden] = useState(false);

@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { useSyncExternalStore } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createAuthController } from './auth.js';
 import { isOwnerOrderDetail, resolveRoute } from './navigation.js';
@@ -6,11 +7,12 @@ import { installRussianValidation } from './locale.js';
 import { clearOtherHandoffDrafts } from './handoff-draft';
 import { MechanicBoard, type BoardSection } from './mechanic-board';
 import { useBoardChanges } from './mechanic-board-data';
+import { MechanicData, useMechanicData } from './mechanic-data';
 import { OwnerOrderDialog, OwnerWorkspace, TabWidgets } from './owner-workspace';
 import { isVisibleOrderView, orderTableDefaults, orderViewHref, readOrderTableSettings } from './dashboard-order-table';
 import { OwnerPreferences, OwnerPreferenceStatus, useOwnerPreference } from './owner-preferences';
 import { OwnerData, useOwnerData } from './owner-data';
-import { fetchMonth, journalError } from './owner-journal-data';
+import { journalError } from './owner-journal-data';
 import { OwnerMenu, WorkspaceNavigation } from './workspace-navigation';
 import { Brand } from './interface';
 import { useWorkspaceRoute } from './workspace-route';
@@ -24,7 +26,7 @@ import { OwnerCashFlow } from './owner-cash-flow';
 import { OwnerActPayments } from './owner-act-payments';
 import { LedgerView } from './ledger-view';
 import { SheetsView } from './sheets-view';
-import { workshopDay, type Client, type Navigate, type Profile } from './workspace-types';
+import type { Client, Navigate, Profile } from './workspace-types';
 
 type Auth = ReturnType<typeof createAuthController>;
 type State =
@@ -114,39 +116,34 @@ const journalRoutes: Record<string,string> = {
   'cash-flow':'reports', 'act-payments':'reports?panel=acts', 'order-results':'reports?panel=results',
 };
 
-function FinancialBookmark({client,route,covered}: {client:Client;route:string;covered:boolean}) {
-  const {journalMode,journalSubmission}=useOwnerData();
-  const [legacy,setLegacy]=useState(journalMode.current==='legacy');
-  const [attempt,setAttempt]=useState(0);
-  const [error,setError]=useState('');
-  useEffect(()=>{
-    if(legacy||covered)return;
-    const controller=new AbortController();
-    const open=()=>{
-      if(controller.signal.aborted || location.hash.split(/[?/]/)[0]!=='#'+route)return;
-      journalMode.current='journal';
-      location.replace('#'+journalRoutes[route]);
-    };
-    if(journalMode.current==='journal'||journalSubmission.get()) {open();return;}
-    setError('');
-    void fetchMonth(client,workshopDay().slice(0,7),'','all',false,controller.signal).then(open,problem=>{
-      if(controller.signal.aborted)return;
-      // Only a missing RPC identifies a pre-upgrade backend. Never fall back
-      // to another write path on a connection problem or a permission error.
-      if(['PGRST202','42883'].includes(problem?.code)&&!journalMode.current&&!journalSubmission.get()){
-        journalMode.current='legacy';
-        setLegacy(true);
-      }else setError(journalError(problem));
-    });
-    return ()=>controller.abort();
-  },[client,route,attempt,legacy,covered,journalMode,journalSubmission]);
-  if(legacy){
-    if(route==='order-results')return <OwnerOrderResults client={client}/>;
-    if(route==='cash-flow')return <OwnerCashFlow client={client} covered={covered}/>;
-    return <OwnerActPayments client={client} covered={covered}/>;
+function FinancialBookmark({ client, route, covered }: { client: Client; route: string; covered: boolean }) {
+  const { journal, journalSubmission } = useOwnerData();
+  const report = useSyncExternalStore(journal.subscribe, journal.get);
+  const [legacy, setLegacy] = useState(journal.mode.current === 'legacy');
+  useLayoutEffect(() => {
+    if (legacy || covered || location.hash.split(/[?/]/)[0] !== '#' + route) return;
+    if (journal.mode.current === 'journal' || journalSubmission.get()) {
+      journal.mode.current = 'journal';
+      location.replace('#' + journalRoutes[route]);
+      return;
+    }
+    // Follow the workspace reader, including a replacement of the initial
+    // request. Only a missing RPC can select the old financial workflow.
+    const code = (report.failure as { code?: string })?.code;
+    if (code === 'PGRST202' || code === '42883') {
+      journal.mode.current = 'legacy';
+      setLegacy(true);
+    }
+  }, [journal, journalSubmission, report, route, legacy, covered]);
+  if (legacy) {
+    if (route === 'order-results') return <OwnerOrderResults client={client} />;
+    if (route === 'cash-flow') return <OwnerCashFlow client={client} covered={covered} />;
+    return <OwnerActPayments client={client} covered={covered} />;
   }
-  return error?<p role="alert">{error} <button type="button" class="button" onClick={()=>setAttempt(n=>n+1)}>Повторить</button></p>
-    :<p role="status">Открываем отчёты…</p>;
+  if (report.failure) return <p role="alert">{journalError(report.failure)}{' '}
+    <button type="button" class="button" onClick={() => void journal.read(true).catch(() => {})}>Повторить</button>
+  </p>;
+  return <p role="status">Открываем отчёты…</p>;
 }
 
 function OwnerTool({ client, profile, route, navigate, inMenu = false, covered = false }: {
@@ -179,8 +176,15 @@ function MechanicWorkspace({ client, profile, route, navigate }: {
   client: Client; profile: Profile; route: ReturnType<typeof resolveRoute>; navigate: Navigate;
 }) {
   const actions = useBoardChanges(client);
+  const store = useMechanicData();
+  const previous = useRef(route.id);
+  useEffect(() => {
+    if (previous.current === route.id) return;
+    previous.current = route.id;
+    return store.revisit(route.id);
+  }, [store, route.id]);
   const props = { client, profile, actions, navigate, recordId: route.record };
-  if (route.id === 'my-pay') return <MyEarnings client={client} profileId={profile.id} />;
+  if (route.id === 'my-pay') return <MyEarnings />;
   if (route.id === 'calendar') return <MechanicCalendar {...props} week={route.view} />;
   return <MechanicBoard {...props} section={route.id as BoardSection} />;
 }
@@ -341,7 +345,9 @@ function App() {
     const workspace = <Workspace key={key} profile={state.profile} auth={auth.current} client={client.current} />;
     return state.profile.role === 'admin' ? <OwnerData key={key} client={client.current} ownerId={state.profile.id}>
       <OwnerPreferences client={client.current} ownerId={state.profile.id}>{workspace}</OwnerPreferences>
-    </OwnerData> : workspace;
+    </OwnerData> : <MechanicData key={key} client={client.current} profileId={state.profile.id}>
+      {workspace}
+    </MechanicData>;
   }
   if (state.status === 'signed_out' && auth.current)
     return <SignIn auth={auth.current} client={client.current!} message={state.message} />;

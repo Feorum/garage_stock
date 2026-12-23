@@ -98,11 +98,8 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
   const [submitted, setSubmitted] = useState('');
   const opener = useRef<{ id: string; y?: number } | null>(null);
   const region = useRef<HTMLElement>(null);
-  const { layout, choose, ready, saving, visits, refresh, warning, dismissWarning } =
-    useMechanicWeek(client, profile.id, start, !!recordId);
-  useLayoutEffect(() => {
-    if (!recordId) return actions.bindRefresh(refresh);
-  }, [actions.bindRefresh, refresh, recordId]);
+  const { layout, choose, ready, saving, visits, refresh, warning, outdated, dismissWarning } =
+    useMechanicWeek(start, recordId);
 
   useLayoutEffect(() => {
     if (recordId) {
@@ -191,6 +188,8 @@ export function MechanicCalendar({ client, profile, actions, navigate, recordId,
       <IconButton icon={ChevronRight} label="Следующая неделя" disabled={!next} onClick={() => changeWeek(next)} />
     </div>
     {warning && <p class="mb-feedback" role="alert">{warning} <button class="button" onClick={dismissWarning}>Закрыть</button></p>}
+    {outdated && <p class="mb-feedback" role="alert">Не удалось обновить календарь. Показаны последние загруженные данные.{' '}
+      <button class="button" onClick={refresh}>Повторить</button></p>}
     {submitted && <p role="status" class="mb-notice">Автомобиль передан владельцу. <a href={'#history/' + encodeURIComponent(submitted)}>Открыть в истории</a></p>}
     {feedback}
     {visits && <>

@@ -1,5 +1,6 @@
 import type { Client } from './workspace-types';
 import { readRpc, uncertainWrite } from './workspace-rpc';
+import { accessDenied } from './workspace-resource';
 import type { Draft, Preview, Cursor, Journal, Filter, HistoricData } from './owner-journal-model';
 import { validatePage } from './owner-journal-model';
 
@@ -31,7 +32,7 @@ export function conflictEntry(error: unknown): HistoricData {
 }
 export function journalError(error: unknown) {
   const err = error as { code?: string; message?: string };
-  if (err?.code === '42501' || err?.code?.startsWith('PGRST30'))
+  if (accessDenied(err))
     return 'Доступ к записи закрыт. Проверьте учётную запись.';
   if (err?.code === '40001') return 'Данные изменились в другом окне. Сверьте черновик с текущей записью.';
   if (err?.code === '23505') return 'Операция по этому заказу уже зарегистрирована. Обновите журнал.';
@@ -136,7 +137,7 @@ export function createJournalSubmission(client: Client, signal: AbortSignal, cha
     },
     { once: true }
   );
-  async function send(input: Parameters, preview: Preview) {
+  async function send(input: Parameters, preview: Preview, retrying = false) {
     publish({ input, preview, status: 'sending' });
     try {
       const result = await readRpc<{ request_id: string; id: string }>(
@@ -152,8 +153,10 @@ export function createJournalSubmission(client: Client, signal: AbortSignal, cha
     } catch (reason) {
       if (signal.aborted) return;
       const err = (reason || {}) as { code?: string; status?: number };
-      if (err.code === '42501' || err.code?.startsWith('PGRST30')) {
-        publish(null);
+      if (accessDenied(err)) {
+        // A denied retry does not establish whether the original command
+        // committed. Keep its request ID until the server can reconcile it.
+        publish(retrying ? { input, preview, status: 'unknown' } : null);
         changed(true);
         return;
       }
@@ -189,7 +192,7 @@ export function createJournalSubmission(client: Client, signal: AbortSignal, cha
       );
     },
     retry() {
-      if (current?.status === 'unknown') void send(current.input, current.preview);
+      if (current?.status === 'unknown') void send(current.input, current.preview, true);
     },
     clear() {
       if (current?.status === 'saved' || current?.status === 'rejected') publish(null);

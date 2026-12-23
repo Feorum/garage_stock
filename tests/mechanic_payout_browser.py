@@ -394,7 +394,8 @@ def exercise_mechanic_payout(browser, base, new_page):
         expect(page.locator('.personal-statement')).not_to_contain_text(visit['vehicle'])
         expect(page.locator('.personal-statement')).not_to_contain_text('86,50')
 
-        assert all(name in ('garage_list_orders', 'garage_my_statement') and not args for name, args in reads)
+        assert all((name in ('garage_list_orders', 'garage_my_statement') and not args)
+                   or (name == 'garage_mechanic_week' and set(args) == {'p_start'}) for name, args in reads)
         assert not errors and not live, (errors, live)
     finally:
         release_previous.set()

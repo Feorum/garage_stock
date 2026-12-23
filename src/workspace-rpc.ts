@@ -16,7 +16,8 @@ export async function readRpc<T>(
 ): Promise<T> {
   let query = client.rpc(name, params);
   if (signal && typeof query.abortSignal === 'function') query = query.abortSignal(signal);
-  const { data, error } = await query;
+  const { data, error, status } = await query;
+  if (status === 401 || status === 403) throw { ...error, status };
   if (error) throw error;
   return data as T;
 }

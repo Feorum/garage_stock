@@ -83,7 +83,9 @@ export function useRead<T>(client: Client, rpc: string, args: Record<string, unk
   useEffect(() => {
     if (skip) return;
     const controller = new AbortController();
-    setState({ key: identity });
+    // Keep an open detail visible while checking the same record. A
+    // different identity or failed check must never show the old record.
+    setState(previous => previous?.key === identity && previous.data != null ? previous : { key: identity });
     void readRpc<T>(client, rpc, args, controller.signal)
       .then(data => {
         if (data == null) throw new Error();

@@ -1,88 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { changeKey, type BoardOrder, type Change, type ChangeState } from './mechanic-board-model';
-import { subscribeBoardUpdates } from './board-updates';
-import { readRpc, uncertainWrite } from './workspace-rpc';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { changeKey, type Change, type ChangeState } from './mechanic-board-model';
+import { useMechanicData } from './mechanic-data';
+import { useResource } from './workspace-resource';
+import { uncertainWrite } from './workspace-rpc';
 import type { WrappingStage } from './shift-model';
 import type { Client } from './workspace-types';
 
-export function useBoardOrders(client: Client, profileId: string, week?: string, visitId?: string) {
-  const [orders, setOrders] = useState<BoardOrder[] | null>(null);
-  const latest = useRef<BoardOrder[] | null>(null);
-  const [error, setError] = useState('');
+export function useBoardOrders(week?: string, visitId?: string) {
+  const store = useMechanicData();
+  const source = useMemo(() => week ? store.orderList(week, visitId) : store.orders, [store, week, visitId]);
+  useLayoutEffect(() => week ? store.showVisit(source) : undefined, [store, week, source]);
+  const { data: orders, failed } = useResource(source);
   const [online, setOnline] = useState(navigator.onLine);
-  const loader = useRef<() => Promise<void>>(async () => {});
-  const refresh = useCallback(() => loader.current(), []);
   useEffect(() => {
-    const controller = new AbortController();
-    let reading: Promise<void> | undefined;
-    let repeat = false;
-    let connected = false;
-    let lastRead = 0;
-    async function read() {
-      do {
-        repeat = false;
-        try {
-          const data = week
-            ? await readRpc<BoardOrder[]>(client, 'garage_mechanic_week_order', { p_start: week, p_order_id: visitId }, controller.signal)
-            : await readRpc<BoardOrder[]>(client, 'garage_list_orders', {}, controller.signal);
-          if (controller.signal.aborted) return;
-          if (!Array.isArray(data)) throw new Error();
-          lastRead = Date.now();
-          latest.current = data;
-          setOrders(data);
-          setError('');
-        } catch (cause) {
-          if (controller.signal.aborted) return;
-          const code = (cause as { code?: string })?.code;
-          latest.current = null;
-          if (code === '42501' || code === 'PGRST301') setOrders(null);
-          setError('Не удалось обновить заказы. Проверьте подключение.');
-        }
-      } while (repeat && navigator.onLine && !controller.signal.aborted);
-    }
-    function load() {
-      if (controller.signal.aborted || !navigator.onLine) return Promise.resolve();
-      if (reading) repeat = true;
-      else
-        reading = read().finally(() => {
-          reading = undefined;
-        });
-      return reading;
-    }
-    const visible = () => !document.hidden && navigator.onLine;
-    const onSignal = () => {
-      if (visible()) void load();
-    };
-    const onConnection = () => {
-      setOnline(navigator.onLine);
-      onSignal();
-    };
-    loader.current = load;
-    latest.current = null;
-    setOrders(null);
-    setError('');
-    void load();
-    const unsubscribe = subscribeBoardUpdates(client, profileId, onSignal, (ready) => {
-      connected = ready;
-    });
-    const timer = window.setInterval(() => {
-      if (visible() && !reading && (!connected || Date.now() - lastRead >= 30000)) void load();
-    }, 3000);
-    window.addEventListener('focus', onSignal);
-    window.addEventListener('online', onConnection);
-    window.addEventListener('offline', onConnection);
-    document.addEventListener('visibilitychange', onSignal);
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
     return () => {
-      controller.abort();
-      unsubscribe();
-      window.clearInterval(timer);
-      window.removeEventListener('focus', onSignal);
-      window.removeEventListener('online', onConnection);
-      window.removeEventListener('offline', onConnection);
-      document.removeEventListener('visibilitychange', onSignal);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
     };
-  }, [client, profileId, week, visitId]);
-  return { orders, error, online, refresh, latest };
+  }, []);
+  return {
+    orders, online, refresh: () => source.refresh(true),
+    error: failed ? 'Не удалось обновить заказы. Проверьте подключение.' : '',
+    latest: () => source.get().failed ? null : source.get().data,
+  };
 }
 
 export type BoardChanges = ReturnType<typeof useBoardChanges>;
@@ -91,11 +34,7 @@ export type BoardChanges = ReturnType<typeof useBoardChanges>;
 // while the calendar, another visit or the payout screen is in front.
 export function useBoardChanges(client: Client) {
   const [changes, setChanges] = useState<Record<string, ChangeState>>({});
-  const refresh = useRef<() => void | Promise<void>>();
-  const bindRefresh = useCallback((read: () => void | Promise<void>) => {
-    refresh.current = read;
-    return () => { if (refresh.current === read) refresh.current = undefined; };
-  }, []);
+  const store = useMechanicData();
   const current = useRef(changes);
   const mounted = useRef(true);
   const savingTasks = useRef(new Map<string, { orderId: string; result: Promise<boolean> }>());
@@ -167,7 +106,7 @@ export function useBoardChanges(client: Client) {
         if (!confirmed) throw new Error('Unconfirmed work action');
       }
       accepted = true;
-      if (mounted.current) await refresh.current?.();
+      if (mounted.current && navigator.onLine) await store.refresh(true, change.action === 'submit');
       update(key);
     } catch (cause) {
       const error = cause as { code?: string; message?: string; status?: number };
@@ -179,7 +118,7 @@ export function useBoardChanges(client: Client) {
       else if (/without financial information/i.test(error.message || ''))
         message = 'Укажите в комментарии только сведения о работе.';
       update(key, { change, status: unknown ? 'unknown' : 'rejected', message });
-      if (mounted.current) await refresh.current?.();
+      if (mounted.current && navigator.onLine) await store.refresh(true, change.action === 'submit');
     }
     return accepted;
   }
@@ -201,7 +140,6 @@ export function useBoardChanges(client: Client) {
 
   return {
     changes,
-    bindRefresh,
     check: (orderId: string, taskId: string) =>
       changeWork({ action: 'check', orderId, taskId, requestId: crypto.randomUUID() }),
     uncheck: (orderId: string, taskId: string, version: number) =>

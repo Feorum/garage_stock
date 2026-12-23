@@ -1,8 +1,8 @@
 import { createContext, type ComponentChildren } from 'preact';
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
-import { useSyncExternalStore } from 'preact/compat';
+import { useContext, useLayoutEffect, useMemo, useState } from 'preact/hooks';
+import { accessDenied, Resource, useResource } from './workspace-resource';
 import { createCashSubmission, createReceiptSubmission } from './finance-submission';
-import type { Filter } from './owner-journal-model';
+import { createJournalReader } from './owner-journal-reader';
 import { createJournalSubmission } from './owner-journal-data';
 import { subscribeBoardUpdates } from './board-updates';
 import { accountRequest } from './mechanic-accounts';
@@ -20,48 +20,7 @@ import type { Source } from './sheet-review';
 import type { Workbook } from './ledger-types';
 import { readLedgerSheetVersion, type LedgerCalculation } from './ledger-reconciliation-read';
 
-interface Snapshot<T> { data: T | null; failed: boolean; loaded: boolean }
-
-// Each resource belongs to one authenticated workspace. Switching tabs only
-// subscribes to its latest snapshot. A newer refresh wins over a late response.
-class Resource<T> {
-  private listeners = new Set<() => void>();
-  private snapshot: Snapshot<T> = { data: null, failed: false, loaded: false };
-  private request?: Promise<T>;
-  constructor(private fetch: () => Promise<T>, private signal: AbortSignal) {}
-  get = () => this.snapshot;
-  subscribe = (fn: () => void) => {
-    this.listeners.add(fn);
-    return () => { this.listeners.delete(fn); };
-  };
-  set(data: T) {
-    this.request = undefined;
-    this.publish({ data, failed: false, loaded: true });
-  }
-  private publish(value: Snapshot<T>) {
-    if (this.signal.aborted) return;
-    this.snapshot = value;
-    this.listeners.forEach(notify => notify());
-  }
-  read(force = false): Promise<T> {
-    if (!force) {
-      if (this.request) return this.request;
-      if (this.snapshot.loaded && !this.snapshot.failed) return Promise.resolve(this.snapshot.data as T);
-    }
-    const request = this.fetch().then(data => {
-      if (request === this.request) this.publish({ data, failed: false, loaded: true });
-      return data;
-    }, cause => {
-      if (request === this.request) {
-        const denied = cause?.code === '42501' || String(cause?.code).startsWith('PGRST30');
-        this.publish({ data: denied ? null : this.snapshot.data, failed: true, loaded: true });
-      }
-      throw cause;
-    }).finally(() => { if (this.request === request) this.request = undefined; });
-    this.request = request;
-    return request;
-  }
-}
+export { useResource } from './workspace-resource';
 
 export interface PriceRow { order_id: string; tasks: ReviewRate[] }
 export type Prices = Map<string, PriceRow>;
@@ -113,15 +72,35 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   const books = list<Workbook>('garage_ledger_imports');
   const sheets = new Map<string, Resource<Awaited<ReturnType<typeof readLedgerSheetVersion>>>>();
   let calculation: LedgerCalculation | null = null;
+  books.subscribe(() => {
+    const list = books.get();
+    if (list.failed && !list.data) {
+      for (const sheet of sheets.values()) sheet.clear();
+      sheets.clear();
+      calculation = null;
+    }
+  });
+  signal.addEventListener('abort', () => {
+    for (const item of [orders, intakes, custom, prices, mirror, accounts, rates, staff, gift, pay, sources, books, ...sheets.values()])
+      item.clear();
+    sheets.clear();
+    calculation = null;
+  }, { once: true });
   function latestLedgerRevision(bookId: string) {
     const listed = books.get().data?.find(book => book.id === bookId)?.revision ?? 0;
     return calculation?.id === bookId ? Math.max(listed, calculation.revision) : listed;
   }
   function sheet(id: string) {
     let item = sheets.get(id);
+    const cached = item?.get().data?.data.import;
+    if (cached && cached.revision < latestLedgerRevision(cached.id)) item = undefined;
     if (!item) {
       item = resource(async () => {
-        const result = await readLedgerSheetVersion(client, id, signal, latestLedgerRevision, calculation);
+        const result = await readLedgerSheetVersion(client, id, signal, latestLedgerRevision, calculation)
+          .catch(error => {
+            if (sheets.get(id) === item && accessDenied(error)) books.revoke();
+            throw error;
+          });
         if (sheets.get(id) === item) {
           const { id: bookId, revision } = result.calculation;
           for (const [cachedId, cached] of sheets) {
@@ -159,12 +138,16 @@ export function ownerResources(client: Client, signal: AbortSignal) {
 
   let updating: Promise<void> | null = null;
   let repeat = false;
-  // Raw A:L is large and private. Fetch it only while All orders is open.
+  // Warm the owner-only mirror at entry. Large raw rows do not need to be
+  // polled every 30 seconds when the owner is looking at another section.
   let mirrorViewers = 0;
   function watchMirror() {
     mirrorViewers++;
-    void mirror.read(true).catch(() => {});
+    void mirror.read().catch(() => {});
     return () => { mirrorViewers--; };
+  }
+  function refreshHiddenMirror() {
+    if (!mirrorViewers) void mirror.refresh(true);
   }
   function refreshBoard(force = true): Promise<void> {
     if (updating) {
@@ -183,6 +166,8 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   function orderChanged() {
     void refreshBoard();
     void pay.read(true).catch(() => {});
+    refreshHiddenMirror();
+    journal.refresh();
     // Removing a linked order also updates the affected settlement workbook.
     sheets.clear();
     calculation = null;
@@ -195,16 +180,16 @@ export function ownerResources(client: Client, signal: AbortSignal) {
   }
   function preload() {
     void refreshBoard(false);
+    void journal.read().catch(() => {});
+    void mirror.read().catch(() => {});
     void refreshTools(false);
   }
   // A financial dialog can close while its RPC is still pending. Notify just
   // the visible book in this workspace, without sharing any amounts or IDs.
   const financeChanges = new EventTarget();
-  // Keep the entry point fixed for the lifetime of this authorized profile.
-  // An old open client can finish its pending request across a schema upgrade.
-  const journalMode: { current?: 'legacy' | 'journal' } = {};
-  const journalView: { month?:string; search?:string; filter?:Filter; voided?:boolean; limit?:number } = {};
-  signal.addEventListener('abort',()=>{ for(const k of Object.keys(journalView))delete journalView[k as keyof typeof journalView]; },{once:true});
+  const journal = createJournalReader(client, signal);
+  financeChanges.addEventListener('journal-denied', journal.deny);
+  for (const event of ['journal', 'receipts', 'payment']) financeChanges.addEventListener(event, journal.refresh);
   const cashSubmission = createCashSubmission(client, signal);
   const receiptSubmission = createReceiptSubmission(client, signal, () => financeChanges.dispatchEvent(new Event('receipts')));
   const journalSubmission = createJournalSubmission(client, signal, denied => {
@@ -214,7 +199,7 @@ export function ownerResources(client: Client, signal: AbortSignal) {
     financeChanges.dispatchEvent(new Event('payment'));
     orderChanged();
   });
-  return { cashSubmission, receiptSubmission, journalSubmission, journalMode, journalView, financeChanges, orders, intakes, mirror, watchMirror,
+  return { cashSubmission, receiptSubmission, journalSubmission, journal, financeChanges, orders, intakes, mirror, watchMirror, refreshHiddenMirror,
     custom, staff, gift, prices, accounts, rates, pay, sources, books, sheet, latestLedgerRevision, invalidateLedgerBook, preload,
     refreshTools, refreshBoard, orderChanged };
 }
@@ -223,40 +208,49 @@ const Context = createContext<ReturnType<typeof ownerResources> | null>(null);
 export function OwnerData({ client, ownerId, children }: { client: Client; ownerId: string; children: ComponentChildren }) {
   const [scope] = useState(() => new AbortController());
   const [store] = useState(() => ownerResources(client, scope.signal));
-  useEffect(() => {
+  useLayoutEffect(() => {
     store.preload();
     const refresh = () => { if (!document.hidden && navigator.onLine) void store.refreshBoard(); };
-    const unsubscribe = subscribeBoardUpdates(client, ownerId, refresh, undefined, 'owner', false);
-    let lastToolsRead = Date.now();
-    const backgroundRefresh = () => {
+    function update() {
       if (document.hidden || !navigator.onLine) return;
       refresh();
+      store.refreshHiddenMirror();
+      store.journal.refresh();
+    }
+    const unsubscribe = subscribeBoardUpdates(client, ownerId, update, undefined, 'owner', false);
+    let lastToolsRead = Date.now();
+    const backgroundRefresh = (event?: Event) => {
+      if (document.hidden || !navigator.onLine) return;
+      refresh();
+      if (event) store.journal.resume();
+      if (event?.type === 'online') store.refreshHiddenMirror();
       if (Date.now() - lastToolsRead >= 60000) {
         lastToolsRead = Date.now();
         void store.refreshTools(true);
+        if (event?.type !== 'online') store.refreshHiddenMirror();
+        if (!event) store.journal.resume();
       }
     };
     const timer = window.setInterval(backgroundRefresh, 30000);
     window.addEventListener('focus', backgroundRefresh);
     window.addEventListener('online', backgroundRefresh);
     document.addEventListener('visibilitychange', backgroundRefresh);
-    window.addEventListener('garage-order-drawer-closed', refresh);
+    window.addEventListener('garage-order-drawer-closed', update);
+    window.addEventListener('garage-order-finance-updated', store.journal.refresh);
     window.addEventListener('garage-orders-changed', store.orderChanged);
     return () => {
       scope.abort(); unsubscribe(); clearInterval(timer);
       window.removeEventListener('focus', backgroundRefresh);
       window.removeEventListener('online', backgroundRefresh);
       document.removeEventListener('visibilitychange', backgroundRefresh);
-      window.removeEventListener('garage-order-drawer-closed', refresh);
+      window.removeEventListener('garage-order-drawer-closed', update);
+      window.removeEventListener('garage-order-finance-updated', store.journal.refresh);
       window.removeEventListener('garage-orders-changed', store.orderChanged);
     };
   }, [store]);
   return <Context.Provider value={store}>{children}</Context.Provider>;
 }
 export function useOwnerData() { return useContext(Context)!; }
-export function useResource<T>(resource: Resource<T>) {
-  return useSyncExternalStore(resource.subscribe, resource.get);
-}
 export function useDashboardRows() {
   const store = useOwnerData();
   const { data: orders } = useResource(store.orders);

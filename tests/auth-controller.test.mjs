@@ -5,6 +5,7 @@ import { createAuthController } from '../src/auth.js';
 function setup(signedIn = true) {
   let listener;
   let user = signedIn ? { id: 'owner' } : null;
+  let token;
   const events = [];
   const firstProfile = Promise.withResolvers();
   const firstRead = Promise.withResolvers();
@@ -15,7 +16,7 @@ function setup(signedIn = true) {
         listener = callback;
         return { data: { subscription: { unsubscribe() { listener = null; } } } };
       },
-      async getSession() { return { data: { session: user ? { user } : null } }; },
+      async getSession() { return { data: { session: user ? { user, access_token: token } : null } }; },
       async getUser() { return { data: { user } }; },
     },
     from() {
@@ -34,9 +35,10 @@ function setup(signedIn = true) {
   } });
   return {
     client, controller, events, started: firstRead.promise, ready: nextReady.promise,
-    change(event, id) {
+    change(event, id, accessToken) {
       user = id ? { id } : null;
-      listener?.(event, id ? { user } : null);
+      token = accessToken;
+      listener?.(event, id ? { user, access_token: token } : null);
     },
     release() { firstProfile.resolve({ data: { id: 'owner', role: 'admin', active: true } }); },
   };
@@ -248,6 +250,30 @@ test('renewing the same account rechecks it without tearing down the workspace',
   await verified.promise;
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(app.events, ['loading', 'owner', 'owner']);
+});
+
+test('a different session of the same account clears the workspace while token rotation preserves it', async t => {
+  const app = setup();
+  t.after(() => app.controller.destroy());
+  const token = (session_id, exp) => 'fixture.' + Buffer.from(JSON.stringify({ session_id, exp })).toString('base64url') + '.fixture';
+  const verify = async (event, sessionId, expiry) => {
+    const checked = Promise.withResolvers();
+    app.client.auth.getUser = async () => {
+      checked.resolve();
+      return { data: { user: { id: 'owner' } } };
+    };
+    app.change(event, 'owner', token(sessionId, expiry));
+    const eventNow = app.events.at(-1);
+    await checked.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.events.at(-1), 'owner');
+    return eventNow;
+  };
+  app.change('SIGNED_IN', 'owner', token('first-session', 1000));
+  app.release();
+  await app.controller.start();
+  assert.equal(await verify('TOKEN_REFRESHED', 'first-session', 2000), 'owner');
+  assert.equal(await verify('SIGNED_IN', 'different-session', 2100), 'loading');
 });
 
 test('a cancelled exchange must drain before another attempt and cannot reopen the signed-out workspace', async () => {

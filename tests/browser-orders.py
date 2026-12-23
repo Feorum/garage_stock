@@ -8,6 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
 from order_browser_helpers import navigate_section, open_visit
+from session_preload_browser import watch_loading
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,13 +149,19 @@ def check_preloaded_workspace(browser, base):
     expect(row).to_be_visible()
     sources = ['garage_list_orders', 'garage_manager_intakes', 'garage_custom_orders', 'garage_owner_review_prices',
                'garage_mechanic_rates', 'garage_pay_worklist', 'garage_sheet_pull_sources', 'garage_ledger_imports',
-               'garage_staff', 'garage_owner_gift_offer', 'garage_owner_preferences']
+               'garage_staff', 'garage_owner_gift_offer', 'garage_owner_preferences',
+               'garage_report_month', 'garage_alfort_mirror']
     page.wait_for_function('names => names.every(n => __garageCalls.some(c => c.name === n))', arg=sources)
     counts = {name: len(rpc_calls(page, name)) for name in sources}
+    assert all(n == 1 for n in counts.values()), counts
+    watch_loading(page)
     nav = page.get_by_role('navigation', name='Кабинет владельца')
-    for name in ['Расписание', 'К закрытию', 'Механики', 'Отчёты', 'Заказы']:
+    for name in ['Расписание', 'К закрытию', 'Механики', 'Отчёты', 'Заказы'] * 2:
         nav.get_by_role('link', name=name, exact=True).click()
         expect(page.get_by_role('heading', name=name, exact=True, level=1)).to_be_visible()
+        if name == 'Отчёты':
+            expect(page.locator('.jr-log')).to_be_visible()
+    assert not page.evaluate('__loadingScreens')
     assert {name: len(rpc_calls(page, name)) for name in sources} == counts
     expect(page.get_by_role('link', name='Смена и заявки')).to_have_count(0)
     row.click()

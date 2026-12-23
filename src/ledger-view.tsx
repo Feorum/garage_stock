@@ -1,5 +1,5 @@
 import { LedgerBookTotal } from './ledger-book-total';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   ledgerHeaders,
   ledgerFailure,
@@ -12,25 +12,53 @@ import type { Calc, LedgerData, LedgerRow, Save, Section, Workbook } from './led
 import { LedgerForm, LedgerHistory } from './ledger-form';
 import { LedgerRecord, needsReview, Totals } from './ledger-record';
 import { LedgerReconciliation, ledgerBookLabel, ledgerProfile } from './ledger-reconciliation';
-import { useOwnerData, newestSheet } from './owner-data';
+import { useOwnerData, newestSheet, useResource } from './owner-data';
+import { accessDenied } from './workspace-resource';
 import { readRpc } from './workspace-rpc';
 import type { Client } from './workspace-types';
 
 function sectionsFor(data: LedgerData): Section[] {
   return data.sheet.metadata?.sections || [...new Set(data.rows.map((r) => r.section))].map((id) => ({ id }));
 }
+function initialSection(data: LedgerData) {
+  const sections = sectionsFor(data);
+  const profile = ledgerProfile(data.sheet);
+  return sections.find(s => s.id === profile)?.id ||
+    sections.find(s => ['ledger', 'entries'].includes(s.id) || s.kind === 'entries')?.id ||
+    sections[0]?.id || '';
+}
 export function LedgerView({ client }: { client: Client }) {
   const store = useOwnerData();
-  const [books, setBooks] = useState<Workbook[]>([]);
-  const [data, setData] = useState<LedgerData | null>(null);
-  const [calc, setCalc] = useState<Calc>(null);
-  const [section, setSection] = useState('');
+  const { data: books, failed, loaded } = useResource(store.books);
+  const first = books?.[0] && newestSheet(books[0]);
+  // The list remains authoritative even when a cached book is already on
+  // screen. A denial must unmount its rows, editor and calculated totals.
+  if (!books || !first) return <section class="ledger-workspace" aria-busy={!loaded} aria-label="Учёт бизнеса для владельца">
+    <p role={failed ? 'alert' : 'status'}>{!loaded ? 'Загрузка закрытых записей журнала…'
+      : failed ? 'Журнал недоступен. Проверьте подключение и доступ.' : 'Книга ещё не импортирована'}</p>
+    {loaded && <button class="button" onClick={() => void store.books.refresh()}>Обновить журнал</button>}
+  </section>;
+  return <LedgerBook client={client} books={books} first={first} />;
+}
+
+function LedgerBook({ client, books, first }: { client: Client; books: Workbook[]; first: string }) {
+  const store = useOwnerData();
+  const [initial] = useState(() => {
+    const book = books[0];
+    const cached = store.sheet(first).get();
+    const source = cached.data?.data.import;
+    return !cached.failed && source && source.id === book.id && source.revision >= store.latestLedgerRevision(book.id)
+      ? cached.data : null;
+  });
+  const [data, setData] = useState<LedgerData | null>(initial?.data ?? null);
+  const [calc, setCalc] = useState<Calc>(initial?.calculation.calculator ?? null);
+  const [section, setSection] = useState(() => initial ? initialSection(initial.data) : '');
   const [archive, setArchive] = useState('active');
   const [query, setQuery] = useState('');
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial);
   const [pending, setPending] = useState(false);
   const [stale, setStale] = useState(false);
   const [feedback, setFeedback] = useState({ title: '', text: '' });
@@ -57,14 +85,8 @@ export function LedgerView({ client }: { client: Client }) {
       setData(next);
       setStale(false);
       const sections = sectionsFor(next);
-      const profile = ledgerProfile(next.sheet);
-      const fallback =
-        sections.find((s) => s.id === profile)?.id ||
-        sections.find((s) => ['ledger', 'entries'].includes(s.id) || s.kind === 'entries')?.id ||
-        sections[0]?.id ||
-        '';
       setSection((s) =>
-        data?.sheet.id === next.sheet.id && sections.some((v) => v.id === s) ? s : fallback,
+        data?.sheet.id === next.sheet.id && sections.some((v) => v.id === s) ? s : initialSection(next),
       );
       if (data?.sheet.id !== next.sheet.id) {
         setReconciling(false);
@@ -80,32 +102,30 @@ export function LedgerView({ client }: { client: Client }) {
       if (current()) setLoading(false);
     }
   }
-  async function initialize(force = false) {
-    setLoading(true);
-    try {
-      const imports = await store.books.read(force);
-      if (scope.current.signal.aborted) return;
-      setBooks(imports);
-      const id = imports[0] && newestSheet(imports[0]);
-      if (id) await load(id, true, force);
-      else {
-        notify('Книга ещё не импортирована');
-        setLoading(false);
-      }
-    } catch (e) {
-      if (!scope.current.signal.aborted) {
-        notify('Журнал недоступен', ledgerFailure(e));
-        setLoading(false);
-      }
-    }
-  }
-  useEffect(() => {
-    void initialize();
+  useLayoutEffect(() => {
+    if (!initial) void load(first);
     return () => {
       scope.current.abort();
       receipts.current.clear();
     };
   }, [client]);
+  // A background list may finish just after this screen opens. Join the
+  // new revision's read without discarding a draft already being edited.
+  useLayoutEffect(() => {
+    if (!data) return;
+    const current = books.find(b => b.id === data.import.id);
+    if (!current?.sheets.some(s => s.id === data.sheet.id)) {
+      close();
+      setData(null);
+      setCalc(null);
+      void load(first);
+    } else if (current.revision > data.import.revision) {
+      setStale(true);
+      setCalc(null);
+      if (!editor && !pending) void load(data.sheet.id);
+      else if (!pending) notify('Книга обновлена', 'Сверьте изменения перед сохранением.');
+    }
+  }, [books, data, editor, pending, first]);
   function close() {
     setEditor(null);
     setConflict(undefined);
@@ -164,6 +184,10 @@ export function LedgerView({ client }: { client: Client }) {
     } catch (e) {
       if (scope.current.signal.aborted) return false;
       store.invalidateLedgerBook(data.import.id, data.sheet.id);
+      if (accessDenied(e)) {
+        store.books.revoke();
+        return false;
+      }
       setCalc(null);
       setStale(true);
       const current = await load(data.sheet.id, false, true);
@@ -281,7 +305,7 @@ export function LedgerView({ client }: { client: Client }) {
             ))}
           </select>
         </label>
-        <button class="button" disabled={busy} onClick={() => (data ? load(data.sheet.id, true, true) : initialize(true))}>
+        <button class="button" disabled={busy} onClick={() => load(data?.sheet.id ?? first, true, true)}>
           Обновить журнал
         </button>
         {profileSection && <button
