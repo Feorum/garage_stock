@@ -13,6 +13,7 @@ import { isWrappingOperation, participants, taskName, type Task } from './shift-
 import { ExecutorMarker } from './executor-marker';
 import { useDashboardRows, useOwnerData, useResource, type Prices } from './owner-data';
 import { OwnerTabWidgets } from './owner-tab-widgets';
+import { useOwnerPreferencesPending } from './owner-preferences';
 import { workshopDay, type Client, type Navigate, type Profile } from './workspace-types';
 import { compareOrderDays, formatOrderDay, newestFirst, orderDay, weekdayClass, workshopOrderDay } from './order-calendar';
 import './owner-workspace.css';
@@ -144,11 +145,12 @@ export function OwnerReviewCount() {
 
 function Board({ client, online, section, query = '', viewId, title }: Props) {
   const store = useOwnerData();
-  const { data: orders, failed: error } = useResource(store.orders);
-  const { data: intakes, failed: intakeError } = useResource(store.intakes);
+  const { data: orders, failed: error, loaded: ordersLoaded } = useResource(store.orders);
+  const { data: intakes, failed: intakeError, loaded: intakesLoaded } = useResource(store.intakes);
   const { data: prices, failed: priceError } = useResource(store.prices);
   const custom = useResource(store.custom);
   const mirror = useResource(store.mirror);
+  const preferencesPending = useOwnerPreferencesPending();
   const rows = useDashboardRows();
   const [feedback, setFeedback] = useState('');
   const [selectedSheetRow, setSelectedSheetRow] = useState('');
@@ -158,7 +160,12 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   const scoped = Boolean(week || day || metric !== 'orders' || new URLSearchParams(query).get('status') === 'workshop');
   const mirrorPage = section === 'orders' && !viewId && !scoped;
   useEffect(() => mirrorPage ? store.watchMirror() : undefined, [mirrorPage, store]);
-  const sheet = mirrorPage && mirror.data?.source_id ? mirror.data : null;
+  // The main view can be a Garage list or the ALFORT journal. A pending
+  // mirror is not an empty mirror. Wait for the first complete view so a
+  // sheet row cannot briefly open a different card. Refreshes keep the list.
+  const ordersPending = section === 'orders' && (preferencesPending || !ordersLoaded || !custom.loaded ||
+    (mirrorPage && (!mirror.loaded || (!mirror.data?.cutover_active && !intakesLoaded))));
+  const sheet = mirrorPage && !ordersPending && mirror.data?.source_id ? mirror.data : null;
   const primaryMirror = Boolean(sheet?.cutover_active);
   const sheetJournal = useMemo(() => sheet ? {
     orders: alfortJournalOrders(rows, sheet),
@@ -193,7 +200,7 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
   const intakeList = !primaryMirror && showIntakes && <ManagerIntakes intakes={intakes} failed={intakeError}
     retry={refreshReview} attention={review} />;
 
-  const journalSummary = section === 'orders' && !primaryMirror && !scoped;
+  const journalSummary = section === 'orders' && !ordersPending && !primaryMirror && !scoped;
   return <div class={'owner-board owner-page-' + section}>
     {section === 'reports' ? <OwnerJournal client={client} online={online} query={query}/> :
     <div class={'owner-board-heading' + (section === 'home' || review ? ' home-board-heading' : '')}>
@@ -213,13 +220,17 @@ function Board({ client, online, section, query = '', viewId, title }: Props) {
     {feedback && <p role="status" class="owner-review-feedback">{feedback}</p>}
     {(error || priceError) && <p role="alert" class="notice">{error ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить цены работ.'}{' '}
       <button class="button" type="button" onClick={() => refreshReview()}>Повторить</button></p>}
-    {!orders && !error && <p role="status">Загружаем заказы…</p>}
+    {(ordersPending || (!orders && !error)) && <p role="status">Загружаем заказы…</p>}
     {(section === 'reports' || (journalSummary && showSummary)) && <OwnerTabWidgets key={viewId || section} tab={viewId ? 'view-' + viewId : section} orders={rows}
       renderMonthly={section === 'reports' ? opts => orders && <MonthlyReport {...opts} closed={closed}
         prices={prices} priceError={priceError} /> : undefined} />}
     {section === 'reports' && <div id="report-alfort" tabIndex={-1}>
       <AlfortIntakeArchive intakes={intakes} failed={intakeError} retry={refreshReview} history /></div>}
-    {journal && <>
+    {journal && !ordersPending && <>
+      {mirrorPage && mirror.failed && !sheet && <p class="notice" role="alert">
+        Не удалось загрузить GPT ALFORT. Список заказов может быть неполным.{' '}
+        <button class="button button-small" type="button" onClick={() => refreshReview()}>Повторить</button>
+      </p>}
       {intakeList}
       {!primaryMirror && showIntakes && <AlfortIntakeArchive intakes={intakes} failed={intakeError}
         retry={refreshReview} history={false} />}

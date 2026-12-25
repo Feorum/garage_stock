@@ -184,6 +184,73 @@ def check_preloaded_workspace(browser, base):
     finish_context(context, errors, live)
 
 
+def check_first_journal_render(browser, base):
+    """A slow source must not publish the ordinary list or an unbound sheet card first."""
+    car = dict(order(91, 'manager'), vehicle='EX5', vin='TEST0000000000091', planned_date='2026-12-25')
+    raw = dict(vehicle=car['vehicle'], date=car['planned_date'], vin=car['vin'], location='Пост 1')
+    data = {
+        'orders': [car],
+        'customOrders': [dict(id=car['id'], vehicle='Кастомный', visit_date='2026-12-25', status='open')],
+        'managerIntakes': [dict(id='intake-1', status='pending', latest=raw)],
+        'ownerPreferences': {'orderTable': {
+            'main': {'columns': ['vehicle', 'phase']},
+            'alfortMain': {'columns': ['vehicle', 'location'], 'sort': None},
+            'views': [{'id': 'mine', 'name': 'Мой вид', 'columns': ['date', 'vehicle']}] }},
+        'alfortMirror': {'source_id': 'test', 'cutover_active': True, 'rows': [
+            dict(id='live', row_number=3, state='planned', issues=[], order_id=car['id'], raw=raw),
+            dict(id='older', row_number=4, state='completed', issues=[], raw=dict(raw, date='2026-12-21')),
+        ]},
+    }
+    for slow, width in [('garage_alfort_mirror', 1440), ('garage_list_orders', 1024),
+                        ('garage_owner_preferences', 390), ('garage_custom_orders', 320)]:
+        context, page, errors, live = smoke.new_page(browser, data, {'width': width, 'height': 850})
+        try:
+            # Hold just one real mock response. Observe the first paint, not only
+            # the eventual list, irrespective of how quickly this browser runs.
+            wrapper = smoke.fake_browser_module() + """
+              const call = sb.rpc.bind(sb);
+              const hold = new Promise(resolve => { window.releaseJournal = resolve; });
+              window.seenReads = [];
+              sb.rpc = async (name, ...args) => {
+                const result = await call(name, ...args);
+                seenReads.push(name);
+                if (name === """ + json.dumps(slow) + """) await hold;
+                return result;
+              };
+            """
+            context.route('**/garage_stock/sdk.js', lambda route: route.fulfill(
+                content_type='text/javascript', body=wrapper))
+            page.goto(base + '/index.html#orders')
+            page.wait_for_function("""() => ['garage_list_orders','garage_alfort_mirror','garage_custom_orders',
+                'garage_owner_preferences','garage_manager_intakes'].every(name => window.seenReads?.includes(name))""")
+            page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+            expect(page.locator('.od-list, .owner-intakes, .journal-stats')).to_have_count(0)
+            expect(page.get_by_text('Загружаем заказы…', exact=True)).to_be_visible()
+            page.evaluate('releaseJournal()')
+            journal = page.locator('.od-list')
+            expect(journal).to_have_count(1)
+            expect(journal.locator('.od-order')).to_have_count(3)
+            expect(journal.locator('.od-columns button')).to_have_text(['Автомобиль', 'Место'])
+            expect(journal.locator('[data-alfort-row="3"] a')).to_have_attribute('href', '#orders/' + car['id'])
+            expect(journal.locator('[data-alfort-row="4"] button')).to_have_count(1)
+            expect(journal.locator('.od-order a[href="#orders/custom-' + car['id'] + '"]')).to_have_count(1)
+            expect(page.locator('.owner-intakes, .journal-stats')).to_have_count(0)
+            assert not errors and not live, (errors, live)
+        finally:
+            context.close()
+
+    # A saved view needs no mirror. Closing the main view's initial fetch
+    # must not leave a preconfigured tab waiting for a source it never uses.
+    context, page, errors, live = smoke.new_page(browser, {**data, 'rpcDelays': {'garage_alfort_mirror': 30000}})
+    try:
+        page.goto(base + '/index.html#orders?view=mine')
+        expect(page.locator('.od-columns button')).to_have_text(['Дата визита', 'Автомобиль'])
+        expect(page.locator('.od-order')).to_have_count(2)
+        assert not errors and not live, (errors, live)
+    finally:
+        context.close()
+
+
 def check_drawer_return(browser, base):
     completed = task(86, status='completed', worker=ME)
     completed['completed_at'] = '2026-11-18T09:00:00Z'
@@ -233,6 +300,8 @@ def run(args):
             passed.append('Owner can open orders and tools from quick access on desktop and mobile, then return to the opener')
             check_preloaded_workspace(browser, base)
             passed.append('Owner navigation reuses preloaded data and archived URLs lead to the journal with permanent deletion')
+            check_first_journal_render(browser, base)
+            passed.append('Owner orders wait for the intended layout and exact visit links on the first render')
             check_drawer_return(browser, base)
             passed.append('Closing an order restores the filtered report and opener, with a journal fallback after reload')
             check_custom_close(browser, base)

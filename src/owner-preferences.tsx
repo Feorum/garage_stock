@@ -95,6 +95,12 @@ export function OwnerPreferenceStatus() {
     <button type="button" class="button button-small" onClick={preferences.retry}>Повторить</button></p> : null;
 }
 
+// A failed first read leaves the defaults available and the retry notice visible.
+export function useOwnerPreferencesPending() {
+  const preferences = useContext(Context);
+  return Boolean(preferences && !preferences.ready && !preferences.message);
+}
+
 export function useOwnerPreference<T>(key: string, fallback: T) {
   const preferences = useContext(Context);
   const value = preferences && Object.hasOwn(preferences.values, key) ? preferences.values[key] as T : fallback;
