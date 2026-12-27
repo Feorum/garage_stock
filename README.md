@@ -23,6 +23,7 @@ Mechanics see assigned and shared visits together in **Мои работы** and
 - On a completed job, the Owner enters a BYN amount for each mechanic. The total updates as they type. An equal split is available, including for totals with an odd kopek. Earlier allocations remain available in the payment history. The Owner manages allocations. In the **Мои выплаты** tab, each signed-in mechanic can read their own saved accruals on closed orders, dated payouts and pending-payment marks.
 - In **Механики**, the Owner creates mechanic accounts and sets dated percentage rates. Users can sign in with their profile name or confirmed email plus a password. **Учётная запись** opens their own profile and account controls.
 - On standard wrapping orders, preparation and heating have separate checklist entries. **Расчёт механиков** shows the server calculation, including each stage’s 3% share of eligible completed wrapping work.
+- **Документы** on saved standard and custom orders offers [customer contracts, invoices and work orders](docs/customer-documents.md). The Owner can preview the result, edit rows, save per-visit drafts and revise the reusable contract wording. Customer profiles and workshop details are editable separately. Customer passport, ID and banking fields are used only for the current contract download.
 - In a closed order, the Owner can download an editable Word act using the workshop’s private form. The act prints the brand before a catalogue model and groups completed customer work into ordinary services followed by window tinting. The first export saves the number, VIN and contract details. The number combines a cumulative order serial with the act’s two-digit month. The next order continues the count across months and years.
 
 Use **Отчёты** for a monthly statement, or the financial shortcuts in **Поиск и действия**. If confirmation is lost, reopen the journal in the same owner session to retry the original request. Reloading the app or signing out clears that in-memory request. Check the journal and history before entering another operation.
@@ -130,7 +131,8 @@ targeted board updates and per-job prices for Owner review.
 Apply `20261120155825_reversible_mechanic_checks.sql` and
 `20261120155922_preserve_pay_history_on_recheck.sql` together for reversible checkmarks.
 Apply `20261120162315_exact_mechanic_pay_amounts.sql` before deploying the order detail editor for per-mechanic BYN amounts.
-For Word exports, apply `20261120172343_owner_completion_acts.sql` and install the private master as described under [Owner completion acts](docs/database-api.md#owner-completion-acts).
+For the owner’s [document directory](docs/database-api.md#owner-document-directory), include migrations `20261226190000_owner_document_profiles.sql` and `20261227001000_owner_document_editor.sql` in order before the frontend release. The private workshop JSON stays outside the build.
+For Word act exports, apply `20261120172343_owner_completion_acts.sql` and install the private master as described under [Owner completion acts](docs/database-api.md#owner-completion-acts).
 
 For the standard and custom order release, apply the five migrations from
 `20261126145852_order_photos.sql` through `20261126150806_order_film.sql`

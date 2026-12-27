@@ -5,6 +5,7 @@ import { maskedVin } from './dashboard-order-table';
 import { scopedReport } from './owner-order-frame';
 import { Status } from './interface';
 import { useOwnerData } from './owner-data';
+import { useOwnerOrderDraftGuard } from './owner-order-draft-guard';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { read, type Money, type OwnerOrder } from './owner-model';
 import { money } from './pay-model';
@@ -64,6 +65,8 @@ export function OwnerAct({ order, client, price, refreshPrice, refreshOrder, clo
   }, [client, issued, record?.number, order.id, financeChanges]);
   const alive = useRef(false);
   const sending = useRef(false);
+  // Do not unmount an in-flight issue when switching to another document.
+  useOwnerOrderDraftGuard(false, busy && sending.current);
   const firstField = useRef<HTMLInputElement>(null);
   const orderVersion = useRef(order.version);
   orderVersion.current = order.version;

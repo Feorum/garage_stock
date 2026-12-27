@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright, expect
 from order_browser_helpers import open_visit
 from owner_review_browser import exercise_owner_review
 from owner_act_browser import exercise_owner_act
+from service_documents_browser import exercise_service_documents
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('garage_owner_editor_smoke', ROOT / 'tests/browser-smoke.py')
@@ -90,6 +91,8 @@ def run(args):
         try:
             exercise_owner_act(browser, base, smoke, order, task)
             passed.append('Closed-order Word export, repeat issue, a zero-price gift, missing price and serial/month rollover')
+            exercise_service_documents(browser, base, smoke, order, task)
+            passed.append('Owner-only customer profiles, workshop edits and one-use contract fields across Office downloads')
             exercise_owner_review(browser, base, smoke, args.output)
             passed.append('Owner queue shows agreed prices, opens a review before closure and supports return on mobile and desktop')
             late = {**order(177, 2), 'planned_date': '2026-11-17'}

@@ -14,6 +14,8 @@ import { errorText, isConflict, read, type Staff } from './owner-model';
 import { workshopDay, type Client, type Navigate } from './workspace-types';
 import { formatOrderDay } from './order-calendar';
 import { OrderType } from './order-type';
+import { OrderDocuments } from './service-documents/order-documents';
+import { customOrder } from './service-documents/order';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
 import { OwnerOrderNote } from './owner-order-note';
 import { OrderPhotos } from './order-photos';
@@ -125,6 +127,7 @@ function CustomOrderEditor({ client, seed, navigate, close }: {
   const photoPanel = useRef<HTMLDivElement>(null);
   const manualPricing = useRef<HTMLSelectElement>(null);
   function choose(next: OrderSection) {
+    if (section === 'documents' && next !== section && !dirty && !mayLeaveOwnerOrderDraft()) return;
     if (next === 'photos') setPhotosVisited(true);
     setSection(next);
   }
@@ -221,7 +224,7 @@ function CustomOrderEditor({ client, seed, navigate, close }: {
         : <Status tone="neutral" icon={Clock}>Открыт</Status>}
       date={savedOrder.visit_date} done={savedOrder.status === 'closed' ? savedWorkCount : null} count={savedWorkCount} total={savedOrder.customer_kopeks} />}
     <OrderSectionBar selected={section} change={choose} photoCount={photoCount}
-      sections={seed ? ['overview', 'prices', 'payroll', 'edit', 'photos'] : ['create', 'prices', 'payroll']} />
+      sections={seed ? ['overview', 'prices', 'payroll', 'edit', 'photos', 'documents'] : ['create', 'prices', 'payroll']} />
     {seed && savedOrder && <div class="order-section-body" hidden={section !== 'overview'}>
       <div class="owner-visit-split">
         <div class="owner-visit-main">
@@ -279,7 +282,11 @@ function CustomOrderEditor({ client, seed, navigate, close }: {
     {savedOrder && photosVisited && <div class="order-section-body" hidden={section !== 'photos'} ref={photoPanel} tabIndex={-1}>
       <OrderPhotos client={client} orderId={savedOrder.id} upload={savedOrder.status === 'open'} initialLoad custom gallery onCount={setPhotoCount} />
     </div>}
-    <form class="custom-order-editor" noValidate onSubmit={e => { e.preventDefault(); void save(); }}>
+    {savedOrder && section === 'documents' && <div class="order-section-body">
+      {dirty || saving || conflict ? <p role="status">Для документов сначала сохраните изменения заказа или отмените правки.</p>
+        : <OrderDocuments key={savedOrder.id} active client={client} order={customOrder(savedOrder)}/>}
+    </div>}
+    <form class="custom-order-editor" hidden={section === 'documents' && !dirty} noValidate onSubmit={e => { e.preventDefault(); void save(); }}>
       <fieldset class="order-section-body custom-visit-fields" disabled={saving} hidden={section !== editSection}>
         <legend class="sr-only">Данные заказа</legend>
         <div class="owner-visit-split">

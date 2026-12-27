@@ -1,21 +1,29 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { read, type Money, type OwnerOrder } from './owner-model';
+import type { Money, OwnerOrder } from './owner-model';
+import { accessDenied } from './workspace-resource';
 import type { GarageClient } from './shift-model';
 
 export function useOrderFinancials(client: GarageClient, order: OwnerOrder) {
   const [price, setPrice] = useState<Money | null>(null);
-  const [priceError, setPriceError] = useState(false);
+  const [failure, setFailure] = useState<'denied' | 'temporary' | null>(null);
   const epoch = useRef(0);
 
   async function financials() {
     const at = ++epoch.current;
-    setPriceError(false);
     try {
-      const data = await read<Money>(client, 'garage_order_financials', { p_order_id: order.id });
-      if (at === epoch.current) setPrice(data);
+      const reply = await client.rpc('garage_order_financials', { p_order_id: order.id });
+      if (accessDenied(reply)) throw reply;
+      if (reply.error) throw reply.error;
+      if (!reply.data) throw new Error('Empty order financials');
+      const data = reply.data as Money;
+      if (at === epoch.current) { setPrice(data); setFailure(null); }
       return data;
     } catch (error) {
-      if (at === epoch.current) setPriceError(true);
+      if (at === epoch.current) {
+        const denied = accessDenied(error);
+        if (denied) setPrice(null);
+        setFailure(denied ? 'denied' : 'temporary');
+      }
       throw error;
     }
   }
@@ -25,5 +33,5 @@ export function useOrderFinancials(client: GarageClient, order: OwnerOrder) {
     return () => { epoch.current++; };
   }, [client, order]);
 
-  return { price, priceError, financials };
+  return { price, priceError: failure !== null, priceDenied: failure === 'denied', financials };
 }

@@ -35,6 +35,8 @@ RPC = {
     'garage_act_get', 'garage_act_save', 'garage_act_template', 'garage_save_commercial',
     'garage_custom_orders', 'garage_save_custom_order', 'garage_delete_order', 'garage_permanently_delete_order',
     'garage_owner_order_note', 'garage_save_owner_order_note',
+    'garage_document_directory', 'garage_save_document_client', 'garage_delete_document_client',
+    'garage_save_document_workshop', 'garage_document_editor', 'garage_save_document_draft', 'garage_save_document_template',
     'garage_order_payroll', 'garage_save_order_payroll', 'garage_mechanic_rates', 'garage_save_mechanic_rate',
     'garage_review_snapshot', 'garage_close_review', 'garage_order_timeline',
     'garage_report_month', 'garage_report_detail', 'garage_journal_preview', 'garage_journal_apply',
@@ -46,6 +48,7 @@ PARAM_TYPES = {
     'p_source_id':'uuid', 'p_fingerprint':'text',
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
     'p_mechanic_id': 'uuid', 'p_replacement_id': 'uuid', 'p_assignee': 'uuid',
+    'p_profile': 'jsonb', 'p_details': 'jsonb',
     'p_order': 'jsonb', 'p_tasks': 'jsonb', 'p_options': 'jsonb', 'p_mechanic_ids': 'uuid[]',
     'p_action': 'text', 'p_mode': 'text', 'p_note': 'text', 'p_vehicle': 'text', 'p_source': 'text',
     'p_vehicle_group_code': 'text', 'p_work_code': 'text', 'p_expected_version': 'integer',
@@ -707,7 +710,7 @@ if __name__ == '__main__':
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
                           'workbook-export.sql','mechanic-payroll-formula.sql',
                           'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql','mechanic-week.sql',
-                          'owner-journal-writes.sql','owner-reporting.sql'):
+                          'owner-journal-writes.sql','owner-reporting.sql', 'document-profiles.sql', 'document-editor.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             from owner_journal_races import exercise_journal_races
             exercise_journal_races(database, OWNER, A, B)
@@ -720,5 +723,7 @@ if __name__ == '__main__':
                 exercise_week_sessions(database, args.directory, args.chromium, OWNER, A, B)
                 from owner_journal_browser import exercise_journal
                 exercise_journal(database, args.directory, args.chromium, OWNER)
+                from service_documents_browser import exercise_directory_database
+                exercise_directory_database(database, args.directory, args.chromium, OWNER)
     except subprocess.CalledProcessError as failure:
         raise SystemExit(failure.stderr or str(failure)) from failure

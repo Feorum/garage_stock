@@ -74,9 +74,14 @@ export default defineConfig(({ isPreview }) => {
         input: { app: 'index.html', account: 'account.html', sdk: 'src/supabase.js' },
         preserveEntrySignatures: 'strict',
         output: {
-          // The preview and lazy DOCX generator share only the small act formatters.
-          // Keep the generator from importing the application entry for these.
-          manualChunks: { 'act-amounts': ['./src/act-amounts.js'] },
+          // Keep lazy Office generators from importing the application entry.
+          manualChunks: {
+            'act-amounts': ['./src/act-amounts.js'],
+            'document-model': ['./src/service-documents/model.ts', './src/service-documents/profiles.ts', './src/service-documents/document-text.ts',
+              './src/service-documents/word-content.ts', './src/service-documents/sheet-content.ts'],
+          },
+          // The two lazy generators share jszip.min. Use a release-safe chunk name.
+          chunkFileNames: chunk => chunk.name === 'jszip.min' ? 'assets/office-zip-[hash].js' : 'assets/[name]-[hash].js',
           entryFileNames: chunk => chunk.name === 'sdk' ? 'sdk.js' : 'assets/[name]-[hash].js',
           assetFileNames(asset) {
             const name = asset.names[0];

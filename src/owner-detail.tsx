@@ -27,6 +27,9 @@ import { canVerify, missingReviewPrices } from './owner-review-model';
 import { OwnerReviewPanel } from './owner-review-panel';
 import { OrderTimeline } from './order-timeline';
 import { OwnerAct } from './owner-act';
+import { OrderDocuments } from './service-documents/order-documents';
+import { standardOrder } from './service-documents/order';
+import { mayLeaveOwnerOrderDraft } from './owner-order-draft-guard';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
 import { OwnerOrderNote } from './owner-order-note';
 import { confirmOrderDeletion, deleteOrder } from './order-delete';
@@ -136,7 +139,7 @@ export function OwnerDetail({
   deleted,
   notify,
 }: DetailProps) {
-  const { price, priceError, financials } = useOrderFinancials(client, order);
+  const { price, priceError, priceDenied, financials } = useOrderFinancials(client, order);
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [cancelVersion, setCancel] = useState<number | null>(null),
@@ -241,9 +244,10 @@ export function OwnerDetail({
   const sections: OrderSection[] = ['overview', 'prices', 'payroll'];
   if (canEdit) sections.push('edit');
   sections.push('photos');
-  if (order.status === 'closed') sections.push('documents');
+  if (order.status !== 'cancelled') sections.push('documents');
 
   function choose(next: OrderSection) {
+    if (section === 'documents' && next !== section && !mayLeaveOwnerOrderDraft()) return;
     if (next === 'edit') return edit();
     setSection(next);
     setVisited(prev => new Set([...prev, next]));
@@ -415,8 +419,12 @@ export function OwnerDetail({
       {visited.has('photos') && <div hidden={section !== 'photos'} class="order-section-body" ref={panel} tabIndex={-1}>
         <OrderPhotos key={order.id} client={client} orderId={order.id} upload={published} initialLoad gallery onCount={setPhotoCount} />
       </div>}
-      {order.status === 'closed' && visited.has('documents') && <div hidden={section !== 'documents'} class="order-section-body" ref={documents}>
-        <OwnerAct order={order} client={client} price={price} refreshOrder={refreshOrder} refreshPrice={financials} close={closeAct} />
+      {order.status !== 'cancelled' && visited.has('documents') && <div hidden={section !== 'documents'} class="order-section-body" ref={documents}>
+        {priceDenied ? <p role="alert">Нет доступа к документам. Войдите как владелец.</p>
+          : <OrderDocuments key={order.id} active={section === 'documents'} client={client}
+          order={standardOrder(order, price)} loading={!price} priceError={priceError} retryPrices={() => void financials().catch(() => {})}>
+          {order.status === 'closed' && <OwnerAct order={order} client={client} price={price} refreshOrder={refreshOrder} refreshPrice={financials} close={closeAct} />}
+        </OrderDocuments>}
       </div>}
     </article>;
 }
