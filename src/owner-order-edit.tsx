@@ -27,7 +27,7 @@ export function OwnerOrderEdit({ order, intake, promptGift, refreshOrder, notify
     .map(item => `${item.task_id}:${item.private_version}`).sort().join(',');
   const primary = primaryTasks(order.tasks).filter(task => task.status !== 'cancelled');
   const sections: OrderSection[] = ['overview', 'prices', 'payroll', 'edit', 'photos'];
-  if (order.status === 'closed') sections.push('documents');
+  if (order.status !== 'cancelled') sections.push('documents');
   const source = isAlfortSource(order.alfort_source) && !order.alfort_source_ambiguous ? order.alfort_source : undefined;
   const place = typeof source?.location === 'string' ? source.location.trim() : null;
 

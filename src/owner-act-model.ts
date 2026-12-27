@@ -102,18 +102,4 @@ export function templateBytes(chunks: string[]) {
   return result;
 }
 
-export function downloadAct(file: Uint8Array<ArrayBuffer>, filename: string) {
-  const url = URL.createObjectURL(new Blob([file], {
-    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }
-}
+export { downloadOffice as downloadAct } from './download-office';

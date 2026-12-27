@@ -126,16 +126,37 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
             page.goto(f'{base}/index.html#orders/{row["id"]}')
             documents.click()
             expect(form).to_be_visible()
-        def exported_text():
+        def exported_text(hold_receipt=False):
+            if hold_receipt:
+                page.evaluate('''() => {
+                    const rpc = window.__garageRpcFixture;
+                    window.__garageRpcFixture = async (name, args) => {
+                      const reply = await rpc(name, args);
+                      if (name === 'garage_act_save') {
+                        window.__garageRpcFixture = rpc;
+                        await new Promise(resolve => { window.releaseActReceipt = resolve; });
+                      }
+                      return reply;
+                    };
+                }''')
             with page.expect_download() as info:
                 submit.click()
+                if hold_receipt:
+                    page.wait_for_function('typeof window.releaseActReceipt === "function"')
+                    page.get_by_role('button', name='Договор', exact=True).click()
+                    expect(form).to_be_visible()
+                    page.evaluate('window.releaseActReceipt()')
             assert info.value.suggested_filename.endswith('.docx')
             with ZipFile(info.value.path()) as doc:
                 return ''.join(ET.fromstring(doc.read('word/document.xml')).itertext())
 
         page.goto(f'{base}/index.html#orders/{opened["id"]}')
         expect(page.get_by_role('heading', name=opened['vehicle'])).to_be_visible()
-        expect(documents).to_have_count(0)
+        documents.click()
+        expect(page.get_by_role('button', name='Договор', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='Акт', exact=True)).to_have_count(0)
+        expect(form).to_have_count(0)
+        assert not writes
         open_panel(order)
         expect(number).to_have_value('')
         number.fill('46')
@@ -161,7 +182,7 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         fail = 'receipt'
         submit.click()
         expect(page.get_by_role('alert')).to_contain_text('Сохранение реквизитов не подтверждено')
-        first = exported_text()
+        first = exported_text(hold_receipt=True)
         assert 'BELGEE S50' in first
         assert '47/11' in first and '12 (двенадцать)' in first
         assert first.index('1. ' + tasks[1]['work_name'] + ' – 0,00 BYN') < first.index('2. ' + tint_name + ' – 12,52 BYN')
@@ -305,7 +326,7 @@ def exercise_owner_act(browser, base, smoke, make_order, make_task):
         expect(page.get_by_role('navigation', name='Кабинет механика')).to_be_visible()
         expect(page.get_by_role('button', name='Документы', exact=True)).to_have_count(0)
         expect(page.get_by_role('button', name='Скачать Word', exact=True)).to_have_count(0)
-        assert not page.evaluate("(__garageCalls || []).some(c => c.name?.startsWith('garage_act_'))")
+        assert not page.evaluate("(__garageCalls || []).some(c => c.name?.startsWith('garage_act_') || c.name?.includes('document_'))")
         assert not errors and not requests, (errors, requests)
     finally:
         ctx.close()

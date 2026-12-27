@@ -76,10 +76,22 @@ export function actWorkGroups(jobs) {
 }
 /** @param {number} kopeks */
 export function actTotal(kopeks) {
+  return amountText(kopeks, true);
+}
+
+/** @param {number} kopeks */
+export function amountInWords(kopeks) {
+  const text = amountText(kopeks, false);
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** @param {number} kopeks @param {boolean} digits */
+function amountText(kopeks, digits) {
   validActAmount(kopeks);
   const rubles = Math.floor(kopeks / 100);
   const cents = kopeks % 100;
-  return rubles + ' (' + rublesInWords(rubles) + ') ' +
+  const words = rublesInWords(rubles);
+  return (digits ? rubles + ' (' + words + ') ' : words + ' ') +
     form(rubles, ['белорусский рубль', 'белорусских рубля', 'белорусских рублей']) + ', ' +
     String(cents).padStart(2, '0') + ' ' + form(cents, ['копейка', 'копейки', 'копеек']);
 }

@@ -146,6 +146,31 @@ service and its zero customer charge in one transaction. Existing task
 assignments, original rate, pay proposal and private memo are preserved.
 Mechanic RPCs and spreadsheet feedback carry only operational information.
 
+## Owner document directory
+
+Migration `20261226190000_owner_document_profiles.sql` creates the private `garage_docs` schema. The directory is scoped to the active Owner's `auth.uid()`. Authenticated clients have no direct table grants. The public invoker functions call guarded functions in the private schema. Run the [owner setup](customer-documents.md) after the migration and frontend release. Never put private workshop JSON or example Office files in the release tree.
+
+| RPC | Contract |
+| --- | --- |
+| `garage_document_directory()` | Returns `{clients: [{id, version, profile}], workshop: {version, details} \| null}`. Loaded on demand in Documents. |
+| `garage_save_document_client(p_id, p_expected_version, p_profile)` | Use a fresh UUID and version 0 for creation. Send exactly `kind`, `name`, `address`, `signature`, `unp`, `postal`, `representative` and `basis` as strings. For `person` the last four must be empty. The other kind is `company`. |
+| `garage_delete_document_client(p_id, p_expected_version)` | Clears all profile data and retains just the scoped key and version to prevent delayed requests from recreating it. |
+| `garage_save_document_workshop(p_expected_version, p_details)` | Version 0 for initial setup. The private import file is a flat object of strings with the same keys as `workshopLabels` in [profiles.ts](../src/service-documents/profiles.ts). The owner reviews the imported fields before saving. |
+
+Saves return the new version. Identical retries at the preceding version are safe. A conflicting change returns `40001`. A denied read or mutation clears the displayed directory. There is no general request log of profile payloads. The app supplies only the reusable profile fields to these RPCs. One-use customer fields exist only in the contract form and generated file. Downloads recheck the selected profile, workshop, saved order and applicable prices. They do not update order or act records, allocate a number, store a file, or send data to Sheets.
+
+### Document editing
+
+Apply `20261227001000_owner_document_editor.sql` after the directory migration. It adds private drafts and append-only contract revisions. Both are owner-scoped. The editor uses the same prepared text and billing helpers as the Office generators.
+
+| RPC | Contract |
+| --- | --- |
+| `garage_document_editor(p_order_id, p_custom, p_id, p_kind)` | A null client ID lists client IDs with drafts for the visit and kind. A selected client returns the draft version, payload, source token, latest template and the pinned revision, if any. Kinds are `contract`, `invoice`, `workOrder`. |
+| `garage_save_document_draft(p_order_id, p_custom, p_id, p_kind, p_expected_version, p_payload)` | Use version 0 for creation. Stores editable fields, per-file changes to the parties, ordered work and material lines, price in integer kopeks or null, template version, source token and directory versions. Blank prices remain unknown. The RPC rechecks the visit token under lock. |
+| `garage_save_document_template(p_kind, p_expected_version, p_payload)` | Appends a revision for `person` or `company`. Only title, opening and terms with their required variable names are accepted. Revision 0 is the immutable original. |
+
+Draft identity includes the owner, standard or custom order, client and document kind. Deleting the client clears the corresponding drafts. Permanent visit deletion cascades to its drafts. Saved contracts retain the template version until explicitly updated. A change to the directory or the source prompts review. Out-of-date saves fail with `40001`. Do not send customer bank details, passport, personal ID, quality-control or amount confirmations to the draft or template RPCs. The browser excludes these inputs before serialization. Confirmation of a different document amount authorizes only the current download.
+
 ## Owner completion acts
 
 `garage_act_get(p_order_id)` reads a closed order’s saved act metadata or suggests the next number and the Minsk closure date. `garage_act_template()` reads the private prepared Word package for an active Owner. The client fills the vehicle, VIN, completed jobs, their agreed BYN prices, and the amount in figures and Russian words before submitting the issue request.
