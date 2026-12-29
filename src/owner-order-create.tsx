@@ -26,6 +26,7 @@ export interface OwnerCreation {
   released: boolean;
   crew: string[];
   draft_prices?: Record<string, number | null>;
+  draft_price_versions?: Record<string, number>;
   draft_total?: number | null;
   commercial_version?: number;
 }
@@ -199,9 +200,16 @@ function OwnerOrderCreateForm({ client, navigate, initialMode = 'standard', seed
       planned_date: date, vin, colour, priority, instructions, crew: [...crew].sort(),
       ...(addedGift && giftCode ? { gift_code: giftCode, gift_version: quote?.giftVersion } : {}),
       ...(visitAgreed !== savedAgreed ? { agreed_total: visitAgreed, commercial_version: creation?.commercial_version ?? 0 } : {}),
-      services: lines.map(line => ({ ...(line.saved ? { id: line.id } : {}), ...(line.code ? { code: line.code,
-        options: line.code === 'W19' ? { tint_percent: Number(line.tint) } : {} }
-        : { name: line.name.trim(), price: amountField(line.price) }) })),
+      services: lines.map(line => {
+        const identity = line.saved ? { id: line.id } : {};
+        if (line.code) return { ...identity, code: line.code, options: line.code === 'W19' ? { tint_percent: Number(line.tint) } : {} };
+        const name = line.name.trim();
+        const price = amountField(line.price);
+        if (!line.saved) return { name, price };
+        const original = seed?.tasks.find(task => task.id === line.id);
+        const changed = price !== (creation?.draft_prices?.[line.id] ?? null) || (original && name !== taskName(original).trim());
+        return { ...identity, name, ...(changed ? { price, price_version: creation?.draft_price_versions?.[line.id] ?? 0 } : {}) };
+      }),
     };
     const chosenProfile = customer === 'new' ? newProfile : undefined;
     const key = JSON.stringify([visit, customer, chosenProfile]);

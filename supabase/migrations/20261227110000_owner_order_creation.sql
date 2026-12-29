@@ -158,7 +158,7 @@ declare actor uuid:=public.garage_lock_actor(); saved uuid; saved_task uuid; mem
   prior_visit garage_board.owner_visits%rowtype; prior_task public.garage_order_tasks%rowtype;
   keep uuid[]:='{}'; row_id uuid; changed boolean;
   gift_rule garage_pay.gift_offer%rowtype; gift_task uuid; gift_pricing jsonb;
-  commercial garage_pay.commercial_terms%rowtype; requested_total bigint;
+  commercial garage_pay.commercial_terms%rowtype; requested_total bigint; manual_pricing jsonb;
 begin
   if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
   replay:=public.garage_begin_request(p_request_id,payload);
@@ -218,13 +218,23 @@ begin
     for row_data in select value from jsonb_array_elements(p_visit->'services') where value ? 'id' loop
       row_id:=(row_data->>'id')::uuid;
       select * into prior_task from public.garage_order_tasks where id=row_id and order_id=saved and status<>'cancelled'
-        and work_code not in ('OPS_PREP','OPS_HEAT');
+        and work_code not in ('OPS_PREP','OPS_HEAT') for update;
       if not found or row_id=any(keep) then raise exception using errcode='22023',message='Invalid service identity.'; end if;
-      changed:=case when prior_task.work_code='OWNER_WORK' then
-        row_data ? 'code' or btrim(row_data->>'name') is distinct from prior_task.work_name or
-        (row_data->>'price')::bigint is distinct from (select (f.net_amount*100)::bigint from public.garage_task_financials f where f.task_id=row_id)
-      else row_data->>'code' is distinct from prior_task.work_code or prior.vehicle_group_code<>group_code
-        or coalesce(row_data->'options','{}'::jsonb) is distinct from prior_task.options end;
+      if prior_task.work_code='OWNER_WORK' then
+        select garage_pay.price_fields(row_id,(net_amount*100)::bigint) into manual_pricing
+          from public.garage_task_financials where task_id=row_id;
+        changed:=row_data ? 'code' or btrim(row_data->>'name') is distinct from prior_task.work_name or
+          (row_data ? 'price' and (row_data->>'price')::bigint is distinct from (manual_pricing->>'effective_kopeks')::bigint);
+        if changed and (row_data->>'price_version') is distinct from (manual_pricing->>'private_version') then
+          raise exception using errcode='40001',message='Service price changed. Reload the order.';
+        end if;
+        if changed and not (row_data ? 'code' or row_data ? 'price') then
+          raise exception using errcode='22023',message='Provide the price when replacing a service.';
+        end if;
+      else
+        changed:=row_data->>'code' is distinct from prior_task.work_code or prior.vehicle_group_code<>group_code
+          or coalesce(row_data->'options','{}'::jsonb) is distinct from prior_task.options;
+      end if;
       if not changed then keep:=array_append(keep,row_id); end if;
     end loop;
     if exists(select from public.garage_order_tasks t where t.order_id=saved
@@ -348,13 +358,18 @@ language sql stable security definer set search_path=pg_catalog as $$
       'gift_code',(select t.work_code from public.garage_order_tasks t where t.id=v.gift_task_id and t.status<>'cancelled'
         and (select r.override_kopeks from garage_pay.task_pricing_revisions r
           where r.task_id=t.id order by r.version desc limit 1)=0),
-      'draft_prices',(select jsonb_object_agg(t.id,(p.net_amount*100)::bigint)
-        from public.garage_order_tasks t join public.garage_task_financials p on p.task_id=t.id
-        where t.order_id=v.order_id and t.status<>'cancelled' and p.owner_price))) end
+      'draft_prices',manual.prices,'draft_price_versions',manual.versions)) end
     order by pos),'[]'::jsonb)
   from jsonb_array_elements(garage_board.orders_before_owner_creation()) with ordinality visits(item,pos)
   left join garage_board.owner_visits v on public.garage_is_owner() and v.owner_id=auth.uid() and v.order_id=(item->>'id')::uuid
   left join garage_pay.commercial_terms commercial on commercial.order_id=v.order_id
+  left join lateral (
+    select jsonb_object_agg(t.id,price.fields->'effective_kopeks') as prices,
+      jsonb_object_agg(t.id,price.fields->'private_version') as versions
+    from public.garage_order_tasks t join public.garage_task_financials p on p.task_id=t.id
+    cross join lateral (select garage_pay.price_fields(t.id,(p.net_amount*100)::bigint) as fields) price
+    where t.order_id=v.order_id and t.status<>'cancelled' and p.owner_price
+  ) manual on v.order_id is not null
 $$;
 
 revoke all on function public.garage_save_owner_visit(uuid,integer,jsonb,uuid),public.garage_set_owner_visit_documents(uuid,boolean),

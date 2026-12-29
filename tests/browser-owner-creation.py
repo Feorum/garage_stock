@@ -46,14 +46,16 @@ def main():
                 assert previous['version'] == params['p_version']
                 orders.remove(previous)
             old_creation = previous['owner_creation'] if previous else {}
+            old_prices = old_creation.get('draft_prices', {})
             orders.append({'id': oid, 'vehicle': saved['vehicle'], 'status': 'published', 'source': 'owner',
                            'version': params['p_version'] + 1, 'planned_date': saved['planned_date'],
                            'vehicle_group_code': saved['vehicle_group_code'] or 'UNLISTED',
                            'tasks': tasks, 'created_at': '2026-12-27T09:00:00Z',
                            'owner_creation': {'mode': saved['mode'], 'customer_id': saved['customer_id'],
                                               'intake_source': saved['intake_source'], 'crew': saved['crew'],
-                                              'draft_prices': {task['id']: service['price'] for task, service
-                                                               in zip(tasks, saved['services']) if 'price' in service},
+                                              'draft_prices': {task['id']: service.get('price', old_prices.get(task['id']))
+                                                               for task, service in zip(tasks, saved['services'])
+                                                               if task['work_code'] == 'OWNER_WORK'},
                                               'draft_total': saved.get('agreed_total', old_creation.get('draft_total')),
                                               'commercial_version': int('agreed_total' in saved) + old_creation.get('commercial_version', 0),
                                               'released': bool(tasks and saved['crew']),
@@ -151,6 +153,8 @@ def main():
             assert sent[2]['p_order_id'] is not None
             assert sent[2]['p_visit']['mode'] == 'grey'
             assert sent[2]['p_visit']['crew'] == [mechanic]
+            assert 'price' not in sent[2]['p_visit']['services'][0]
+            assert list(orders[-1]['owner_creation']['draft_prices'].values()) == [10000]
             expect(page.get_by_role('button', name='Документы', exact=True)).to_have_count(0)
             page.get_by_role('button', name='Включить документы').click()
             page.get_by_role('button', name='Документы', exact=True).click()

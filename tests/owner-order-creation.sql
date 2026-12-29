@@ -140,6 +140,27 @@ begin
     jsonb_build_array(jsonb_build_object('id',catalogue,'code','W19','options','{"tint_percent":5}'::jsonb),
       jsonb_build_object('id',bespoke,'name','Дополнительная работа','price',10000))),gen_random_uuid());
   assert public.garage_order_financials(draft)->>'effective_gross_kopeks'='24000';
+  perform public.garage_save_task_pricing(bespoke,0,0,'Учебная скидка',gen_random_uuid());
+  view:=pg_temp.creation_visit(draft);
+  assert view#>>array['owner_creation','draft_prices',bespoke::text]='0'
+    and view#>>array['owner_creation','draft_price_versions',bespoke::text]='1',
+    'The edit form did not read the latest manual service price and version.';
+  assert public.garage_order_financials(draft)->>'effective_gross_kopeks'='12000';
+  current_version:=(view->>'version')::integer;
+  changed_pricing:=payload||jsonb_build_object('mode','custom','services',
+    jsonb_build_array(jsonb_build_object('id',catalogue,'code','W19','options','{"tint_percent":5}'::jsonb),
+      jsonb_build_object('id',bespoke,'name','Дополнительная работа')));
+  begin
+    perform public.garage_save_owner_visit(draft,current_version,jsonb_set(changed_pricing,'{services,1}',
+      (changed_pricing#>'{services,1}')||'{"price":6000,"price_version":0}'::jsonb),gen_random_uuid());
+    raise exception 'A stale manual service edit replaced a newer price.';
+  exception when serialization_failure then null; end;
+  perform public.garage_save_owner_visit(draft,current_version,changed_pricing||'{"colour":"Белый"}'::jsonb,gen_random_uuid());
+  view:=pg_temp.creation_visit(draft);
+  assert view->>'colour'='Белый' and view#>>array['owner_creation','draft_prices',bespoke::text]='0'
+    and view#>>array['owner_creation','draft_price_versions',bespoke::text]='1',
+    'An unrelated order edit replaced the service or changed its agreed price revision.';
+  assert public.garage_order_financials(draft)->>'effective_gross_kopeks'='12000';
   priced:=(public.garage_save_owner_visit(null,0,payload||'{"mode":"custom","agreed_total":10000,"services":[{"name":"Неоценённая работа","price":null}]}'::jsonb,
     gen_random_uuid())->>'order_id')::uuid;
   assert public.garage_order_financials(priced)->>'effective_gross_kopeks'='12000';
