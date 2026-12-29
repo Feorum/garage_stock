@@ -42,7 +42,32 @@ interface Props {
 }
 
 export function OwnerOrderCreate(props: Props) {
-  const [draft, setDraft] = useState({ seed: props.seed, revision: 0 });
+  const { orders } = useOwnerData();
+  const orderId = props.seed?.id;
+  const [draft, setDraft] = useState<{ seed?: OwnerOrder; revision: number }>({ revision: 0 });
+  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    setLoadError(false);
+    void orders.refresh(true).then(() => {
+      if (!active) return;
+      const current = orders.get();
+      const latest = current.data?.find(order => order.id === orderId);
+      if (current.failed || !latest) setLoadError(true);
+      else setDraft({ seed: latest, revision: 0 });
+    });
+    return () => { active = false; };
+  }, [orders, orderId, attempt]);
+
+  if (orderId && !draft.seed) return loadError
+    ? <p role="alert" class="notice">Не удалось загрузить сохранённую версию.{' '}
+      <button type="button" class="button" onClick={() => setAttempt(value => value + 1)}>Повторить</button>{' '}
+      <button type="button" class="button" onClick={props.close}>Отмена</button></p>
+    : <p role="status">Загружаем форму…</p>;
+
   return <OwnerOrderCreateForm key={draft.revision} {...props} seed={draft.seed}
     replaceSeed={seed => setDraft(current => ({ seed, revision: current.revision + 1 }))} />;
 }

@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from time import sleep
-from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -128,9 +127,12 @@ def exercise_order_creation(db, directory, chromium, owner, member, outsider):
             assert all(row['id'] != oid for row in db.rpc(outsider, 'garage_list_orders'))
 
             task_id = visit['tasks'][0]['id']
-            db.rpc(owner, 'garage_save_task_pricing', p_task_id=task_id, p_expected_version=0,
-                   p_override_kopeks=0, p_private_comment='', p_request_id=str(uuid4()))
-            page.goto(base + '/index.html#orders/' + oid)
+            page.get_by_role('button', name='Цены', exact=True).click()
+            prices = page.get_by_role('table', name='Работы и цены')
+            prices.get_by_role('button', name='Изменить стоимость', exact=False).click()
+            prices.get_by_label('Стоимость работы, BYN', exact=True).fill('0')
+            prices.get_by_role('button', name='Сохранить стоимость', exact=True).click()
+            expect(prices.get_by_role('button', name='Изменить стоимость · 0,00 BYN', exact=True)).to_be_visible()
             page.get_by_role('button', name='Изменить заказ', exact=True).click()
             expect(edit.get_by_label('Цена, BYN · Работа 1')).to_have_value('0,00')
             expect(edit.locator('footer').locator('strong')).to_have_text('0,00 BYN')
