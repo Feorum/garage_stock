@@ -2,7 +2,7 @@ import { actDateLabel, amountInWords } from '../act-amounts.js';
 import {
   baseTemplate, contractText, customerEntries, invoiceItems, price, workshopEntries, type TextPiece,
 } from './document-text';
-import type { Bill, DocumentData } from './model';
+import { includedCustomerCharge, type Bill, type DocumentData } from './model';
 import type { PrintedField } from './paper-layout';
 
 // Both the page preview and the DOCX consume these same paragraphs. A slot is
@@ -133,8 +133,10 @@ export function invoiceContent(data: DocumentData, bill?: Bill) {
   const amount = p(34);
   const words = bill ? amountInWords(bill.total) : '';
   const currency = words.indexOf(' белорусск') + 1;
+  const charge = includedCustomerCharge(data, bill);
   amount.runs = [
     { text: 'Сумма:  ' }, { text: words.slice(0, currency), format: 13 }, { text: bill ? words.slice(currency) + ' без НДС.' : '' },
+    ...(charge ? [{ text: ' В стоимость работ включена надбавка ' + price(charge) + '.' }] : []),
   ];
   const signature = w.name.replace(/"([^"]+)"/g, '“$1”');
   return {

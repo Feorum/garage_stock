@@ -274,6 +274,9 @@ export function sourceDrift(detail: ResultDetail & { confirmed_reference?: Resul
   }
   if (reference.film_kopeks !== (confirmed ? confirmed.film_kopeks : saved.consumables_kopeks)) changed.push('плёнка');
   if (reference.labor_kopeks !== (confirmed ? confirmed.labor_kopeks : saved.labor_kopeks)) changed.push('начисления');
+  if (reference.other_kopeks !== undefined &&
+      reference.other_kopeks !== (confirmed ? confirmed.other_kopeks : saved.other_kopeks))
+    changed.push('расходы по заказу');
   if (reference.separate_custom_amounts !== (confirmed?.separate_custom_amounts ?? false))
     changed.push('отдельные суммы');
   return changed;

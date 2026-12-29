@@ -136,7 +136,8 @@ function CompactedVehicle({ order, hideVin, hideColour }: { order: DashboardOrde
   const vin = !hideVin && maskedVin(order.vin);
   return <span class="od-vehicle">
     <span class="od-vehicle-name"><strong>{order.vehicle}</strong>
-      {order.isCustom && <small>Кастомный</small>}
+      {order.creationMode === 'grey' ? <small>Серый</small>
+        : (order.isCustom || order.creationMode === 'custom') && <small>Кастомный</small>}
       {vin && <small>{vin}</small>}
     </span>
     {!hideColour && <VisitColour colour={order.colour} />}

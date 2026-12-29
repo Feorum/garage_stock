@@ -18,6 +18,7 @@ export type ResultChoice = {
 type Reference = {
   work_date: string | null; revenue_kopeks: number | null; issued_act: boolean; film_kopeks: number | null;
   labor_kopeks: number | null; separate_custom_amounts: boolean;
+  other_kopeks?: number | null; named_contractor_kopeks?: number | null;
 };
 export type ResultDetail = { saved: SavedResult | null; reference: Reference };
 export type ResultTerms = Record<TermAmount, number | null> & { version: number; tint_payee: string | null };
@@ -38,7 +39,7 @@ export function resultDraft({ saved, reference }: ResultDetail): ResultDraft {
     consumables_kopeks: enterAmount(saved?.consumables_kopeks),
     labor_kopeks: !saved && reference.separate_custom_amounts ? '' : enterAmount(source.labor_kopeks),
     rent_kopeks: enterAmount(saved?.rent_kopeks),
-    other_kopeks: enterAmount(saved?.other_kopeks),
+    other_kopeks: enterAmount(saved ? saved.other_kopeks : reference.other_kopeks),
   };
 }
 

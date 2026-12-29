@@ -12,6 +12,10 @@ export function ownerCustomerTotal(price: Money | null) {
       ? Math.round(price.net_amount * 100) : null);
 }
 
+export function ownerAmountDue(order: OwnerOrder, price: Money | null) {
+  return order.owner_creation ? price?.effective_gross_kopeks ?? null : ownerCustomerTotal(price);
+}
+
 const colourSwatches: Record<string, string> = {
   'белый': '#f5f7f8', 'чёрный': '#313a49', 'черный': '#313a49', 'серый': '#929eae',
   'серебристый': '#b3bdc7', 'бежевый': '#bfa17e', 'синий': '#416892', 'голубой': '#88a7be',

@@ -262,7 +262,8 @@ function Calculation({ order, client, mutate, staff }: Props) {
         <p>{separateStageBudget && line.manual_shares != null
           ? 'Ручное распределение' + (line.manual_shares.length ? ' · ' + line.manual_shares.map(p =>
             (p.name || names([p.mechanic_id])) + (p.kopeks == null ? '' : ' · ' + money(p.kopeks))).join(', ') : '')
-          : line.people.map(p => p.name + (p.rate_bp == null ? ' · ставка не задана' : ' · ' + (p.rate_bp / 100).toLocaleString('ru-RU') + '%')
+          : line.people.map(p => p.name + (p.fixed_kopeks != null ? ' · вручную'
+            : p.rate_bp == null ? ' · ставка не задана' : ' · ' + (p.rate_bp / 100).toLocaleString('ru-RU') + '%')
             + (separateStageBudget && p.payout_kopeks != null ? ' · ' + money(p.payout_kopeks) : '')).join(', ')}</p>
       </li>)}</ul>
     </details>}

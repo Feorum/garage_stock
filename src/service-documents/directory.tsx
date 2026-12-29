@@ -69,6 +69,7 @@ function useSave(onReload: () => void, deny: () => void, dirty: boolean) {
       setConflict(code === '40001');
       setError(code === '40001' ? 'Данные уже изменены. Загрузите сохранённую версию перед правкой.'
         : code === 'PRIVATE_INPUT' ? 'Уберите паспортные и банковские данные клиента. Введите их в разовые поля договора.'
+        : code === '23503' ? 'Профиль используется в заказе. Его можно обновить в справочнике.'
         : code === '22023' ? 'Проверьте заполнение полей и УНП.'
         : 'Не удалось подтвердить сохранение. Проверьте подключение и повторите попытку.');
     } finally { lock.current = false; setBusy(false); }
@@ -78,8 +79,8 @@ function useSave(onReload: () => void, deny: () => void, dirty: boolean) {
   return { send, busy, conflict, alert };
 }
 
-export function ClientForm({ client, customer, cancel, reload, deny, saved }: Props & {
-  customer?: Customer; saved(result: Customer | null): void;
+export function ClientForm({ client, customer, cancel, reload, deny, saved, allowDelete = true }: Props & {
+  customer?: Customer; saved(result: Customer | null): void; allowDelete?: boolean;
 }) {
   const [id] = useState(() => customer?.id ?? crypto.randomUUID());
   const original = customer?.profile ?? blankProfile;
@@ -127,7 +128,7 @@ export function ClientForm({ client, customer, cancel, reload, deny, saved }: Pr
     </fieldset>
     {alert}
     <div class="doc-actions">
-      {customer && <button class="visit-text-action doc-delete" type="button" disabled={busy || conflict}
+      {customer && allowDelete && <button class="visit-text-action doc-delete" type="button" disabled={busy || conflict}
         onClick={remove}><Trash2 size={15}/>Удалить профиль</button>}
       <button type="button" class="button" disabled={busy} onClick={cancel}>Отмена</button>
       <button class="button button-primary" disabled={busy || conflict || !draft.name.trim()} type="submit">Сохранить профиль</button>

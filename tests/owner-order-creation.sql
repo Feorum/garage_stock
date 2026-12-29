@@ -1,0 +1,196 @@
+begin;
+update public.garage_price_lists set status='retired' where status='active';
+insert into public.garage_price_lists(id,name,source_sha256,status)
+  values('f1720000-0000-4000-8000-000000000001','Creation fixture catalogue',repeat('7',64),'active');
+insert into public.garage_price_matrix(price_list_id,vehicle_group_code,work_code,net_amount)
+  values('f1720000-0000-4000-8000-000000000001','VG02','W19',100),
+    ('f1720000-0000-4000-8000-000000000001','VG02','W07',50);
+insert into garage_pay.gift_offer(singleton,gift_work_code,qualifying_count) values(true,'W07',1)
+  on conflict(singleton) do update set gift_work_code=excluded.gift_work_code,qualifying_count=excluded.qualifying_count;
+
+create function pg_temp.creation_visit(p_id uuid) returns jsonb language sql stable as $$
+  select v from jsonb_array_elements(public.garage_list_orders()) v where v->>'id'=p_id::text
+$$;
+set local role authenticated;
+do $$
+declare owner_id uuid:='00000000-0000-4000-8000-000000000001';
+  a uuid:='00000000-0000-4000-8000-000000000002'; b uuid:='00000000-0000-4000-8000-000000000003';
+  outsider uuid:='00000000-0000-4000-8000-000000000004'; customer uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); mixed uuid; grey uuid; draft uuid; priced uuid; catalogue uuid; bespoke uuid; retired uuid; line jsonb;
+  receipt uuid:=gen_random_uuid(); second_customer uuid:=gen_random_uuid(); snapshot jsonb; gift_visit uuid; gift uuid;
+  payload jsonb; response jsonb; view jsonb; totals jsonb; current_version integer;
+  work_date date:=(now() at time zone 'Europe/Minsk')::date;
+begin
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.garage_save_mechanic_rate(a,work_date,1000,null,gen_random_uuid());
+  perform public.garage_save_mechanic_rate(b,work_date,1000,null,gen_random_uuid());
+  payload:=jsonb_build_object('mode','standard','intake_source','manager','vehicle','Synthetic mixed','vehicle_group_code','VG02',
+    'planned_date',work_date,'crew',jsonb_build_array(a,b),'customer_id',customer,
+    'new_customer','{"kind":"person","name":"Тестов Тест Тестович","address":"","signature":"","unp":"","postal":"","representative":"","basis":""}'::jsonb,
+    'services','[{"code":"W19","options":{"tint_percent":5}},{"name":"Накладка","price":12000},{"name":"Отменяемая работа","price":1000}]'::jsonb);
+  response:=public.garage_save_owner_visit(null,0,payload,req);
+  assert public.garage_save_owner_visit(null,0,payload,req)=response;
+  mixed:=(response->>'order_id')::uuid;
+  view:=pg_temp.creation_visit(mixed);
+  assert view#>>'{owner_creation,customer_id}'=customer::text;
+  assert view#>>'{owner_creation,mode}'='standard' and view#>>'{owner_creation,intake_source}'='manager';
+  assert public.garage_order_financials(mixed)->>'effective_gross_kopeks'='27600';
+  select id into catalogue from public.garage_order_tasks where order_id=mixed and work_code='W19';
+  select id into bespoke from public.garage_order_tasks where order_id=mixed and work_name='Накладка';
+  select id into retired from public.garage_order_tasks where order_id=mixed and work_name='Отменяемая работа';
+  assert catalogue is not null and bespoke is not null;
+  perform set_config('request.jwt.claim.sub',outsider::text,true);
+  assert pg_temp.creation_visit(mixed) is null and not public.garage_can_view_task(catalogue);
+  begin
+    perform public.garage_check_work(catalogue,gen_random_uuid());
+    raise exception 'Unassigned mechanic checked work.';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  set constraints all immediate;
+  assert exists(select from public.garage_board_updates where recipient_id=a);
+  set constraints all deferred;
+  view:=pg_temp.creation_visit(mixed);
+  assert view is not null and view::text !~ 'owner_creation|12000|customer_id';
+  perform public.garage_check_work(catalogue,gen_random_uuid());
+  perform public.garage_check_work(bespoke,gen_random_uuid());
+  perform public.garage_check_work(retired,gen_random_uuid());
+  perform set_config('request.jwt.claim.sub',b::text,true);
+  perform public.garage_check_work(bespoke,gen_random_uuid());
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  view:=pg_temp.creation_visit(mixed);
+  current_version:=(view->>'version')::integer;
+  perform public.garage_save_owner_visit_distribution(mixed,current_version,
+    jsonb_build_array(jsonb_build_object('task_id',bespoke,'mechanic_id',a,'kopeks',1234)),
+    jsonb_build_array(jsonb_build_object('task_id',bespoke,'kind','contractor','name','Учебный подрядчик','kopeks',355),
+      jsonb_build_object('task_id',retired,'kind','contractor','name','Отменённое начисление','kopeks',750),
+      jsonb_build_object('kind','cost','name','Учебный расход','kopeks',250)),gen_random_uuid());
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  perform public.garage_uncheck_work(retired,(select version from public.garage_order_tasks where id=retired),gen_random_uuid());
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.garage_save_owner_visit(mixed,(pg_temp.creation_visit(mixed)->>'version')::integer,
+    (payload-'new_customer')||jsonb_build_object('services',jsonb_build_array(
+      jsonb_build_object('id',catalogue,'code','W19','options','{"tint_percent":5}'::jsonb),
+      jsonb_build_object('id',bespoke,'name','Накладка','price',12000))),gen_random_uuid());
+  assert public.garage_owner_visit_distribution(mixed)->'archived_named' @> '[{"kopeks":750}]';
+  perform public.garage_save_commercial(mixed,0,18000,'agreed');
+  totals:=public.garage_order_payroll(mixed);
+  select item into line from jsonb_array_elements(totals->'lines') item where item->>'task_id'=catalogue::text;
+  assert line->>'rate_basis_kopeks'='10000' and line#>>'{people,0,payout_kopeks}'='1000';
+  select item into line from jsonb_array_elements(totals->'lines') item where item->>'task_id'=bespoke::text;
+  assert line->>'rate_basis_kopeks'='12000';
+  assert exists(select from jsonb_array_elements(line->'people') p where p->>'mechanic_id'=a::text and p->>'payout_kopeks'='1234');
+  assert exists(select from jsonb_array_elements(line->'people') p where p->>'mechanic_id'=b::text and p->>'payout_kopeks'='1200');
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  perform public.garage_submit_work(mixed,(pg_temp.creation_visit(mixed)->>'version')::integer,gen_random_uuid(),'');
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  snapshot:=public.garage_review_snapshot(mixed);
+  perform public.garage_close_review(mixed,(snapshot->>'order_version')::integer,snapshot->>'token',false,gen_random_uuid(),'');
+  snapshot:=public.garage_order_result(mixed,false);
+  assert snapshot#>>'{reference,revenue_kopeks}'='21600'
+    and snapshot#>>'{reference,labor_kopeks}'='3789' and snapshot#>>'{reference,other_kopeks}'='250';
+  begin
+    perform public.garage_delete_document_client(customer,1);
+    raise exception 'A closed visit lost its linked customer.';
+  exception when foreign_key_violation then null; end;
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  assert public.garage_my_statement()->'accruals' @> jsonb_build_array(jsonb_build_object('order_id',mixed,'accrued_kopeks',2234));
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+
+  payload:=(payload-'new_customer')||'{"mode":"grey","services":[{"code":"W19","options":{"tint_percent":5}},{"name":"Дополнительная работа","price":10000}]}'::jsonb;
+  grey:=(public.garage_save_owner_visit(null,0,payload,gen_random_uuid())->>'order_id')::uuid;
+  totals:=public.garage_order_financials(grey);
+  assert totals->>'effective_tax_kopeks'='0' and totals->>'effective_gross_kopeks'='20000';
+  assert public.garage_add_cash_movement(receipt,'customer_cash',work_date,20000,'cash',grey,false,null,null,'',false)=receipt;
+  begin
+    perform public.garage_document_editor(grey,false,customer,'contract');
+    raise exception 'Grey documents opened without permission.';
+  exception when insufficient_privilege then null; end;
+  assert public.garage_set_owner_visit_documents(grey,true);
+  assert public.garage_document_editor(grey,false,customer,'contract')->>'version'='0';
+  perform public.garage_save_document_client(second_customer,0,
+    '{"kind":"company","name":"Другая организация","address":"","signature":"","unp":"","postal":"","representative":"","basis":""}');
+  begin
+    perform public.garage_document_editor(grey,false,second_customer,'contract');
+    raise exception 'Another customer opened the order document.';
+  exception when insufficient_privilege then null; end;
+  assert public.garage_order_financials(grey)=totals;
+  assert not public.garage_set_owner_visit_documents(grey,false);
+  draft:=(public.garage_save_owner_visit(null,0,payload||'{"crew":[]}'::jsonb,gen_random_uuid())->>'order_id')::uuid;
+  assert pg_temp.creation_visit(draft)#>>'{owner_creation,released}'='false';
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  assert pg_temp.creation_visit(draft) is null and pg_temp.creation_visit(grey) is not null;
+  assert not exists(select from jsonb_array_elements(public.garage_mechanic_calendar(work_date)) v where v->>'id'=draft::text);
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  select id into catalogue from public.garage_order_tasks where order_id=draft and work_code='W19';
+  select id into bespoke from public.garage_order_tasks where order_id=draft and work_code='OWNER_WORK';
+  perform public.garage_save_owner_visit(draft,1,payload||jsonb_build_object('mode','custom','services',
+    jsonb_build_array(jsonb_build_object('id',catalogue,'code','W19','options','{"tint_percent":5}'::jsonb),
+      jsonb_build_object('id',bespoke,'name','Дополнительная работа','price',10000))),gen_random_uuid());
+  assert public.garage_order_financials(draft)->>'effective_gross_kopeks'='24000';
+  priced:=(public.garage_save_owner_visit(null,0,payload||'{"mode":"custom","agreed_total":10000,"services":[{"name":"Неоценённая работа","price":null}]}'::jsonb,
+    gen_random_uuid())->>'order_id')::uuid;
+  assert public.garage_order_financials(priced)->>'effective_gross_kopeks'='12000';
+  payload:=payload||'{"mode":"standard","services":[{"code":"W19","options":{"tint_percent":5}},{"code":"W07"}]}'::jsonb;
+  gift_visit:=(public.garage_save_owner_visit(null,0,payload,gen_random_uuid())->>'order_id')::uuid;
+  select id into catalogue from public.garage_order_tasks where order_id=gift_visit and work_code='W19';
+  select id into gift from public.garage_order_tasks where order_id=gift_visit and work_code='W07';
+  payload:=payload||jsonb_build_object('gift_code','W07','gift_version',0,'services',jsonb_build_array(
+    jsonb_build_object('id',catalogue,'code','W19','options','{"tint_percent":5}'::jsonb),
+    jsonb_build_object('id',gift,'code','W07')));
+  perform public.garage_save_task_pricing(gift,0,4900,'',gen_random_uuid());
+  current_version:=(pg_temp.creation_visit(gift_visit)->>'version')::integer;
+  begin
+    perform public.garage_save_owner_visit(gift_visit,current_version,payload,gen_random_uuid());
+    raise exception 'Gift replaced a newer service price.';
+  exception when serialization_failure then null; end;
+  perform public.garage_save_owner_visit(gift_visit,current_version,payload||'{"gift_version":1}'::jsonb,gen_random_uuid());
+  assert public.garage_order_financials(gift_visit)->>'effective_gross_kopeks'='12000';
+  assert pg_temp.creation_visit(gift_visit)#>>'{owner_creation,gift_code}'='W07';
+  perform set_config('request.jwt.claim.sub',a::text,true);
+  assert pg_temp.creation_visit(draft) is not null;
+end $$;
+
+reset role;
+update public.profiles set role='admin' where id='00000000-0000-4000-8000-000000000004';
+set local role authenticated;
+do $$
+declare grey uuid; receipt uuid; task uuid; version integer; month_start date:=date_trunc('month',now() at time zone 'Europe/Minsk')::date;
+begin
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  select (v->>'id')::uuid,(v->>'order_id')::uuid into receipt,grey
+    from jsonb_array_elements(public.garage_cash_movements(month_start)) v where v->>'vehicle'='Synthetic mixed';
+  assert grey is not null and receipt is not null;
+  select id into task from public.garage_order_tasks where order_id=grey and work_code='OWNER_WORK';
+  version:=(pg_temp.creation_visit(grey)->>'version')::integer;
+  assert public.garage_report_detail(month_start,'cash_order',grey,false)->>'customer_kopeks'='20000';
+  assert exists(select from jsonb_array_elements(public.garage_report_month(month_start)->'rows') v where v->>'id'=receipt::text);
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000004',true);
+  assert pg_temp.creation_visit(grey) is null;
+  assert not exists(select from jsonb_array_elements(public.garage_cash_movements(month_start)) v where v->>'id'=receipt::text);
+  assert not exists(select from jsonb_array_elements(public.garage_report_month(month_start)->'rows') v where v->>'id'=receipt::text);
+  begin
+    perform public.garage_report_detail(month_start,'cash',receipt);
+    raise exception 'Another owner read the receipt detail.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_void_cash_movement(receipt,'Unexpected movement');
+    raise exception 'Another owner voided the movement.';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.garage_save_commercial(grey,0,5000,'agreed');
+    raise exception 'Another owner changed agreed price.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_save_task_pricing(task,0,5000,'',gen_random_uuid());
+    raise exception 'Another owner changed a service price.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_delete_order(grey,false,version,gen_random_uuid());
+    raise exception 'Another owner removed the order.';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.garage_permanently_delete_order(grey,false,version,gen_random_uuid());
+    raise exception 'Another owner permanently removed the order.';
+  exception when insufficient_privilege then null; end;
+end $$;
+rollback;

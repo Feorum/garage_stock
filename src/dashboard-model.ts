@@ -32,6 +32,7 @@ export interface DashboardOrder {
   key: string;
   href: string;
   isCustom: boolean;
+  creationMode?: 'standard' | 'custom' | 'grey';
   vehicle: string;
   vin: string;
   colour: string;
@@ -92,12 +93,15 @@ function standardRow(order: OwnerOrder, owner = false): DashboardOrder {
   const people = new Map(works.flatMap(work => work.people.map(person => [person.id, person] as const)));
   return {
     id: order.id, key: order.id, href: '#orders/' + encodeURIComponent(order.id),
-    isCustom: false, vehicle: order.vehicle, vin: order.vin || '',
+    isCustom: false, creationMode: order.owner_creation?.mode, vehicle: order.vehicle, vin: order.vin || '',
     colour: order.colour || '', location: sourceText(source?.location).trim(),
-    sheetCompletion: alfortCompletion(source?.completion), performers, group: order.vehicle_group_name || '', sourceLabel: orderAuthor(order),
+    sheetCompletion: alfortCompletion(source?.completion), performers,
+    group: order.vehicle_group_code === 'UNLISTED' ? '' : order.vehicle_group_name || '',
+    sourceLabel: order.owner_creation?.intake_source === 'manager' ? 'Менеджеры' : orderAuthor(order),
     manager: order.manager_label || '', holder: order.vehicle_workflow?.holder_name || '',
     date: day, dateKind: !day ? 'none' : day === order.planned_date ? 'planned' : 'due',
-    status: order.status, phaseLabel: phase.label, tone: phase.tone, archived: isArchived(order),
+    status: order.status, phaseLabel: order.owner_creation?.released === false && order.status === 'published' ? 'Черновик' : phase.label,
+    tone: phase.tone, archived: isArchived(order),
     returned: wasReturned(order),
     canClose: order.vehicle_workflow?.can_close,
     inReview: order.status === 'published' && order.vehicle_workflow?.state === 'review',
@@ -255,7 +259,8 @@ export function matchesOrder(order: DashboardOrder, query: string) {
   return !needle || [
     order.vehicle, order.vin, order.colour, order.location, order.group, order.sourceLabel,
     order.manager, order.holder, order.phaseLabel, order.date, order.date.split('-').reverse().join('.'),
-    order.isCustom ? 'Кастомный' : 'Стандарт', ...[...order.people, ...order.performers].map(person => person.name),
+    order.creationMode === 'grey' ? 'Серый' : order.isCustom || order.creationMode === 'custom' ? 'Кастомный' : 'Стандарт',
+    ...[...order.people, ...order.performers].map(person => person.name),
     ...order.works.map(work => work.name),
   ].some(value => value?.toLocaleLowerCase('ru-RU').includes(needle));
 }

@@ -1,7 +1,7 @@
 import { actDateLabel, amountInWords } from '../act-amounts.js';
 import { hundredths } from '../pay-model';
-import { workOrderNotes } from './document-text';
-import { DocumentIssue, type Bill, type DocumentData } from './model';
+import { price, workOrderNotes } from './document-text';
+import { DocumentIssue, includedCustomerCharge, type Bill, type DocumentData } from './model';
 import { measure, wrapped, type Face } from './paper-layout';
 import { columnBands, mergeRanges, referenceRows } from './sheet-format';
 
@@ -95,7 +95,8 @@ function fitContent(row: SheetRow) {
 // Keep the blank form intact for 6 jobs / 3 supplies / 3 customer parts.
 // Additional lines duplicate an interior row, including its styles and merges.
 // The row numbers below are source positions, never saved customer identities.
-export function sheetContent({ draft: d, workshop: w, profile: c }: DocumentData, bill?: Bill) {
+export function sheetContent(data: DocumentData, bill?: Bill) {
+  const { draft: d, workshop: w, profile: c } = data;
   const slots = Array.from({ length: 66 }, (_, i) => i + 1);
   slots.splice(48, 0, ...Array(Math.max(0, d.parts.length - 3)).fill(48));
   slots.splice(40, 0, ...Array(Math.max(0, d.supplies.length - 3)).fill(40));
@@ -127,7 +128,9 @@ export function sheetContent({ draft: d, workshop: w, profile: c }: DocumentData
   put(23, { A: '2. Выполненные работы' });
   put(25, { A: '№ п/п', E: 'Наименование', BC: 'Количесво елементов', BR: 'Стоимость, руб.' });
   put(26, { A: 1, E: 2, BC: 3, BR: 4 });
-  const workTotal = put(33, { A: 'Итого', BR: bill ? subtotal(27, slots.indexOf(33), bill.workKopeks) : '' });
+  const charge = includedCustomerCharge(data, bill);
+  const workTotal = put(33, { A: charge ? 'Итого · включая надбавку ' + price(charge) : 'Итого',
+    BR: bill ? subtotal(27, slots.indexOf(33), bill.workKopeks) : '' });
   rows.slice(26, workTotal - 1).forEach((row, i) => {
     const item = bill?.works[i], raw = d.works[i];
     row.cells = { A: String(i + 1), E: item?.name ?? raw?.name ?? '',

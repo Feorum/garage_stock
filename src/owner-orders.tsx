@@ -13,6 +13,7 @@ import { OrderEditor } from './owner-editor';
 import { OwnerOrderEdit } from './owner-order-edit';
 import { Omission } from './owner-omission';
 import { OrderType } from './order-type';
+import { OwnerOrderCreate } from './owner-order-create';
 import { IntakeIssues, isHistoricalAlfortIntake, isPendingManagerIntake } from './owner-intakes';
 import { sourceText } from './alfort-source';
 import type { OrderSection } from './order-section-bar';
@@ -200,6 +201,9 @@ export function OwnerOrders({ client, profile, recordId, directReview = false, c
                   )
                 }
               />
+            ) : activeOrder && editingOrder && activeOrder.owner_creation && activeOrder.status === 'published' && activeOrder.vehicle_workflow?.state !== 'review' ? (
+              <OwnerOrderCreate key={activeOrder.id} client={client} navigate={navigate} seed={activeOrder}
+                close={() => navigate('orders', activeOrder.id)} />
             ) : activeOrder && editingOrder ? (
               <OwnerOrderEdit key={activeOrder.id} order={activeOrder} intake={activeIntake}
                 promptGift={giftPrompt.current === activeOrder.id} offer={data.giftOffer}
