@@ -258,7 +258,9 @@ function Calculation({ order, client, mutate, staff }: Props) {
       </div>
     </form>}
     {model.lines.length > 0 && <details><summary>Работы и ставки на дату выполнения</summary>
-      <ul>{model.lines.map(line => <li key={line.task_id}><strong>{service(line.task_id)}</strong> · {dayLabel(line.work_date)} · {separateStageBudget && '«Цена» '}{fmt(line.basis_kopeks)}
+      <ul>{model.lines.map(line => <li key={line.task_id}><strong>{service(line.task_id)}</strong> · {dayLabel(line.work_date)} · {line.rate_basis_kopeks === undefined
+        ? <>{separateStageBudget && '«Цена» '}{fmt(line.basis_kopeks)}</>
+        : <>База ставки {fmt(line.rate_basis_kopeks)} · Внутренняя цена {fmt(line.basis_kopeks)}</>}
         <p>{separateStageBudget && line.manual_shares != null
           ? 'Ручное распределение' + (line.manual_shares.length ? ' · ' + line.manual_shares.map(p =>
             (p.name || names([p.mechanic_id])) + (p.kopeks == null ? '' : ' · ' + money(p.kopeks))).join(', ') : '')

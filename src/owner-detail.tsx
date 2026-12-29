@@ -445,9 +445,9 @@ export function OwnerDetail({
               </dl>
             </section>}
             {price && (price.commercial && order.status !== 'cancelled'
-              ? <OwnerCommercial client={client} orderId={order.id} terms={price.commercial} summary={price}
+              ? <OwnerCommercial client={client} orderId={order.id} terms={price.commercial} summary={creation ? undefined : price}
                   refresh={async () => { await refreshOrder(); await financials(); }} />
-              : <div class="owner-visit-box"><Price value={price} /></div>)}
+              : !creation && <div class="owner-visit-box"><Price value={price} /></div>)}
           </aside>
         </div>
       </div>

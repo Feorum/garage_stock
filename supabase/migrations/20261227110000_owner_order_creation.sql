@@ -115,10 +115,25 @@ language sql stable security definer set search_path=pg_catalog as $$
   select coalesce(jsonb_agg(item order by pos),'[]'::jsonb)
   from jsonb_array_elements(garage_board.calendar_before_owner_creation(p_start)) with ordinality visits(item,pos)
   where (item->>'custom')::boolean or not exists(select from garage_board.owner_visits v
-    where v.order_id=(item->>'id')::uuid and not v.released)
+    where v.order_id=(item->>'id')::uuid and not garage_board.on_order_crew(v.order_id))
 $$;
 revoke all on function public.garage_mechanic_calendar(date) from public,anon,authenticated,service_role;
 grant execute on function public.garage_mechanic_calendar(date) to authenticated;
+
+create function garage_board.owner_visit_raw_visible(p_order_id uuid) returns boolean
+language sql stable security definer set search_path=pg_catalog as $$
+  select not exists(select from garage_board.owner_visits v
+    where v.order_id=p_order_id and not public.garage_can_view_order(v.order_id))
+$$;
+revoke all on function garage_board.owner_visit_raw_visible(uuid) from public,anon,authenticated,service_role;
+grant execute on function garage_board.owner_visit_raw_visible(uuid) to authenticated;
+
+create policy garage_owner_visit_tasks_scope on public.garage_order_tasks as restrictive for select to authenticated
+  using (garage_board.owner_visit_raw_visible(order_id));
+create policy garage_owner_visit_completions_scope on public.garage_task_completions as restrictive for select to authenticated
+  using (garage_board.owner_visit_raw_visible(order_id));
+create policy garage_owner_visit_events_scope on public.garage_task_events as restrictive for select to authenticated
+  using (garage_board.owner_visit_raw_visible(order_id));
 
 alter policy garage_financials_owner on public.garage_task_financials
   using (public.garage_is_owner() and public.garage_can_view_task(task_id));
@@ -134,7 +149,7 @@ alter table public.garage_task_financials add check (
     and net_amount is not null and vat_rate is not null and vat_amount is not null and gross_amount is not null));
 
 create function public.garage_save_owner_visit(p_order_id uuid,p_version integer,p_visit jsonb,p_request_id uuid)
-returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+returns jsonb language plpgsql security definer set search_path=pg_catalog set timezone='Europe/Minsk' as $$
 declare actor uuid:=public.garage_lock_actor(); saved uuid; saved_task uuid; member uuid; group_code text;
   payload jsonb:=jsonb_build_array('owner_visit',p_order_id,p_version,p_visit); replay jsonb; row_data jsonb;
   mode text:=p_visit->>'mode'; customer uuid:=(p_visit->>'customer_id')::uuid; draft boolean;
@@ -143,6 +158,7 @@ declare actor uuid:=public.garage_lock_actor(); saved uuid; saved_task uuid; mem
   prior_visit garage_board.owner_visits%rowtype; prior_task public.garage_order_tasks%rowtype;
   keep uuid[]:='{}'; row_id uuid; changed boolean;
   gift_rule garage_pay.gift_offer%rowtype; gift_task uuid; gift_pricing jsonb;
+  commercial garage_pay.commercial_terms%rowtype; requested_total bigint;
 begin
   if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
   replay:=public.garage_begin_request(p_request_id,payload);
@@ -229,9 +245,18 @@ begin
   end if;
 
   insert into garage_board.order_crew select saved,unnest(crew) on conflict do nothing;
-  update garage_pay.commercial_terms set agreed_total_kopeks=(p_visit->>'agreed_total')::bigint,
-    basis=case when p_visit->>'agreed_total' is null then 'catalogue' else 'agreed' end,version=version+1
-    where order_id=saved and (p_visit ? 'agreed_total');
+  if p_visit ? 'agreed_total' and (mode<>'standard' or prior_visit.mode<>'standard') then
+    requested_total:=(p_visit->>'agreed_total')::bigint;
+    select * into strict commercial from garage_pay.commercial_terms where order_id=saved;
+    if requested_total is distinct from commercial.agreed_total_kopeks then
+      if p_order_id is not null and (p_visit->>'commercial_version') is distinct from commercial.version::text then
+        raise exception using errcode='40001',message='Commercial terms changed.';
+      end if;
+      update garage_pay.commercial_terms set agreed_total_kopeks=requested_total,
+        basis=case when commercial.version=0 and requested_total is not null then 'agreed' else commercial.basis end,
+        version=commercial.version+1 where order_id=saved;
+    end if;
+  end if;
   customer_rate:=case when mode='grey' then 0 else 0.20 end;
   if prior_visit.mode is distinct from mode then
     update public.garage_task_financials f set vat_rate=customer_rate,
@@ -319,7 +344,7 @@ language sql stable security definer set search_path=pg_catalog as $$
     'owner_creation',jsonb_build_object('mode',v.mode,'customer_id',v.customer_id,'intake_source',v.intake_source,
       'documents_enabled',v.documents_enabled,'released',v.released,'crew',array(
         select c.mechanic_id from garage_board.order_crew c where c.order_id=v.order_id order by c.mechanic_id),
-      'draft_total', (select agreed_total_kopeks from garage_pay.commercial_terms where order_id=v.order_id),
+      'draft_total',commercial.agreed_total_kopeks,'commercial_version',commercial.version,
       'gift_code',(select t.work_code from public.garage_order_tasks t where t.id=v.gift_task_id and t.status<>'cancelled'
         and (select r.override_kopeks from garage_pay.task_pricing_revisions r
           where r.task_id=t.id order by r.version desc limit 1)=0),
@@ -329,6 +354,7 @@ language sql stable security definer set search_path=pg_catalog as $$
     order by pos),'[]'::jsonb)
   from jsonb_array_elements(garage_board.orders_before_owner_creation()) with ordinality visits(item,pos)
   left join garage_board.owner_visits v on public.garage_is_owner() and v.owner_id=auth.uid() and v.order_id=(item->>'id')::uuid
+  left join garage_pay.commercial_terms commercial on commercial.order_id=v.order_id
 $$;
 
 revoke all on function public.garage_save_owner_visit(uuid,integer,jsonb,uuid),public.garage_set_owner_visit_documents(uuid,boolean),

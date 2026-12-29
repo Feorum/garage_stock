@@ -137,7 +137,7 @@ export function OwnerReviewPanel({ client, order, active, notify, showPrices, on
             setAttempt(n => n + 1);
           }}>Обновить сверку</button>
         </div> : ready ? <>
-          <Price value={snapshot.financials} />
+          {!order.owner_creation && <Price value={snapshot.financials} />}
           <ClosingPayroll model={snapshot.payroll} order={order} />
           {snapshot.requires_acknowledgement && <>
             <button type="button" class="button button-small" onClick={showPrices}>Проверить цены работ</button>

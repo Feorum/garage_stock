@@ -6,6 +6,7 @@ interface Worker extends Person {
 }
 interface Line {
   task_id: string; work_date: string; basis_kopeks: Amount;
+  rate_basis_kopeks?: Amount;
   manual_shares?: (Pick<Person, 'mechanic_id'> & { name?: string; kopeks?: Amount })[] | null;
   people: (Person & { rate_bp: Amount; payout_kopeks?: Amount; fixed_kopeks?: Amount })[];
 }

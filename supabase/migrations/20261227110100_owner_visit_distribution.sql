@@ -215,11 +215,6 @@ language sql stable set search_path=pg_catalog as $$
   from totals cross join lines cross join pending
 $$;
 
-create function public.garage_owner_creation_ready() returns boolean
-language sql stable security definer set search_path=pg_catalog as $$ select public.garage_is_owner() $$;
-revoke all on function public.garage_owner_creation_ready() from public,anon,authenticated,service_role;
-grant execute on function public.garage_owner_creation_ready() to authenticated;
-
 insert into public.garage_schema_migrations(version) values('20261227110100');
 notify pgrst,'reload schema';
 commit;

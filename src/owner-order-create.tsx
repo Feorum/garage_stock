@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Car, ChevronDown, ClipboardList, Plus, Trash2, UserRound, UsersRound } from 'lucide-preact';
 import { VEHICLE_GROUPS } from './catalogue.js';
-import { availableWorks, errorText, sameWorkOrHoodVariant, workName, type Money, type OwnerOrder } from './owner-model';
+import { availableWorks, errorText, isConflict, sameWorkOrHoodVariant, workName, type Money, type OwnerOrder } from './owner-model';
 import { orderVehicleChoices, vehicleGroupLabel } from './vehicle-models';
 import { useOwnerData, useResource } from './owner-data';
 import { primaryTasks, taskName } from './shift-model';
@@ -27,6 +27,7 @@ export interface OwnerCreation {
   crew: string[];
   draft_prices?: Record<string, number | null>;
   draft_total?: number | null;
+  commercial_version?: number;
 }
 
 const newLine = (code = ''): Line => ({ id: crypto.randomUUID(), code, name: '', price: '', tint: '' });
@@ -35,8 +36,18 @@ function amountField(value: string) {
   return value.trim() ? hundredths(value) : null;
 }
 
-export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', seed, close }: {
+interface Props {
   client: Client; navigate: Navigate; initialMode?: Mode; seed?: OwnerOrder; close(): void;
+}
+
+export function OwnerOrderCreate(props: Props) {
+  const [draft, setDraft] = useState({ seed: props.seed, revision: 0 });
+  return <OwnerOrderCreateForm key={draft.revision} {...props} seed={draft.seed}
+    replaceSeed={seed => setDraft(current => ({ seed, revision: current.revision + 1 }))} />;
+}
+
+function OwnerOrderCreateForm({ client, navigate, initialMode = 'standard', seed, close, replaceSeed }: Props & {
+  replaceSeed(seed: OwnerOrder): void;
 }) {
   const data = useOwnerData();
   const staff = useResource(data.staff);
@@ -70,6 +81,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
   const [quote, setQuote] = useState<{ key: string; total: number | null; charge: number | null; giftVersion?: number }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
   const [dirty, setDirty] = useState(false);
   const request = useRef<{ key: string; id: string; customerId: string }>();
   const saving = useRef(false);
@@ -117,9 +129,12 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
   const catalogueTotal = catalogue.length === 0 ? 0 : quote?.key === quoteKey ? quote.total : null;
   const total = catalogueTotal == null || customPrices.some(price => price == null) || !lines.length ? null
     : customPrices.reduce<number>((sum, price) => sum + (price ?? 0), catalogueTotal);
-  const agreedTotal = mode === 'custom' && agreed.trim() ? amountField(agreed) : total;
+  const savedAgreed = creation?.draft_total ?? null;
+  const visitAgreed = mode === 'custom' ? amountField(agreed) : creation?.mode === 'standard' ? savedAgreed : null;
+  const usesAgreed = mode === 'custom' ? Boolean(agreed.trim()) : visitAgreed !== null;
+  const agreedTotal = usesAgreed ? visitAgreed : total;
   const calculatorCharge = catalogue.length === 0 ? 0 : quote?.key === quoteKey ? quote.charge : null;
-  const charge = agreedTotal === null ? null : grey ? 0 : mode === 'custom' && agreed.trim()
+  const charge = agreedTotal === null ? null : grey ? 0 : usesAgreed
     ? Math.round(agreedTotal / 5) : calculatorCharge === null ? null
       : customPrices.reduce<number>((sum, value) => sum + Math.round((value ?? 0) / 5), calculatorCharge);
   const draft = mode === 'custom' && (!lines.length || !crew.length);
@@ -129,8 +144,29 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
     setLines(current => current.map(line => line.id === id ? { ...line, ...value } : line));
   }
 
+  async function reload() {
+    if (!seed || saving.current || !window.confirm('Загрузить сохранённую версию и сбросить правки в форме?')) return;
+    saving.current = true;
+    setPending(true);
+    try {
+      await data.orders.refresh(true);
+      const current = data.orders.get();
+      if (current.failed) { setError('Не удалось загрузить сохранённую версию.'); return; }
+      const latest = current.data?.find(order => order.id === seed.id);
+      if (!latest || latest.status !== 'published' || latest.vehicle_workflow?.state === 'review') {
+        setError('Заказ больше недоступен для редактирования.');
+        return;
+      }
+      acknowledgeSave();
+      replaceSeed(latest);
+    } finally {
+      saving.current = false;
+      setPending(false);
+    }
+  }
+
   async function submit() {
-    if (saving.current) return;
+    if (saving.current || conflict) return;
     const newProfile = { ...blankProfile, kind: customerKind, name: name.trim() };
     if (!customer || (customer === 'new' && (!newProfile.name || privateClientText(newProfile)))) {
       setError('Выберите заказчика или укажите ФИО либо название организации.');
@@ -140,7 +176,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
       setError('Добавьте работу и выберите хотя бы одного механика.');
       return;
     }
-    if (mode === 'custom' && agreed.trim() && amountField(agreed) === null) {
+    if (usesAgreed && visitAgreed === null) {
       setError('Введите согласованную сумму в BYN.');
       return;
     }
@@ -162,7 +198,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
       vehicle: vehicle.trim(), vehicle_group_code: group,
       planned_date: date, vin, colour, priority, instructions, crew: [...crew].sort(),
       ...(addedGift && giftCode ? { gift_code: giftCode, gift_version: quote?.giftVersion } : {}),
-      agreed_total: mode === 'custom' ? amountField(agreed) : null,
+      ...(visitAgreed !== savedAgreed ? { agreed_total: visitAgreed, commercial_version: creation?.commercial_version ?? 0 } : {}),
       services: lines.map(line => ({ ...(line.saved ? { id: line.id } : {}), ...(line.code ? { code: line.code,
         options: line.code === 'W19' ? { tint_percent: Number(line.tint) } : {} }
         : { name: line.name.trim(), price: amountField(line.price) }) })),
@@ -187,6 +223,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
       navigate('orders', saved.order_id);
     } catch (reason) {
       setError(errorText(reason));
+      setConflict(Boolean(seed) && isConflict(reason));
     } finally {
       saving.current = false;
       setPending(false);
@@ -197,7 +234,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
     onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset disabled={pending} class="owner-create-fields">
       <label class="owner-create-mode">Тип заказа
-        <select value={mode} disabled={creation?.released} onChange={event => {
+        <select value={mode} disabled={creation?.released} onInput={event => {
           const next = event.currentTarget.value as Mode;
           if (next === 'standard' && (grey || agreed.trim()) && !window.confirm('Сбросить настройки кастомного расчёта?')) {
             event.currentTarget.value = mode;
@@ -211,7 +248,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
         </select>
       </label>
       {mode === 'custom' && <label class="owner-create-grey"><input type="checkbox" checked={grey} disabled={creation?.released}
-        onChange={event => setGrey(event.currentTarget.checked)} /> Серый заказ</label>}
+        onInput={event => setGrey(event.currentTarget.checked)} /> Серый заказ</label>}
 
       <section class="owner-create-block" aria-labelledby="create-vehicle">
         <h2 id="create-vehicle"><Car size={19} aria-hidden="true" /> Автомобиль</h2>
@@ -229,14 +266,14 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
           <div class="owner-create-grid">
             <label>VIN<input value={vin} autoComplete="off" maxLength={40} onInput={event => setVin(event.currentTarget.value)} /></label>
             <label>Цвет<input value={colour} maxLength={80} onInput={event => setColour(event.currentTarget.value)} /></label>
-            <label>Приоритет<select value={priority} onChange={event => setPriority(event.currentTarget.value)}>
+            <label>Приоритет<select value={priority} onInput={event => setPriority(event.currentTarget.value)}>
               <option value="normal">Обычный</option><option value="high">Высокий</option><option value="urgent">Срочный</option>
             </select></label>
           </div>
           <label>Указания для команды<textarea rows={3} maxLength={4000} value={instructions}
             onInput={event => setInstructions(event.currentTarget.value)} /></label>
         </details>
-        <label>Источник заказа<select value={intakeSource} onChange={event => {
+        <label>Источник заказа<select value={intakeSource} onInput={event => {
           setIntakeSource(event.currentTarget.value === 'manager' ? 'manager' : 'owner');
           setDirty(true);
         }}>
@@ -247,13 +284,13 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
       <section class="owner-create-block" aria-labelledby="create-customer">
         <h2 id="create-customer"><UserRound size={19} aria-hidden="true" /> Заказчик</h2>
         {directoryError && <p role="alert">Справочник недоступен. <button class="button" type="button" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>}
-        <label>Профиль заказчика<select value={customer} disabled={!directory} onChange={event => setCustomer(event.currentTarget.value)}>
+        <label>Профиль заказчика<select value={customer} disabled={!directory} onInput={event => setCustomer(event.currentTarget.value)}>
           <option value="">{directory ? 'Выберите заказчика' : 'Загружаем справочник…'}</option>
           <option value="new">Добавить заказчика</option>
           {directory?.map(entry => <option key={entry.id} value={entry.id}>{entry.profile.name}</option>)}
         </select></label>
         {customer === 'new' && <div class="owner-create-grid">
-          <label>Тип заказчика<select value={customerKind} onChange={event => setCustomerKind(event.currentTarget.value as typeof customerKind)}>
+          <label>Тип заказчика<select value={customerKind} onInput={event => setCustomerKind(event.currentTarget.value as typeof customerKind)}>
             <option value="person">Физическое лицо</option><option value="company">Организация</option>
           </select></label>
           <label>{customerKind === 'person' ? 'ФИО' : 'Название организации'}<input value={name} required maxLength={240}
@@ -265,11 +302,11 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
         <h2 id="create-services"><ClipboardList size={19} aria-hidden="true" /> Работы</h2>
         <details class="owner-create-details" open={catalogue.length > 0 || undefined}>
           <summary>Работы из прайса <ChevronDown size={16} aria-hidden="true" /></summary>
-          <label>Группа автомобиля<select value={group} disabled={catalogue.some(line => line.locked)} onChange={event => setGroup(event.currentTarget.value)}>
+          <label>Группа автомобиля<select value={group} disabled={catalogue.some(line => line.locked)} onInput={event => setGroup(event.currentTarget.value)}>
             <option value="">{selectedModel ? 'Уточните группу' : 'Выберите группу'}</option>
             {VEHICLE_GROUPS.map(item => <option key={item.code} value={item.code}>{vehicleGroupLabel(item)}</option>)}
           </select></label>
-          <label>Добавить работу из прайса<select value="" disabled={!group} onChange={event => {
+          <label>Добавить работу из прайса<select value="" disabled={!group} onInput={event => {
             const code = event.currentTarget.value;
             if (code) setLines(current => [...current.filter(line => !sameWorkOrHoodVariant(code, line.code)), newLine(code)]);
             event.currentTarget.value = '';
@@ -289,7 +326,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
                 onInput={event => changeLine(line.id, { price: event.currentTarget.value })} /></label>
             </div>}
             {line.code === 'W19' && <label>Тонировка<select required disabled={line.locked} value={line.tint}
-              onChange={event => changeLine(line.id, { tint: event.currentTarget.value })}>
+              onInput={event => changeLine(line.id, { tint: event.currentTarget.value })}>
               <option value="">Выберите процент</option><option value="5">5%</option><option value="15">15%</option>
             </select></label>}
           </div>
@@ -319,7 +356,7 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
           onClick={() => void data.staff.refresh(true)}>Повторить</button></p>}
         {!staff.data && !staff.failed && <p role="status">Загружаем механиков…</p>}
         <div class="owner-create-crew">{staff.data?.map(person => <label key={person.id}>
-          <input type="checkbox" checked={crew.includes(person.id)} onChange={event => {
+          <input type="checkbox" checked={crew.includes(person.id)} onInput={event => {
             const checked = event.currentTarget.checked;
             setCrew(current => checked ? [...current, person.id] : current.filter(id => id !== person.id));
           }} />
@@ -327,14 +364,15 @@ export function OwnerOrderCreate({ client, navigate, initialMode = 'standard', s
         </label>)}</div>
       </section>
     </fieldset>
-    {error && <p class="notice" role="alert">{error}</p>}
+    {error && <p class="notice" role="alert">{error} {conflict && <button class="button" type="button" disabled={pending}
+      onClick={() => void reload()}>Загрузить сохранённую версию</button>}</p>}
     <footer class="owner-create-footer">
       <div><small>К оплате клиентом</small>
         <strong>{agreedTotal === null || charge === null ? 'Не определена' : money(agreedTotal + charge)}</strong>
         {agreedTotal !== null && charge !== null && <small>{grey ? 'Без надбавки' : 'В том числе надбавка 20% · ' + money(charge)}</small>}
       </div>
       <button type="button" class="button" disabled={pending} onClick={close}>Отмена</button>
-      <button type="submit" class="button button-primary" disabled={pending || !directory}>
+      <button type="submit" class="button button-primary" disabled={pending || conflict || !directory}>
         {pending ? 'Сохраняем…' : draft ? 'Сохранить черновик' : 'Сохранить заказ'}
       </button>
     </footer>

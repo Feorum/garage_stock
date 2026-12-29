@@ -22,7 +22,8 @@ def main():
     customers = []
 
     def transport(method, params):
-        lists = {'garage_list_orders': orders, 'garage_staff': [{'id': mechanic, 'name': 'Механик Тестов'}]}
+        lists = {'garage_list_orders': orders, 'garage_staff': [{'id': mechanic, 'name': 'Механик Тестов'}],
+                 'garage_owner_preferences': {}, 'garage_owner_order_note': {'note': '', 'version': 0}}
         answer = lists.get(method, [])
         if method == 'garage_owner_creation_ready':
             answer = True
@@ -35,12 +36,27 @@ def main():
             saved = params['p_visit']
             if saved.get('new_customer'):
                 customers.append({'id': saved['customer_id'], 'version': 1, 'profile': saved['new_customer']})
-            oid = str(uuid4())
+            oid = params['p_order_id'] or str(uuid4())
+            tasks = [{'id': service.get('id') or str(uuid4()), 'work_code': service.get('code', 'OWNER_WORK'),
+                      'work_name': service.get('name', 'Тонировка задней полусферы'),
+                      'options': service.get('options', {}), 'status': 'pending', 'version': 1}
+                     for service in saved['services']]
+            previous = next((order for order in orders if order['id'] == oid), None)
+            if previous:
+                assert previous['version'] == params['p_version']
+                orders.remove(previous)
+            old_creation = previous['owner_creation'] if previous else {}
             orders.append({'id': oid, 'vehicle': saved['vehicle'], 'status': 'published', 'source': 'owner',
-                           'version': 1, 'vehicle_group_code': saved['vehicle_group_code'] or 'UNLISTED',
-                           'tasks': [], 'created_at': '2026-12-27T09:00:00Z',
+                           'version': params['p_version'] + 1, 'planned_date': saved['planned_date'],
+                           'vehicle_group_code': saved['vehicle_group_code'] or 'UNLISTED',
+                           'tasks': tasks, 'created_at': '2026-12-27T09:00:00Z',
                            'owner_creation': {'mode': saved['mode'], 'customer_id': saved['customer_id'],
-                                              'crew': saved['crew'], 'released': True,
+                                              'intake_source': saved['intake_source'], 'crew': saved['crew'],
+                                              'draft_prices': {task['id']: service['price'] for task, service
+                                                               in zip(tasks, saved['services']) if 'price' in service},
+                                              'draft_total': saved.get('agreed_total', old_creation.get('draft_total')),
+                                              'commercial_version': int('agreed_total' in saved) + old_creation.get('commercial_version', 0),
+                                              'released': bool(tasks and saved['crew']),
                                               'documents_enabled': saved['mode'] != 'grey'}})
             answer = {'order_id': oid}
         if method == 'garage_set_owner_visit_documents':
@@ -86,24 +102,46 @@ def main():
                                                        {'name': 'Накладка', 'price': 12000}]
             assert sent[0]['p_visit']['crew'] == [mechanic]
             assert 'due_date' not in sent[0]['p_visit']
+            expect(page.get_by_role('region', name='Состав заказа')).to_contain_text('Накладка')
+            page.get_by_role('button', name='Изменить заказ', exact=True).click()
+            edit = page.get_by_role('form', name='Изменить заказ')
+            expect(edit.get_by_label('Плановая дата')).to_have_value('2026-12-29')
+            expect(edit.get_by_label('Цена, BYN · Работа 2')).to_have_value('120,00')
+            edit.get_by_role('button', name='Отмена', exact=True).click()
 
-            page.goto(base + '/index.html#orders/new')
+            page.set_viewport_size({'width': 1440, 'height': 940})
+            page.goto(base + '/index.html#orders')
+            page.get_by_role('link', name='Новый заказ', exact=True).click()
             form.get_by_role('combobox', name='Автомобиль', exact=True).fill('Тестовый серый')
             form.get_by_label('Тип заказа').select_option('custom')
             expect(form.get_by_role('combobox', name='Автомобиль', exact=True)).to_have_value('Тестовый серый')
-            form.get_by_label('Серый заказ').check()
             form.get_by_label('Профиль заказчика').select_option('new')
             form.get_by_label('Тип заказчика').select_option('company')
             form.get_by_label('Название организации').fill('Учебная организация')
-            form.get_by_label('Механик Тестов').check()
             form.get_by_role('button', name='Добавить свою работу').click()
             form.get_by_label('Название работы 1').fill('Полировка')
             form.get_by_label('Цена, BYN · Работа 1').fill('100,00')
-            expect(form.get_by_text('100,00', exact=False)).to_be_visible()
-            form.get_by_role('button', name='Сохранить заказ').click()
+            form.get_by_text('Согласованная сумма', exact=True).click()
+            form.get_by_label('Сумма за заказ, BYN').fill('200,00')
+            expect(form.locator('footer')).to_contain_text('240,00 BYN')
+            expect(form.locator('footer')).to_contain_text('40,00 BYN')
+            form.get_by_role('button', name='Сохранить черновик').click()
+            expect(page.get_by_role('heading', name='Тестовый серый', exact=True)).to_be_visible()
+            assert sent[1]['p_visit']['mode'] == 'custom'
+            assert sent[1]['p_visit']['agreed_total'] == 20000
+            expect(page.get_by_text('Черновик', exact=True).first).to_be_visible()
+            page.get_by_role('button', name='Изменить заказ', exact=True).click()
+            expect(edit.get_by_label('Сумма за заказ, BYN')).to_have_value('200,00')
+            edit.get_by_label('Серый заказ').check()
+            expect(edit.locator('footer')).to_contain_text('200,00 BYN')
+            expect(edit.locator('footer')).to_contain_text('Без надбавки')
+            edit.get_by_label('Механик Тестов').check()
+            edit.get_by_role('button', name='Сохранить заказ').click()
             expect(page.get_by_role('heading', name='Тестовый серый', exact=True)).to_be_visible()
             expect(page.get_by_role('region', name='Заказчик')).to_contain_text('Учебная организация')
-            assert sent[1]['p_visit']['mode'] == 'grey'
+            assert sent[2]['p_order_id'] is not None
+            assert sent[2]['p_visit']['mode'] == 'grey'
+            assert sent[2]['p_visit']['crew'] == [mechanic]
             expect(page.get_by_role('button', name='Документы', exact=True)).to_have_count(0)
             page.get_by_role('button', name='Включить документы').click()
             page.get_by_role('button', name='Документы', exact=True).click()
@@ -113,7 +151,7 @@ def main():
             assert not live, live
             context.close()
             browser.close()
-        print('Passed: mixed standard and grey owner creation through the production routes')
+        print('Passed: mobile standard creation and desktop custom draft, grey release, and linked documents')
     finally:
         server.shutdown()
         server.server_close()

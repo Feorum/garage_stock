@@ -9,8 +9,12 @@ begin
 end $$;
 revoke all on function garage_board.require_owned_visit(uuid) from public,anon,authenticated,service_role;
 
+-- The public RPCs reach these readers through ownership-checked definer functions.
+revoke all on function garage_pay.quote(text,jsonb,uuid),garage_pay.order_financials(uuid),
+  garage_results.read_order(uuid,boolean) from public,anon,authenticated,service_role;
+
 create or replace function garage_pay.commercial_quote(p_vehicle_group_code text,p_tasks jsonb,p_order_id uuid)
-returns jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog set timezone='Europe/Minsk' as $$
 declare original jsonb; agreed bigint;
 begin
   perform garage_board.require_owned_visit(p_order_id);
@@ -58,6 +62,104 @@ end $$;
 revoke all on function garage_pay.save_task_pricing(uuid,integer,bigint,text,uuid) from public,anon,authenticated,service_role;
 grant execute on function garage_pay.save_task_pricing(uuid,integer,bigint,text,uuid) to authenticated;
 
+create or replace function garage_pay.worklist() returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+  if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
+  return (
+    select coalesce(jsonb_agg(jsonb_build_object('task_id',i.task_id,'order_id',o.id,'order_number','',
+      'vehicle',o.vehicle,'work_name',c.work_name,'options',t.options,'completed_at',c.completed_at)
+      || garage_pay.price_fields(i.task_id,(f.net_amount*100)::bigint,f.vat_rate)
+      || garage_pay.payout(i.task_id,(f.net_amount*100)::bigint)
+      order by c.completed_at desc,i.task_id),'[]'::jsonb)
+    from garage_pay.items i join public.garage_task_completions c on c.task_id=i.task_id
+    join public.garage_orders o on o.id=c.order_id join public.garage_order_tasks t on t.id=i.task_id and t.status='completed'
+    left join public.garage_task_financials f on f.task_id=i.task_id
+    where not exists(select from garage_board.owner_visits v where v.order_id=o.id and v.owner_id<>auth.uid())
+  );
+end $$;
+
+alter function garage_pay.history(uuid) rename to pay_history_before_owner_creation;
+revoke all on function garage_pay.pay_history_before_owner_creation(uuid) from public,anon,authenticated,service_role;
+create function garage_pay.history(p_task_id uuid) returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+  perform garage_board.require_owned_visit((select order_id from public.garage_order_tasks where id=p_task_id));
+  return garage_pay.pay_history_before_owner_creation(p_task_id);
+end $$;
+revoke all on function garage_pay.history(uuid) from public,anon,authenticated,service_role;
+grant execute on function garage_pay.history(uuid) to authenticated;
+
+create function garage_pay.guard_task_pay_revision() returns trigger
+language plpgsql set search_path=pg_catalog as $$
+begin
+  perform garage_board.require_owned_visit((select order_id from public.garage_order_tasks where id=new.task_id));
+  return new;
+end $$;
+revoke all on function garage_pay.guard_task_pay_revision() from public,anon,authenticated,service_role;
+create trigger owner_visit_task_pay_access before insert on garage_pay.revisions
+for each row execute function garage_pay.guard_task_pay_revision();
+
+alter function garage_pay.order_film(uuid) rename to order_film_before_owner_creation;
+revoke all on function garage_pay.order_film_before_owner_creation(uuid) from public,anon,authenticated,service_role;
+create function garage_pay.order_film(p_order_id uuid) returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+  perform garage_board.require_owned_visit(p_order_id);
+  return garage_pay.order_film_before_owner_creation(p_order_id);
+end $$;
+revoke all on function garage_pay.order_film(uuid) from public,anon,authenticated,service_role;
+grant execute on function garage_pay.order_film(uuid) to authenticated;
+
+alter function garage_pay.save_order_film(uuid,integer,text,text,bigint,jsonb,uuid) rename to save_film_before_owner_creation;
+revoke all on function garage_pay.save_film_before_owner_creation(uuid,integer,text,text,bigint,jsonb,uuid)
+  from public,anon,authenticated,service_role;
+create function garage_pay.save_order_film(p_order_id uuid,p_expected_version integer,p_price_token text,
+    p_mode text,p_amount_kopeks bigint,p_works jsonb,p_request_id uuid) returns jsonb
+language plpgsql security definer set search_path=pg_catalog as $$
+begin
+  perform garage_board.require_owned_visit(p_order_id);
+  return garage_pay.save_film_before_owner_creation(p_order_id,p_expected_version,p_price_token,
+    p_mode,p_amount_kopeks,p_works,p_request_id);
+end $$;
+revoke all on function garage_pay.save_order_film(uuid,integer,text,text,bigint,jsonb,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function garage_pay.save_order_film(uuid,integer,text,text,bigint,jsonb,uuid) to authenticated;
+
+alter function garage_pay.read_film_file(bigint,integer) rename to film_file_before_owner_creation;
+revoke all on function garage_pay.film_file_before_owner_creation(bigint,integer) from public,anon,authenticated,service_role;
+create function garage_pay.read_film_file(p_offset bigint,p_length integer) returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+declare size bigint; chunk bytea;
+begin
+  if not public.garage_is_owner() then raise exception using errcode='42501',message='Owner access required.'; end if;
+  if not exists(select from garage_pay.film_revisions r join garage_board.owner_visits v using(order_id)
+      where v.owner_id<>auth.uid()) then
+    return garage_pay.film_file_before_owner_creation(p_offset,p_length);
+  end if;
+  if p_offset is null or p_offset<0 or p_length is null or p_length not between 1 and 262144 then
+    raise exception using errcode='22023',message='Invalid film file range.';
+  end if;
+  -- Keep the byte offsets contiguous for the records this owner may export.
+  with visible as (
+    select r.byte_start,r.byte_end-r.byte_start as length,
+      sum(r.byte_end-r.byte_start) over(order by r.byte_start)::bigint as end_offset
+    from garage_pay.film_revisions r left join garage_board.owner_visits v using(order_id)
+    where v.owner_id is null or v.owner_id=auth.uid()
+  ), offsets as (
+    select byte_start,end_offset-length as start_offset,end_offset from visible
+  )
+  select coalesce(max(o.end_offset),0),string_agg(substring(r.bytes
+    from greatest(p_offset-o.start_offset+1,1)::integer
+    for (least(o.end_offset,p_offset::numeric+p_length)-greatest(o.start_offset,p_offset))::integer),''::bytea order by o.byte_start)
+  into size,chunk from offsets o left join garage_pay.film_revisions r
+    on r.byte_start=o.byte_start and o.end_offset>p_offset and o.start_offset<p_offset::numeric+p_length;
+  if p_offset>size then raise exception using errcode='22023',message='Invalid film file range.'; end if;
+  return jsonb_build_object('size',size,'data',encode(coalesce(chunk,''::bytea),'base64'));
+end $$;
+revoke all on function garage_pay.read_film_file(bigint,integer) from public,anon,authenticated,service_role;
+grant execute on function garage_pay.read_film_file(bigint,integer) to authenticated;
+
 alter function garage_board.permanently_delete_order(uuid,boolean,integer,uuid) rename to delete_before_owner_creation;
 revoke all on function garage_board.delete_before_owner_creation(uuid,boolean,integer,uuid)
   from public,anon,authenticated,service_role;
@@ -103,6 +205,9 @@ begin
   if visit.order_id is null or original is null then return original; end if;
   net:=(original->>'effective_total_kopeks')::bigint;
   agreed:=(original#>>'{commercial,agreed_total_kopeks}')::bigint;
+  if not visit.released and agreed is null and original->'tasks'='[]'::jsonb then
+    return original||jsonb_build_object('effective_total_kopeks',null,'effective_tax_kopeks',null,'effective_gross_kopeks',null);
+  end if;
   with prices as (
     select item,pos,(item->>'effective_kopeks')::bigint as amount
     from jsonb_array_elements(original->'tasks') with ordinality t(item,pos)
@@ -531,6 +636,16 @@ begin
     sum((item->>'kopeks')::bigint) filter(where item->>'kind'='cost')
     into contractors,costs from jsonb_array_elements(garage_board.named_visit_amounts(p_order_id,visit.named_amounts,true)) item;
   labor:=(data#>>'{reference,labor_kopeks}')::bigint;
+  if labor is null and exists(select from public.garage_orders where id=p_order_id and status='closed') then
+    -- For new visits, fixed accruals can be final even when a service price is unknown.
+    select (r.result->>'total_kopeks')::bigint into labor
+    from (select result from garage_payroll.revisions where order_id=p_order_id order by version desc limit 1) r
+    where r.result->'closed'='true' and r.result->'people'<>'[]' and not exists (
+      select from public.garage_order_tasks t where t.order_id=p_order_id and t.status<>'cancelled'
+        and t.work_code not in ('OPS_PREP','OPS_HEAT') and (t.status<>'completed' or not exists (
+          select from jsonb_array_elements(r.result->'lines') l where l->>'task_id'=t.id::text
+            and (l->'people'<>'[]' or l->'manual_shares'<>'null'))));
+  end if;
   data:=jsonb_set(data,'{reference}',data->'reference'||jsonb_build_object(
     'labor_kopeks',labor+coalesce(contractors,0),'other_kopeks',costs,'named_contractor_kopeks',contractors));
   if data#>>'{reference,issued_act}'='false' and exists(select from public.garage_orders where id=p_order_id and deleted_at is null) then
@@ -583,6 +698,11 @@ end $$;
 revoke all on function public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.garage_report_detail(date,text,uuid,boolean,timestamptz,uuid,text) to authenticated;
+
+create function public.garage_owner_creation_ready() returns boolean
+language sql stable security definer set search_path=pg_catalog as $$ select public.garage_is_owner() $$;
+revoke all on function public.garage_owner_creation_ready() from public,anon,authenticated,service_role;
+grant execute on function public.garage_owner_creation_ready() to authenticated;
 
 insert into public.garage_schema_migrations(version) values('20261227110200');
 notify pgrst,'reload schema';

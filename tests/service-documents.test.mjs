@@ -303,6 +303,24 @@ test('new customer documents show the agreed charge as part of the price', async
   assert.doesNotMatch((await contents(data('invoice', person, greyQuote))).text, /надбавка/);
 });
 
+test('completed work documents retain a known charge while a planned service is unpriced', async () => {
+  const partial = standardOrder({ ...order, status: 'published', owner_creation: { customer_id: 'linked-customer' },
+    tasks: [services[0], { ...services[1], status: 'pending' }] },
+  { effective_gross_kopeks: null, effective_tax_kopeks: null, tasks: [
+    { task_id: 'a', effective_kopeks: 10000, effective_tax_kopeks: 2000, effective_gross_kopeks: 12000 },
+    { task_id: 'b', effective_kopeks: null, effective_tax_kopeks: null, effective_gross_kopeks: null },
+  ] });
+  const invoiceInput = data('invoice', person, partial);
+  approve(invoiceInput);
+  const invoice = await contents(invoiceInput);
+  assert.match(invoice.text, /ИТОГО: 120,00/);
+  assert.match(invoice.text, /надбавка 20,00 BYN/);
+  const sheetInput = data('workOrder', person, partial);
+  approve(sheetInput);
+  const sheet = await contents(sheetInput);
+  assert.match(sheet.xml, /включая надбавку 20,00 BYN/);
+});
+
 test('confirmation binds the current amount, quantity, order of rows, and added/removed work', async () => {
   const x = data('invoice');
   const change = () => reconciliation(source, x.draft, calculate(x.draft));
