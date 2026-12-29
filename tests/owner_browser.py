@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from time import sleep
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -76,3 +77,73 @@ def exercise_owner_order(db, directory, chromium, owner, first, second):
         server.shutdown()
         server.server_close()
     print('Passed private team creation, consecutive Owner edits, omission provenance and Minsk wall time.')
+
+
+def exercise_order_creation(db, directory, chromium, owner, member, outsider):
+    spec = spec_from_file_location('garage_owner_creation_smoke', Path(__file__).with_name('browser-smoke.py'))
+    smoke = module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    assert db.rpc(owner, 'garage_owner_creation_ready') is True
+    server, base = smoke.serve(directory.resolve())
+    vehicle = 'Тестовый серый заказ после обновления'
+    customer = 'Тестов Тест Тестович'
+
+    try:
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=chromium, args=['--no-sandbox']) as browser:
+            context, page, errors, requests = smoke.new_page(browser, {
+                'userId': owner, 'profile': {'id': owner, 'name': 'Test Owner', 'role': 'admin', 'active': True}
+            }, {'width': 390, 'height': 844})
+            page.expose_function('__garageRpcFixture', lambda method, params: db.transport(owner, method, params))
+            page.goto(base + '/index.html#orders')
+            page.get_by_role('link', name='Новый заказ', exact=True).click()
+            form = page.get_by_role('form', name='Новый заказ')
+            form.get_by_role('combobox', name='Автомобиль', exact=True).fill(vehicle)
+            form.get_by_label('Тип заказа').select_option('custom')
+            form.get_by_label('Профиль заказчика').select_option('new')
+            form.get_by_label('ФИО').fill(customer)
+            form.get_by_role('button', name='Добавить свою работу').click()
+            form.get_by_label('Название работы 1').fill('Учебная услуга')
+            form.get_by_label('Цена, BYN · Работа 1').fill('200,00')
+            expect(form.locator('footer')).to_contain_text('240,00 BYN')
+            form.get_by_role('button', name='Сохранить черновик').click()
+            expect(page.get_by_role('heading', name=vehicle, exact=True)).to_be_visible()
+            visit = next(order for order in db.rpc(owner, 'garage_list_orders') if order['vehicle'] == vehicle)
+            oid = visit['id']
+            assert not visit['owner_creation']['released']
+            assert all(row['id'] != oid for row in db.rpc(member, 'garage_list_orders'))
+
+            page.get_by_role('button', name='Изменить заказ', exact=True).click()
+            edit = page.get_by_role('form', name='Изменить заказ')
+            edit.get_by_label('Серый заказ').check()
+            expect(edit.locator('footer')).to_contain_text('200,00 BYN')
+            edit.get_by_role('checkbox', name='Андрей', exact=True).check()
+            edit.get_by_role('button', name='Сохранить заказ').click()
+            expect(page.get_by_role('heading', name=vehicle, exact=True)).to_be_visible()
+            expect(page.get_by_role('button', name='Документы', exact=True)).to_have_count(0)
+            page.get_by_role('button', name='Включить документы').click()
+            page.get_by_role('button', name='Документы', exact=True).click()
+            expect(page.get_by_role('region', name='Документ для клиента')).to_contain_text(customer)
+            assert db.rpc(owner, 'garage_order_financials', p_order_id=oid)['effective_gross_kopeks'] == 20000
+            assert any(row['id'] == oid for row in db.rpc(member, 'garage_list_orders'))
+            assert all(row['id'] != oid for row in db.rpc(outsider, 'garage_list_orders'))
+
+            task_id = visit['tasks'][0]['id']
+            db.rpc(owner, 'garage_save_task_pricing', p_task_id=task_id, p_expected_version=0,
+                   p_override_kopeks=0, p_private_comment='', p_request_id=str(uuid4()))
+            page.goto(base + '/index.html#orders/' + oid)
+            page.get_by_role('button', name='Изменить заказ', exact=True).click()
+            expect(edit.get_by_label('Цена, BYN · Работа 1')).to_have_value('0,00')
+            expect(edit.locator('footer').locator('strong')).to_have_text('0,00 BYN')
+            edit.get_by_text('Дополнительно', exact=True).click()
+            edit.get_by_label('Цвет', exact=True).fill('Белый')
+            edit.get_by_role('button', name='Сохранить заказ').click()
+            expect(page.get_by_role('heading', name=vehicle, exact=True)).to_be_visible()
+            saved = next(order for order in db.rpc(owner, 'garage_list_orders') if order['id'] == oid)
+            assert saved['colour'] == 'Белый' and [row['id'] for row in saved['tasks']] == [task_id]
+            assert db.rpc(owner, 'garage_order_financials', p_order_id=oid)['effective_gross_kopeks'] == 0
+            assert not errors and not requests, (errors, requests)
+            context.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+    print('Passed post-upgrade owner creation, Grey release, crew isolation, linked documents and saved zero price.')

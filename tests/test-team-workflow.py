@@ -23,6 +23,8 @@ GRANTS = (ROOT / 'tests/team-grants.sql').read_text()
 RPC = {
     'garage_alfort_mirror','garage_alfort_cutover_audit','garage_apply_alfort_cutover','garage_rollback_alfort_cutover',
     'garage_list_orders', 'garage_manager_intakes', 'garage_staff',
+    'garage_owner_creation_ready', 'garage_save_owner_visit', 'garage_set_owner_visit_documents',
+    'garage_owner_visit_distribution',
     'garage_owner_preferences', 'garage_save_owner_preference', 'garage_sheet_pull_sources',
     'garage_ledger_imports', 'garage_ledger_sheet', 'garage_ledger_context',
     'garage_create_order', 'garage_edit_order', 'garage_task_action', 'garage_team_action', 'garage_save_team_order', 'garage_vehicle_action',
@@ -45,6 +47,7 @@ RPC = {
 }
 PARAM_TYPES = {
     'p_checked':'boolean', 'p_stage':'text', 'p_start':'date', 'p_layout':'text',
+    'p_visit':'jsonb', 'p_version':'integer', 'p_enabled':'boolean',
     'p_source_id':'uuid', 'p_fingerprint':'text',
     'p_order_id': 'uuid', 'p_order_ids': 'uuid[]', 'p_id': 'uuid', 'p_task_id': 'uuid', 'p_request_id': 'uuid',
     'p_mechanic_id': 'uuid', 'p_replacement_id': 'uuid', 'p_assignee': 'uuid',
@@ -193,6 +196,9 @@ class Database:
             match = re.search(r'ERROR:\s+([0-9A-Z]{5}): (.*)', error.stderr)
             if not match:
                 raise
+            # Before the creation migrations, PostgREST reports the missing RPC in its schema cache.
+            if method == 'garage_owner_creation_ready' and match.group(1) == '42883':
+                return {'data': None, 'status': 404, 'error': {'code': 'PGRST202', 'message': match.group(2)}}
             detail = re.search(r'DETAIL:\s+(\{.*\})', error.stderr)
             return {'data': None, 'status': 500 if match.group(1) == '40001' else 400,
                     'error': {'code': match.group(1), 'message': match.group(2),
@@ -656,7 +662,7 @@ if __name__ == '__main__':
             check_review_race(database)
             if not args.sql_only:
                 from team_browser import exercise_browser
-                from owner_browser import exercise_owner_order
+                from owner_browser import exercise_owner_order, exercise_order_creation
                 from custom_order_browser import exercise_custom_order
                 from price_browser import exercise_owner_pricing
                 from order_pay_browser import exercise_order_pay
@@ -675,6 +681,9 @@ if __name__ == '__main__':
             snapshots = retained()
             for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
                 if migration.name >= boundary:
+                    if migration.name.startswith('20261227110000_') and not args.sql_only:
+                        # Exercise the legacy custom editor before the new creation capability is installed.
+                        exercise_custom_order(database, args.directory, args.chromium, OWNER)
                     if migration.name.startswith('20261207181430_'):
                         closed_id = order(database, OWNER, 'Повторная сверка работ и ставки')['id']
                         open_id = order(database, OWNER, 'Конкурентный расчёт выплат')['id']
@@ -710,12 +719,13 @@ if __name__ == '__main__':
                           'alfort-direct.sql','act-payments.sql','alfort-receipts.sql','order-results.sql','personal-statement.sql','cash-movements.sql',
                           'workbook-export.sql','mechanic-payroll-formula.sql',
                           'mechanic-read-views.sql','order-comments.sql','wrapping-marks.sql','mechanic-week.sql',
-                          'owner-journal-writes.sql','owner-reporting.sql', 'document-profiles.sql', 'document-editor.sql'):
+                          'owner-journal-writes.sql','owner-reporting.sql', 'document-profiles.sql', 'document-editor.sql',
+                          'owner-order-creation.sql'):
                 database.sql((ROOT / 'tests' / suite).read_text())
             from owner_journal_races import exercise_journal_races
             exercise_journal_races(database, OWNER, A, B)
             if not args.sql_only:
-                exercise_custom_order(database, args.directory, args.chromium, OWNER)
+                exercise_order_creation(database, args.directory, args.chromium, OWNER, A, C)
             from alfort_roundtrip import exercise_roundtrip
             exercise_roundtrip(database, None if args.sql_only else args.directory, args.chromium)
             if not args.sql_only:

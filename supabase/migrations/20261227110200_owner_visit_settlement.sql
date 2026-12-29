@@ -172,6 +172,19 @@ end $$;
 revoke all on function garage_board.permanently_delete_order(uuid,boolean,integer,uuid) from public,anon,authenticated,service_role;
 grant execute on function garage_board.permanently_delete_order(uuid,boolean,integer,uuid) to authenticated;
 
+create or replace function garage_photos.can_remove_order_photo(p_name text) returns boolean
+language sql stable security definer set search_path=pg_catalog as $$
+  select public.garage_is_owner() and (
+    exists(select from garage_board.order_photo_cleanup q
+      left join garage_board.owner_visits v on v.order_id=q.order_id
+      where not q.custom and q.order_id::text=split_part(p_name,'/',1)
+        and (v.order_id is null or v.owner_id=auth.uid()))
+    or (split_part(p_name,'/',1)='custom' and exists(
+      select from garage_board.order_photo_cleanup q join garage_custom.orders o on o.id=q.order_id
+      where q.custom and q.order_id::text=split_part(p_name,'/',2) and o.owner_id=auth.uid()))
+  )
+$$;
+
 create function garage_board.guard_owner_visit_changes() returns trigger
 language plpgsql set search_path=pg_catalog as $$
 begin

@@ -1,4 +1,5 @@
 """Verify photo Storage policies against real order access in disposable PostgreSQL."""
+import json
 from pathlib import Path
 from runpy import run_path
 from subprocess import CalledProcessError
@@ -33,6 +34,11 @@ def denied(call):
 
 def visible(db, subject, order_id):
     return actor(db, subject, "select count(*) from storage.objects where name like :'id' || '/%';", id=order_id)
+
+
+def remove(db, subject, photo):
+    return actor(db, subject, "delete from storage.objects where bucket_id='garage-order-photos' "
+                 "and name=:'photo' returning name;", photo=photo)
 
 
 def run(db):
@@ -101,8 +107,39 @@ def run(db):
     assert visible(db, OWNER, folder) == '1'
     denied(lambda: insert(db, OWNER, folder + '/' + str(uuid4()) + '.jpg'))
 
+    for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
+        if migration.name > MIGRATION:
+            db.sql(migration.read_text())
+    owner_visit = dict(mode='grey', intake_source='owner', vehicle='Фото серого заказа', crew=[A],
+                       customer_id=str(uuid4()), services=[dict(name='Учебная услуга', price=1000)],
+                       new_customer=dict(kind='person', name='Тестов Тест Тестович', address='', signature='',
+                                         unp='', postal='', representative='', basis=''))
+    owner_visit_id = actor(db, OWNER,
+                           "select garage_save_owner_visit(null,0,:'visit'::jsonb,gen_random_uuid())->>'order_id';",
+                           visit=json.dumps(owner_visit))
+    owner_visit_version = next(o['version'] for o in db.rpc(OWNER, 'garage_list_orders') if o['id'] == owner_visit_id)
+    photo = owner_visit_id + '/' + str(uuid4()) + '.jpg'
+    insert(db, OWNER, photo)
+    assert visible(db, C, owner_visit_id) == '0'
+
+    request = str(uuid4())
+    cleanup = db.rpc(OWNER, 'garage_permanently_delete_order', p_order_id=owner_visit_id, p_custom=False,
+                     p_expected_version=owner_visit_version, p_request_id=request)
+    assert cleanup['photo_paths'] == [photo]
+    assert visible(db, C, owner_visit_id) == '0', 'Another owner read a private visit photo during cleanup'
+    assert remove(db, C, photo) == '', 'Another owner removed a private visit photo during cleanup'
+    assert visible(db, OWNER, owner_visit_id) == '1' and remove(db, OWNER, photo) == photo
+    assert db.rpc(OWNER, 'garage_permanently_delete_order', p_order_id=owner_visit_id, p_custom=False,
+                  p_expected_version=owner_visit_version, p_request_id=request) == {'order_id': owner_visit_id}
+
+    legacy_version = current()['version']
+    cleanup = db.rpc(OWNER, 'garage_permanently_delete_order', p_order_id=first, p_custom=False,
+                     p_expected_version=legacy_version, p_request_id=str(uuid4()))
+    assert path in cleanup['photo_paths']
+    assert visible(db, C, first) == '3' and remove(db, C, path) == path
+
 
 if __name__ == '__main__':
     with workflow['Database']() as database:
         run(database)
-    print('Passed per-order photo Storage access, repeated visits, review upload and read-only closure.')
+    print('Passed photo Storage access, review upload, read-only closure and owner visit cleanup.')
