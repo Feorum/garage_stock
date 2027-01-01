@@ -447,6 +447,7 @@ def exercise_directory_database(db, directory, chromium, owner):
     from playwright.sync_api import sync_playwright
     fixtures = runpy.run_path(str(Path(__file__).with_name('browser-owner-editing.py')))
     smoke = fixtures['smoke']
+    existing_clients = {row['id']: row for row in db.rpc(owner, 'garage_document_directory')['clients']}
     db.sql("""
         insert into public.garage_orders(id,vehicle,vehicle_group_code,source,status,created_by)
           values('aaaaaaaa-aaaa-4aaa-8aaa-000000000080','Document fixture','VG02','owner','published',:'owner');
@@ -461,11 +462,14 @@ def exercise_directory_database(db, directory, chromium, owner):
                                        directory_rpc=lambda method, args: db.transport(owner, method, args))
             browser.close()
         saved = db.rpc(owner, 'garage_document_directory')
-        assert len(saved['clients']) == 1
-        assert saved['clients'][0]['profile']['postal'] == 'Ящик 15'
+        clients = {row['id']: row for row in saved['clients']}
+        assert {client_id: clients.get(client_id) for client_id in existing_clients} == existing_clients
+        created_clients = [row for client_id, row in clients.items() if client_id not in existing_clients]
+        assert len(created_clients) == 1
+        assert created_clients[0]['profile']['postal'] == 'Ящик 15'
         assert saved['workshop']['details']['account'] == 'NEW-WORKSHOP-ACCOUNT'
         assert not any(token in json.dumps(saved) for token in PERSONAL)
-        exercise_locked_draft(db, owner, saved['clients'][0]['id'])
+        exercise_locked_draft(db, owner, created_clients[0]['id'])
         print('Passed owner order downloads and private document directory against PostgreSQL.')
     finally:
         server.shutdown()
