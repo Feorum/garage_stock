@@ -237,7 +237,9 @@ function ResultEditor({ client, order, terms, refreshTerms, afterSave, savingCha
                 {reference.issued_act ? 'Зафиксированная сумма акта' : 'Цена клиента в заказе'} · {money(reference.revenue_kopeks)}.
               </li>}
               {reference?.issued_act && reference.revenue_kopeks == null && <li>Историческая сумма акта неизвестна.</li>}
-              {reference?.labor_kopeks != null && <li>Сохранённые начисления по работам · {money(reference.labor_kopeks)}. Проверьте общую сумму с учётом начислений подрядчикам.</li>}
+              {reference?.labor_kopeks != null && <li>Начисления по работам · {money(reference.labor_kopeks)}.
+                {reference.named_contractor_kopeks != null ? ' Включая подрядчиков · ' + money(reference.named_contractor_kopeks)
+                  : ' Проверьте общую сумму с учётом начислений подрядчикам.'}</li>}
               {reference?.separate_custom_amounts && <li>В заказе есть отдельные суммы. Впишите общий размер начислений вручную, учитывая каждую работу один раз.</li>}
             </ul>
             <div class="button-row order-result-actions">

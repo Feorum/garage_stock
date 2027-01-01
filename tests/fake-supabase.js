@@ -371,6 +371,9 @@ export function createClient() {
       source.version += 1;
       return { data: clone(source), error: null };
     }
+    if (name === 'garage_owner_creation_ready') {
+      return { data: false, error: null };
+    }
     if (name === 'garage_custom_orders') {
       if (!owner) return errorResult('Owner access required.', '42501');
       const custom = fixture.customOrders || [];

@@ -287,6 +287,40 @@ test('known allocations must reconcile even under a negotiated price', async () 
   await assert.rejects(makeDocument(data('invoice', person, mismatch)), /Сверьте итог/);
 });
 
+test('new customer documents show the agreed charge as part of the price', async () => {
+  const created = { ...order, tasks: [services[0]], owner_creation: { customer_id: 'linked-customer' } };
+  const amount = { effective_total_kopeks: 10000, effective_tax_kopeks: 2000, effective_gross_kopeks: 12000,
+    tasks: [{ task_id: 'a', effective_kopeks: 10000, effective_tax_kopeks: 2000, effective_gross_kopeks: 12000 }] };
+  const quote = standardOrder(created, amount);
+  assert.equal(quote.customerId, 'linked-customer');
+  const invoice = await contents(data('invoice', person, quote));
+  assert.match(invoice.text, /ИТОГО: 120,00/);
+  assert.match(invoice.text, /надбавка 20,00 BYN/);
+  const sheet = await contents(data('workOrder', person, quote));
+  assert.match(sheet.xml, /включая надбавку 20,00 BYN/);
+  const greyQuote = standardOrder(created, { ...amount, effective_tax_kopeks: 0, effective_gross_kopeks: 10000,
+    tasks: [{ ...amount.tasks[0], effective_tax_kopeks: 0, effective_gross_kopeks: 10000 }] });
+  assert.doesNotMatch((await contents(data('invoice', person, greyQuote))).text, /надбавка/);
+});
+
+test('completed work documents retain a known charge while a planned service is unpriced', async () => {
+  const partial = standardOrder({ ...order, status: 'published', owner_creation: { customer_id: 'linked-customer' },
+    tasks: [services[0], { ...services[1], status: 'pending' }] },
+  { effective_gross_kopeks: null, effective_tax_kopeks: null, tasks: [
+    { task_id: 'a', effective_kopeks: 10000, effective_tax_kopeks: 2000, effective_gross_kopeks: 12000 },
+    { task_id: 'b', effective_kopeks: null, effective_tax_kopeks: null, effective_gross_kopeks: null },
+  ] });
+  const invoiceInput = data('invoice', person, partial);
+  approve(invoiceInput);
+  const invoice = await contents(invoiceInput);
+  assert.match(invoice.text, /ИТОГО: 120,00/);
+  assert.match(invoice.text, /надбавка 20,00 BYN/);
+  const sheetInput = data('workOrder', person, partial);
+  approve(sheetInput);
+  const sheet = await contents(sheetInput);
+  assert.match(sheet.xml, /включая надбавку 20,00 BYN/);
+});
+
 test('confirmation binds the current amount, quantity, order of rows, and added/removed work', async () => {
   const x = data('invoice');
   const change = () => reconciliation(source, x.draft, calculate(x.draft));

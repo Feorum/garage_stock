@@ -5,6 +5,8 @@ import { OwnerJournal } from './owner-journal';
 import { WorkshopToday } from './workshop-today';
 import { Modal, NewOrderLink, PanelActions } from './interface';
 import { OwnerOrders } from './owner-orders';
+import { OwnerOrderCreate } from './owner-order-create';
+import { readRpc } from './workspace-rpc';
 import { ReviewCard } from './owner-review';
 import { hasOpenMechanicComments, needsReview, readyForClosure } from './owner-review-model';
 import { orderAuthor, orderPhase, type OwnerOrder } from './owner-model';
@@ -25,6 +27,31 @@ import { maskedVin } from './dashboard-order-table';
 import { alfortJournalOrders, matchesAlfortVisit } from './alfort-order-journal';
 import { DashboardHome } from './dashboard-home';
 import { DashboardOrderList } from './dashboard-order-list';
+
+function NewOrderEntry({ client, profile, record, navigate, dismiss, returnHash }: {
+  client: Client; profile: Profile; record: string; navigate: Navigate; dismiss(): void; returnHash?: string;
+}) {
+  const [capability, setCapability] = useState<'loading' | 'ready' | 'legacy' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const custom = record === 'custom-new';
+  useEffect(() => {
+    const request = new AbortController();
+    setCapability('loading');
+    readRpc<boolean>(client, 'garage_owner_creation_ready', {}, request.signal).then(result => {
+      if (!request.signal.aborted) setCapability(result === true ? 'ready' : 'legacy');
+    }).catch(error => {
+      if (!request.signal.aborted) setCapability(error.code === 'PGRST202' ? 'legacy' : 'error');
+    });
+    return () => request.abort();
+  }, [client, attempt]);
+  if (capability === 'loading') return <p role="status">Загружаем форму…</p>;
+  if (capability === 'error') return <p role="alert">Не удалось загрузить форму. <button class="button" type="button"
+    onClick={() => setAttempt(value => value + 1)}>Повторить</button></p>;
+  if (capability === 'ready') return <OwnerOrderCreate key={record} client={client} navigate={navigate} close={dismiss}
+    initialMode={custom ? 'custom' : 'standard'} />;
+  return custom ? <CustomOrderPage key={record} client={client} record="new" navigate={navigate} close={dismiss} returnHash={returnHash} />
+    : <OwnerOrders client={client} profile={profile} navigate={navigate} recordId={record} closeDetail={dismiss} />;
+}
 
 interface Props {
   online: boolean;
@@ -300,7 +327,10 @@ export function OwnerOrderDialog({ client, profile, navigate, recordId, directRe
   dismiss(): void; returnHash: string; toolLabel?: string;
 }) {
   return <OrderDrawer toolLabel={toolLabel} returnHash={returnHash} dismiss={dismiss}>
-    {recordId.startsWith('custom-')
+    {recordId === 'new' || recordId === 'custom-new'
+      ? <NewOrderEntry key={recordId} client={client} profile={profile} record={recordId} navigate={navigate} dismiss={dismiss}
+          returnHash={toolLabel ? '' : returnHash} />
+      : recordId.startsWith('custom-')
       ? <CustomOrderPage key={recordId} client={client} record={recordId.slice(7)} navigate={navigate} close={dismiss} returnHash={toolLabel ? '' : returnHash} />
       : <OwnerOrders client={client} profile={profile} navigate={navigate} recordId={recordId}
           directReview={directReview} closeDetail={dismiss} />}
@@ -316,8 +346,9 @@ export function OwnerWorkspace(props: Props) {
   let view;
   if (section === 'orders') {
     title = recordId === 'custom-new' ? 'Новый кастомный заказ' : 'Новый заказ';
-    view = recordId === 'custom-new'
-      ? <CustomOrderPage key={recordId} client={client} record="new" navigate={navigate} />
+    view = recordId === 'new' || recordId === 'custom-new'
+      ? <NewOrderEntry key={recordId} client={client} profile={profile} record={recordId} navigate={navigate}
+          dismiss={() => navigate('orders')} />
       : <OwnerOrders {...props} recordId={recordId} />;
   } else {
     title = 'Отчёт по работам';

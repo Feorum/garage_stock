@@ -15,7 +15,7 @@ import { OwnerCommercial } from './owner-commercial';
 import { Price, SourceReference } from './owner-summary';
 import { isAlfortSource } from './alfort-source';
 import { workshopOrderDay } from './order-calendar';
-import { OwnerOrderHeading, StandardOrderStatus, ownerCustomerTotal } from './owner-order-frame';
+import { OwnerOrderHeading, StandardOrderStatus, ownerAmountDue, ownerCustomerTotal } from './owner-order-frame';
 import { OrderManagerComment } from './order-manager-comment';
 import { OrderPayroll } from './order-payroll';
 import { Progress } from './interface';
@@ -33,6 +33,9 @@ import { mayLeaveOwnerOrderDraft } from './owner-order-draft-guard';
 import { OrderSectionBar, PhotoShortcut, type OrderSection } from './order-section-bar';
 import { OwnerOrderNote } from './owner-order-note';
 import { confirmOrderDeletion, deleteOrder } from './order-delete';
+import { readRpc } from './workspace-rpc';
+import { OwnerVisitDistribution } from './owner-visit-distribution';
+import { OwnerVisitCustomer } from './owner-visit-customer';
 
 interface DetailProps {
   order: OwnerOrder;
@@ -241,10 +244,25 @@ export function OwnerDetail({
   const sheet = useRef<HTMLElement>(null);
   const documents = useRef<HTMLDivElement>(null);
   const visitReference = useRef<HTMLElement>(null);
+  const creation = order.owner_creation;
+  const [documentPending, setDocumentPending] = useState(false);
+  const showDocuments = order.status !== 'cancelled' && creation?.documents_enabled !== false;
   const sections: OrderSection[] = ['overview', 'prices', 'payroll'];
   if (canEdit) sections.push('edit');
   sections.push('photos');
-  if (order.status !== 'cancelled') sections.push('documents');
+  if (showDocuments) sections.push('documents');
+
+  async function toggleDocuments() {
+    setDocumentPending(true);
+    try {
+      await readRpc(client, 'garage_set_owner_visit_documents', { p_order_id: order.id, p_enabled: !showDocuments });
+      await refreshOrder();
+    } catch (reason) {
+      notify(errorText(reason));
+    } finally {
+      setDocumentPending(false);
+    }
+  }
 
   function choose(next: OrderSection) {
     if (section === 'documents' && next !== section && !mayLeaveOwnerOrderDraft()) return;
@@ -285,7 +303,7 @@ export function OwnerDetail({
   return <article class="owner-order-detail order-sheet owner-visit-card" aria-label={'Заказ ' + order.vehicle} ref={sheet}>
       <OwnerOrderHeading vehicle={order.vehicle} status={<StandardOrderStatus order={order} missingPrice={missingPrice} />}
         vin={order.vin} colour={order.colour} place={place} date={order.planned_date || order.due_date || workshopOrderDay(order.closed_at)}
-        done={completed} count={currentTasks.length} total={ownerCustomerTotal(price)} priceLoading={!price && !priceError} />
+        done={completed} count={currentTasks.length} total={ownerAmountDue(order, price)} priceLoading={!price && !priceError} />
       <OrderSectionBar sections={sections} selected={section} change={choose} payrollLabel="Расчёт механиков" photoCount={photoCount} />
       <div class="order-section-body order-overview" hidden={section !== 'overview'}>
         {returned && <section class="order-return-note">
@@ -362,16 +380,27 @@ export function OwnerDetail({
             <section class="owner-visit-box" ref={visitReference}>
               <h3>Визит</h3>
               <dl class="visit-value-list">
-                <div><dt>Источник</dt><dd>{alfort || alfortIntake ? 'GPT ALFORT' : order.source_name || orderAuthor(order)}</dd></div>
+                <div><dt>Источник</dt><dd>{alfort || alfortIntake ? 'GPT ALFORT' : creation?.intake_source === 'manager'
+                  ? 'Менеджеры' : order.source_name || orderAuthor(order)}</dd></div>
                 {(order.manager_label || order.source === 'manager') && <div><dt>Менеджер</dt><dd>{order.manager_label || 'Не указан'}</dd></div>}
-                {order.vehicle_group_name && <div><dt>Группа</dt><dd>{order.vehicle_group_name}</dd></div>}
+                {order.vehicle_group_name && order.vehicle_group_code !== 'UNLISTED' && <div><dt>Группа</dt><dd>{order.vehicle_group_name}</dd></div>}
                 <div><dt>План</dt><dd>{order.planned_date ? dayLabel(order.planned_date) : 'Не указан'}</dd></div>
-                <div><dt>Срок</dt><dd>{order.due_date ? dayLabel(order.due_date) : 'Не указан'}</dd></div>
+                {order.due_date && <div><dt>Срок</dt><dd>{dayLabel(order.due_date)}</dd></div>}
+                {creation && <>
+                  <div><dt>Тип заказа</dt><dd>{creation.mode === 'standard' ? 'Стандарт' : creation.mode === 'grey' ? 'Серый' : 'Кастомный'}</dd></div>
+                  <div><dt>Команда</dt><dd>{staff.filter(person => creation.crew.includes(person.id)).map(person => person.name).join(', ') || 'Не назначена'}</dd></div>
+                  {!creation.released && <div><dt>Назначение</dt><dd>Черновик</dd></div>}
+                </>}
                 {order.priority === 'urgent' || order.priority === 'high'
                   ? <div><dt>Приоритет</dt><dd>{order.priority === 'urgent' ? 'Срочный' : 'Высокий'}</dd></div> : null}
               </dl>
               {(alfort || alfortIntake) && <SourceReference intake={alfortIntake} alfortSource={alfort} />}
+              {creation?.mode === 'grey' && order.status !== 'cancelled' && <button class="button" type="button"
+                disabled={documentPending} onClick={() => void toggleDocuments()}>
+                {showDocuments ? 'Отключить документы' : 'Включить документы'}
+              </button>}
             </section>
+            {creation && <OwnerVisitCustomer key={creation.customer_id} client={client} id={creation.customer_id} />}
             <OrderManagerComment comment={order.manager_comment} owner />
             <MechanicComments order={order} />
             {handoffNote && !handoffInComments && <section class="owner-visit-box">
@@ -406,24 +435,35 @@ export function OwnerDetail({
             {visited.has('prices') && <OrderFilm key={'film-' + order.id} client={client} orderId={order.id} orderVersion={order.version} mutate={mutate} notify={notify} />}
           </div>
           <aside class="owner-visit-aside" aria-label="Сводка стоимости">
+            {creation && price && <section class="owner-visit-box">
+              <h3>Сумма для клиента</h3>
+              <dl class="visit-value-list">
+                <div><dt>Базовая сумма</dt><dd>{ownerCustomerTotal(price) == null ? 'Не определена' : money(ownerCustomerTotal(price)!)}</dd></div>
+                <div><dt>Надбавка 20%</dt><dd>{creation.mode === 'grey' ? 'Не начисляется'
+                  : price.effective_tax_kopeks == null ? 'Не определена' : money(price.effective_tax_kopeks)}</dd></div>
+                <div><dt>К оплате</dt><dd>{price.effective_gross_kopeks == null ? 'Не определена' : money(price.effective_gross_kopeks)}</dd></div>
+              </dl>
+            </section>}
             {price && (price.commercial && order.status !== 'cancelled'
-              ? <OwnerCommercial client={client} orderId={order.id} terms={price.commercial} summary={price}
+              ? <OwnerCommercial client={client} orderId={order.id} terms={price.commercial} summary={creation ? undefined : price}
                   refresh={async () => { await refreshOrder(); await financials(); }} />
-              : <div class="owner-visit-box"><Price value={price} /></div>)}
+              : !creation && <div class="owner-visit-box"><Price value={price} /></div>)}
           </aside>
         </div>
       </div>
       {visited.has('payroll') && <div hidden={section !== 'payroll'} class="order-section-body">
-        <OrderPayroll order={order} staff={staff} client={client} mutate={mutate} />
+        {creation && <OwnerVisitDistribution client={client} order={order} base={ownerCustomerTotal(price)} refresh={refreshOrder} />}
+        <OrderPayroll key={creation ? order.version : order.id} order={order} staff={staff} client={client} mutate={mutate} />
       </div>}
       {visited.has('photos') && <div hidden={section !== 'photos'} class="order-section-body" ref={panel} tabIndex={-1}>
         <OrderPhotos key={order.id} client={client} orderId={order.id} upload={published} initialLoad gallery onCount={setPhotoCount} />
       </div>}
-      {order.status !== 'cancelled' && visited.has('documents') && <div hidden={section !== 'documents'} class="order-section-body" ref={documents}>
+      {showDocuments && visited.has('documents') && <div hidden={section !== 'documents'} class="order-section-body" ref={documents}>
         {priceDenied ? <p role="alert">Нет доступа к документам. Войдите как владелец.</p>
           : <OrderDocuments key={order.id} active={section === 'documents'} client={client}
           order={standardOrder(order, price)} loading={!price} priceError={priceError} retryPrices={() => void financials().catch(() => {})}>
-          {order.status === 'closed' && <OwnerAct order={order} client={client} price={price} refreshOrder={refreshOrder} refreshPrice={financials} close={closeAct} />}
+          {order.status === 'closed' && !creation &&
+            <OwnerAct order={order} client={client} price={price} refreshOrder={refreshOrder} refreshPrice={financials} close={closeAct} />}
         </OrderDocuments>}
       </div>}
     </article>;

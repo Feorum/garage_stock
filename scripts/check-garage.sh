@@ -66,7 +66,7 @@ browser() {
     SUPABASE_URL='https://ci.example.supabase.co' SUPABASE_PUBLISHABLE_KEY='sb_publishable_ci_checks_only' \
       "$python_bin" scripts/build-pages.py --output "$build_dir"
   fi
-  for suite in smoke orders sheets owner-editing ledger ledger-reconciliation shift pay order-payroll order-film finance-cutoff workshop order-views owner-widgets; do
+  for suite in smoke orders sheets owner-editing owner-creation ledger ledger-reconciliation shift pay order-payroll order-film finance-cutoff workshop order-views owner-widgets; do
     case "$suite" in
       smoke|orders|sheets|owner-editing|ledger)
         "$python_bin" "tests/browser-$suite.py" --directory "$build_dir" --output "$scratch/$suite" --chromium "$chromium" ;;

@@ -351,6 +351,13 @@ function ResultForm({
               : undefined
           }
         />
+        {reference.other_kopeks != null && <ResultSource
+          label="Расходы по заказу"
+          action="Подставить расходы"
+          saved={display(saved?.other_kopeks)}
+          current={display(reference.other_kopeks)}
+          copy={() => { copyAmount('other_kopeks', reference.other_kopeks!); setLinks(current => ({ ...current, other: 'separate' })); }}
+        />}
         {reference.separate_custom_amounts && (
           <p class="jr-note">В кастомном заказе есть отдельные суммы. Сверьте их с работами перед вводом начислений.</p>
         )}

@@ -7,7 +7,7 @@ import type { OwnerIntake, OwnerOrder } from './owner-model';
 import { OwnerCommercial } from './owner-commercial';
 import { useOrderFinancials } from './owner-order-financials';
 import { mayLeaveOwnerOrderDraft } from './owner-order-draft-guard';
-import { OwnerOrderHeading, StandardOrderStatus, ownerCustomerTotal } from './owner-order-frame';
+import { OwnerOrderHeading, StandardOrderStatus, ownerAmountDue } from './owner-order-frame';
 import { OrderSectionBar, type OrderSection } from './order-section-bar';
 import { primaryTasks } from './shift-model';
 import './owner-order-edit.css';
@@ -27,7 +27,7 @@ export function OwnerOrderEdit({ order, intake, promptGift, refreshOrder, notify
     .map(item => `${item.task_id}:${item.private_version}`).sort().join(',');
   const primary = primaryTasks(order.tasks).filter(task => task.status !== 'cancelled');
   const sections: OrderSection[] = ['overview', 'prices', 'payroll', 'edit', 'photos'];
-  if (order.status !== 'cancelled') sections.push('documents');
+  if (order.status !== 'cancelled' && order.owner_creation?.documents_enabled !== false) sections.push('documents');
   const source = isAlfortSource(order.alfort_source) && !order.alfort_source_ambiguous ? order.alfort_source : undefined;
   const place = typeof source?.location === 'string' ? source.location.trim() : null;
 
@@ -35,7 +35,7 @@ export function OwnerOrderEdit({ order, intake, promptGift, refreshOrder, notify
     <OwnerOrderHeading vehicle={order.vehicle} status={<StandardOrderStatus order={order} />} vin={order.vin}
       colour={order.colour} date={order.planned_date || order.due_date || workshopOrderDay(order.closed_at)} place={place}
       done={primary.filter(task => task.status === 'completed').length} count={primary.length}
-      total={ownerCustomerTotal(price)} priceLoading={!price && !priceError} />
+      total={ownerAmountDue(order, price)} priceLoading={!price && !priceError} />
     <OrderSectionBar sections={sections} selected="edit" payrollLabel="Расчёт механиков" change={section => {
       if (section !== 'edit' && mayLeaveOwnerOrderDraft()) openSection(section);
     }} />

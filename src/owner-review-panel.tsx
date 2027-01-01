@@ -8,7 +8,7 @@ import { closingPayrollAmounts, reviewProblem, type ReviewProblem, type ReviewSn
 import { ReviewActions, ReviewJobs } from './owner-review';
 import { Price } from './owner-summary';
 import { Status } from './interface';
-import { ownerCustomerTotal } from './owner-order-frame';
+import { ownerAmountDue } from './owner-order-frame';
 import { usesSeparateStageBudget, type Payroll } from './order-payroll-model';
 import { formatRoundingAdjustment, money } from './pay-model';
 import { readRpc } from './workspace-rpc';
@@ -97,7 +97,7 @@ export function OwnerReviewPanel({ client, order, active, notify, showPrices, on
   const cancelled = order.tasks.filter(t => t.status === 'cancelled');
   const scoped = primaryTasks(order.tasks).filter(task => task.status !== 'cancelled');
   const complete = scoped.filter(task => task.status === 'completed').length;
-  const total = ownerCustomerTotal(ready ? snapshot.financials : null);
+  const total = ownerAmountDue(order, ready ? snapshot.financials : null);
   const refresh = (message?: string) => {
     if (message) { notify(message); store.orderChanged(); }
     else void store.refreshBoard();
@@ -137,7 +137,7 @@ export function OwnerReviewPanel({ client, order, active, notify, showPrices, on
             setAttempt(n => n + 1);
           }}>Обновить сверку</button>
         </div> : ready ? <>
-          <Price value={snapshot.financials} />
+          {!order.owner_creation && <Price value={snapshot.financials} />}
           <ClosingPayroll model={snapshot.payroll} order={order} />
           {snapshot.requires_acknowledgement && <>
             <button type="button" class="button button-small" onClick={showPrices}>Проверить цены работ</button>

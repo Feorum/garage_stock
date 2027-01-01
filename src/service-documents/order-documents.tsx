@@ -25,7 +25,7 @@ export function OrderDocuments({ client, order, active, children, loading, price
   const [kind, setKind] = useState<DocumentKind | 'act'>(children ? 'act' : 'contract');
   const [settings, setSettings] = useState(false);
   const showingAct = children && kind === 'act' && !settings;
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState(order.customerId ?? '');
   function show(next: DocumentKind | 'act', workshop = false) {
     if (kind === next && settings === workshop || !mayLeaveOwnerOrderDraft()) return;
     setKind(next);
@@ -42,7 +42,7 @@ export function OrderDocuments({ client, order, active, children, loading, price
         onClick={() => show(kind, !settings)}><Building2 size={16}/>Реквизиты мастерской</button>
     </div>
     {showingAct ? children : active && <Profiles client={client} order={order} kind={kind === 'act' ? 'contract' : kind}
-      chosen={chosen} choose={setChosen} settings={settings} setSettings={setSettings} loading={loading} priceError={priceError} retryPrices={retryPrices}/>}
+      chosen={order.customerId ?? chosen} choose={setChosen} settings={settings} setSettings={setSettings} loading={loading} priceError={priceError} retryPrices={retryPrices}/>}
   </>;
 }
 
@@ -100,7 +100,7 @@ function Profiles({ client, order, kind, settings, setSettings, chosen, choose, 
   return <div class={customer && !action ? 'doc-space' : 'owner-visit-split doc-space'}>
     <div class="owner-visit-main">
       {status && <p class="doc-success" role="status">{status}</p>}
-      {action ? <ClientForm key={action} client={client} customer={action === 'edit' ? customer : undefined}
+      {action ? <ClientForm key={action} client={client} customer={action === 'edit' ? customer : undefined} allowDelete={!order.customerId}
         cancel={() => setAction(null)} reload={reload} deny={deny} saved={result => {
           const updated = clients.filter(row => row.id !== (result?.id ?? chosen));
           if (result) updated.unshift(result);
@@ -114,7 +114,7 @@ function Profiles({ client, order, kind, settings, setSettings, chosen, choose, 
             <button type="button" class="visit-text-action" onClick={() => { if (mayLeaveOwnerOrderDraft()) { setStatus(''); setAction('edit'); } }}>
               <Pencil size={14}/>Изменить профиль
             </button>
-            <button type="button" class="visit-text-action" onClick={() => { if (mayLeaveOwnerOrderDraft()) select(''); }}><Users size={15}/>Сменить клиента</button>
+            {!order.customerId && <button type="button" class="visit-text-action" onClick={() => { if (mayLeaveOwnerOrderDraft()) select(''); }}><Users size={15}/>Сменить клиента</button>}
           </div>
         </div>
         {!workshop ? <button class="button button-primary" type="button" onClick={() => setSettings(true)}>Заполнить реквизиты мастерской</button>
@@ -124,7 +124,8 @@ function Profiles({ client, order, kind, settings, setSettings, chosen, choose, 
           : <DocumentForm key={kind + customer.id} client={client}
               order={order} kind={kind} customer={customer} workshop={workshop} deny={deny}
               priceError={kind !== 'contract' && priceError} retryPrices={retryPrices} updateDirectory={setDirectory}/>}
-      </section> : <CustomerPicker clients={clients} saved={savedClients} choose={select} create={() => { setStatus(''); setAction('new'); }}/>}
+      </section> : order.customerId ? <p>Профиль заказчика недоступен. Проверьте заказчика в заказе.</p>
+        : <CustomerPicker clients={clients} saved={savedClients} choose={select} create={() => { setStatus(''); setAction('new'); }}/>}
     </div>
     {(!customer || action) && <aside class="owner-visit-aside">
       <WorkshopSummary workshop={workshop} edit={() => { if (mayLeaveOwnerOrderDraft()) setSettings(true); }}/>

@@ -1,0 +1,7 @@
+# Base mechanic percentages on the agreed service price
+
+For new orders, each mechanic's percentage uses the full agreed price of the service they performed, including catalogue services. The owner can enter a fixed accrual for an individual contributor, while receipts and payouts remain separate transactions. A grey custom order omits the 20% customer charge, uses the standard internal calculation by default, and lets the owner set the customer total, contributor amounts and named costs. The owner can enable customer documents per grey order, independently of pricing.
+
+The order records one customer from the directory and an independent source. The scheduled date is the single planning date. Both modes use the same assignment and handoff flow. An incomplete custom order stays private until the owner selects services and mechanics. Customer documents for new orders use the linked profile. The existing completion act stays with the historical and ALFORT workflow.
+
+The source on the owner form records where the work came from. The selected mechanics receive the order in their queue. The customer total shown on an ordinary order includes the charge, which is listed separately in the price summary and identified in customer documents. Withdrawing the last work confirmation removes its contractor accrual from the current calculation. Garage retains the recorded amount with the service history.

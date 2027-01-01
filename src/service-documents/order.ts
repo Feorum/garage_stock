@@ -10,11 +10,13 @@ import { actVehicleName, findVehicleChoice, orderVehicleChoices } from '../vehic
 
 export type DocumentKind = 'contract' | 'invoice' | 'workOrder';
 export const documentLabels = { contract: 'Договор', invoice: 'Счёт-фактура', workOrder: 'Заказ-наряд' };
-export interface Job { id: string; name: string; completed: boolean; kopeks: number | null }
+export interface Job { id: string; name: string; completed: boolean; kopeks: number | null; charge?: number | null }
 export interface DocumentOrder {
   id: string; custom: boolean; version: number; closed: boolean;
   vehicle: string; brand: string; model: string; vin: string;
   jobs: Job[]; total: number | null; manual: boolean;
+  customerId?: string;
+  customerCharge?: number | null;
 }
 
 function vehicleFields(vehicle: string, group?: string) {
@@ -38,12 +40,15 @@ export function standardOrder(order: OwnerOrder, prices: Money | null): Document
     return {
       id: task.id, completed: task.status === 'completed',
       name: task.work_code === 'W19' ? actTintName(task.work_name, task.options?.tint_percent) : taskName(task),
-      kopeks: row ? amount(customerPrice(row)) : null,
+      kopeks: row ? amount(order.owner_creation ? row.effective_gross_kopeks : customerPrice(row)) : null,
+      ...(order.owner_creation ? { charge: amount(row?.effective_tax_kopeks) } : {}),
     };
   });
   return { custom: false, id: order.id, version: order.version, closed: order.status === 'closed',
     ...vehicleFields(order.vehicle, order.vehicle_group_code), vin: order.vin ?? '',
-    jobs, total: amount(agreed ?? prices?.effective_total_kopeks), manual: agreed != null };
+    ...(order.owner_creation ? { customerId: order.owner_creation.customer_id, customerCharge: amount(prices?.effective_tax_kopeks) } : {}),
+    jobs, total: amount(order.owner_creation ? prices?.effective_gross_kopeks : agreed ?? prices?.effective_total_kopeks),
+    manual: agreed != null };
 }
 
 export function customOrder(order: CustomOrder): DocumentOrder {
@@ -86,14 +91,15 @@ export async function readVisit(client: Client, source: DocumentOrder, kind: Doc
     kind === 'contract' ? null : readRpc<Money>(client, 'garage_order_financials', params),
   ]);
   const fresh = orders.find(item => item.id === source.id && item.status !== 'cancelled');
-  if (!fresh) return null;
+  if (!fresh || fresh.owner_creation?.documents_enabled === false) return null;
   if (kind !== 'contract' && !prices) throw new Error('Empty order financials');
   return standardOrder(fresh, prices);
 }
 
 export async function orderStillCurrent(client: Client, source: DocumentOrder, kind: DocumentKind) {
   const fresh = await readVisit(client, source, kind);
-  return !!fresh && (kind === 'contract' || JSON.stringify(fresh) === JSON.stringify(source));
+  return !!fresh && fresh.customerId === source.customerId &&
+    (kind === 'contract' || JSON.stringify(fresh) === JSON.stringify(source));
 }
 
 function pricedSum(jobs: Job[]) {

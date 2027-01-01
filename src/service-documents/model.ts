@@ -118,6 +118,16 @@ export interface DocumentData {
   template?: ContractTemplate;
 }
 
+export function includedCustomerCharge({ order, draft }: DocumentData, bill?: Bill) {
+  if (!bill || draft.kind === 'contract') return null;
+  const { target, partial } = customerQuote(order, draft.kind, draft.includePlanned);
+  if (target !== bill.workKopeks) return null;
+  if (!partial) return order.customerCharge || null;
+  const charge = order.jobs.filter(job => job.completed)
+    .reduce<number | null>((sum, job) => sum == null || job.charge == null ? null : sum + job.charge, 0);
+  return charge || null;
+}
+
 export function validateDocument({ draft, order, profile, once, workshop }: DocumentData) {
   const { kind } = draft;
   required(workshop.name, 'Укажите краткое название мастерской.');

@@ -84,6 +84,7 @@ jobs:
           python tests/browser-orders.py --directory dist --output /tmp/garage-browser-orders --chromium "$CHROMIUM"
           python tests/browser-sheets.py --directory dist --output /tmp/garage-browser-sheets --chromium "$CHROMIUM"
           python tests/browser-owner-editing.py --directory dist --output /tmp/garage-browser-owner --chromium "$CHROMIUM"
+          python tests/browser-owner-creation.py --directory dist --chromium "$CHROMIUM"
           python tests/browser-ledger.py --directory dist --output /tmp/garage-browser-ledger --chromium "$CHROMIUM"
           python tests/browser-shift.py --directory dist --chromium "$CHROMIUM"
           python tests/browser-pay.py --directory dist --output /tmp/garage-browser-pay --chromium "$CHROMIUM"

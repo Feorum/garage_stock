@@ -3,8 +3,10 @@ import type { GarageClient, Order, Task } from './shift-model';
 import { isAlfortSource } from './alfort-source';
 import { isWrappingOperation, participants, primaryTasks } from './shift-model';
 import { WORKS, AVAILABLE_WORKS } from './catalogue.js';
+import type { OwnerCreation } from './owner-order-create';
 
 export interface OwnerOrder extends Order {
+  owner_creation?: OwnerCreation;
   wrapping_needs_review?: boolean;
   vehicle_group_code: string;
   version: number;
@@ -66,6 +68,8 @@ export interface EditorSeed {
   intake?: OwnerIntake;
 }
 export interface TaskPrice extends PrivatePricing {
+  effective_gross_kopeks?: number | null;
+  effective_tax_kopeks?: number | null;
   listed_kopeks?: number | null;
   task_id?: string;
   work_code?: string;
@@ -81,6 +85,8 @@ export interface CommercialTerms {
   internal_total_kopeks: number | null;
 }
 export interface Money {
+  effective_tax_kopeks?: number | null;
+  effective_gross_kopeks?: number | null;
   agreed_total_kopeks?: number;
   commercial?: CommercialTerms;
   effective_total_kopeks?: number | null;
